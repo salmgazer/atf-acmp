@@ -27,7 +27,6 @@ import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import {
   ArrowLeft,
-  Users,
   UserMinus,
   Loader2,
   CheckCircle,
@@ -35,7 +34,7 @@ import {
   Clock,
   AlertTriangle,
 } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
 
 function RemovalReason({ reason }: { reason?: string }) {
   return <div className="mt-3 rounded-md border border-border/50 bg-muted/50 p-3">
@@ -93,9 +92,9 @@ function RemovalRequestCard({
           {/* Requested by */}
           <div className="mt-3 text-sm text-muted-foreground">
             <span>Requested by: </span>
-            <span className="font-medium text-foreground">
-              {request.requester?.firstName} {request.requester?.lastName}
-            </span>
+            <Link href={`/staff/participants/${request.requestedBy}`} className="font-medium text-foreground hover:text-primary hover:underline">
+              {request.requester ? `${request.requester.firstName} ${request.requester.lastName}` : "View requester's profile"}
+            </Link>
             <span className="text-muted-foreground"> (Team Lead)</span>
           </div>
 

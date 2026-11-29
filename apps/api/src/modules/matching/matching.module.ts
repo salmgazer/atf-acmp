@@ -14,6 +14,8 @@ import {
 } from "@/database/entities/participant.entity";
 import { NotificationsModule } from "@/modules/notifications/notifications.module";
 import { EmailModule } from "@/email/email.module";
+import { FormationReportController } from './formation-report.controller';
+import { FormationReportService } from './formation-report.service';
 
 @Module({
   imports: [
@@ -31,8 +33,8 @@ import { EmailModule } from "@/email/email.module";
     NotificationsModule,
     EmailModule,
   ],
-  controllers: [MatchingController],
-  providers: [MatchingService, TeamFormationService],
+  controllers: [MatchingController, FormationReportController],
+  providers: [MatchingService, TeamFormationService, FormationReportService],
   exports: [MatchingService, TeamFormationService],
 })
 export class MatchingModule {}
