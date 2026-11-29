@@ -16,7 +16,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await admin.query(`CREATE DATABASE "${database}"`);
     url.pathname = `/${database}`;
     db = await new DataSource({ type: "postgres", url: url.toString(), entities: [path.join(__dirname, "../../src/database/entities/*.entity.ts")], migrations: [path.join(__dirname, "../../src/database/migrations/*.ts")] }).initialize();
-    db.migrations = db.migrations.filter(migration => ![/^AtfTeamWorkflow/, /^LanguageNeutralBuildersAndWarmup/].some(pattern => pattern.test(migration.name || migration.constructor.name)));
+    db.migrations = db.migrations.filter(m => Number(m.constructor.name.slice(-13)) < 1795020000000);
     await db.runMigrations();
   }, 120000);
   afterAll(async () => {

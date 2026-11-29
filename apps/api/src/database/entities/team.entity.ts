@@ -61,6 +61,7 @@ export enum RemovalRequestStatus {
 @Index(["cohortId", "status"])
 @Index(["briefId"])
 export class Team extends BaseEntity {
+  @Column({ name: "problem_chosen_at", type: "timestamptz", nullable: true }) problemChosenAt: Date | null;
   @Column({ name: "builder_policy", type: "jsonb", nullable: true }) builderPolicy: TeamBuilderPolicy | null;
   @Column({ name: "programme_resources_brief_id", type: "uuid", nullable: true }) programmeResourcesBriefId: string | null;
   @Column({ name: "programme_resources_issued_at", type: "timestamptz", nullable: true }) programmeResourcesIssuedAt: Date | null;

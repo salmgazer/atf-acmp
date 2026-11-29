@@ -1,3 +1,4 @@
+import { resolveTeamStageTiming } from "./team-stage-timing";
 import { assertProposalPassed } from "./team-workflow";
 import { resolveCohortTeamDeadlines } from "./cohort-team-deadlines";
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
@@ -7,6 +8,7 @@ import { Participant, ParticipantStatus } from "@/database/entities/participant.
 import { Team, TeamMember, TeamMemberStatus, TeamRole, TeamStatus, TeamInvitation, InvitationStatus } from "@/database/entities/team.entity";
 import { RefreshToken } from "@/database/entities/refresh-token.entity";
 import { Cohort } from "@/database/entities/cohort.entity";
+import { Stage } from "@/database/entities/stage.entity";
 import { briefCountry } from "./brief-country-access";
 
 export async function teamRuleContext(manager: EntityManager, teamId: string) {
@@ -15,6 +17,13 @@ export async function teamRuleContext(manager: EntityManager, teamId: string) {
   if (!team.cohort) throw new BadRequestException("The team cohort is no longer active");
   const members = team.members.filter(member => member.status === TeamMemberStatus.CONFIRMED).sort((a, b) => Number(b.role === TeamRole.LEAD) - Number(a.role === TeamRole.LEAD)).map(member => member.participant || Object.assign(new Participant(), { id: member.participantId, cohortId: team.cohortId, country: "", status: ParticipantStatus.INACTIVE, onboardingComplete: false }));
   await resolveCohortTeamDeadlines(manager, team.cohort);
+  let stageTimings: Awaited<ReturnType<typeof resolveTeamStageTiming>> = new Map();
+  if (team.cohort.stageTimingMode === "rolling") {
+    stageTimings = await resolveTeamStageTiming(manager, team);
+    const stages = await manager.find(Stage, { where: { cohortId: team.cohortId } });
+    const proposal = stages.find(stage => stage.workflowKey === "proposal");
+    team.cohort.teamRuleDeadlines = { joining: null, certification: proposal ? stageTimings.get(proposal.id)?.dueAt || null : null };
+  }
   const problemCountry = team.brief ? briefCountry(team.brief) : undefined;
   const report = evaluateTeamRules(team.cohort, members, { builderPolicy: builderRequirementForTeam(team.builderPolicy), competitionCountry: team.competitionCountry, problemCountry, hasBrief: !!team.briefId,
     registeredAt: team.registeredAt, challengeStartedAt: team.challengeStartedAt });
@@ -25,10 +34,11 @@ export async function teamRuleContext(manager: EntityManager, teamId: string) {
     const issue = { code: "disqualified", message: "Disqualified teams cannot register or start the challenge" };
     report.registrationIssues.push(issue); report.challengeIssues.push(issue); report.canRegister = false; report.canStartChallenge = false;
   }
-  return { team, members, report };
+  return { team, members, report, stageTimings };
 }
 export function assertJoiningWindow(cohort: Cohort) {
   if (cohort.status !== "active") throw new BadRequestException("Team formation requires an active cohort");
+  if (cohort.stageTimingMode === "rolling") { if (!cohort.formationOpen) throw new BadRequestException("Team formation is closed"); return; }
   const deadline = cohort.teamRuleDeadlines?.joining;
   if (!deadline) throw new BadRequestException("Staff must select a team-joining deadline stage for this cohort");
   if (!Number.isFinite(Date.parse(deadline)) || Date.now() > Date.parse(deadline)) throw new BadRequestException("The team joining and registration deadline has passed");
@@ -41,7 +51,6 @@ export async function assertParticipantTeamAdmission(manager: EntityManager, coh
   const issues = participantTeamIssues(participant, cohort);
   if (issues.length) throw new BadRequestException(issues.map(issue => issue.message).join("; "));
   const roster = [...members.filter(member => member.id !== participant.id), participant];
-  if (new Set(roster.map(member => member.group || null)).size > 1) throw new BadRequestException("Participants must belong to the same cohort group as the team");
   if (!canShareTeam(roster)) throw new BadRequestException("Cross-country teams require every member, including you, to opt in to cross-country teaming in their matching preferences");
   return participant;
 }

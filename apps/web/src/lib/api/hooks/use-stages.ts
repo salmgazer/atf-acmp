@@ -1,4 +1,5 @@
 "use client";
+import type { StageClock } from "@/components/submissions/stage-countdown";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../client";
@@ -30,6 +31,7 @@ export interface StageRequirements {
 }
 
 export interface Stage {
+  previousStageId?: string | null; allowedDays?: number | null; teamTiming?: StageClock;
   workflowKey?: "team" | "problem" | "proposal" | "warmup" | "evaluation" | "build" | null;
   id: string;
   cohortId: string;

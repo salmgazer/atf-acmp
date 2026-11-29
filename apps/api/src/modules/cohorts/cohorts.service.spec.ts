@@ -25,6 +25,7 @@ describe("CohortsService", () => {
 
   beforeEach(async () => {
     cohortRepository = createMockRepository();
+    Object.assign(cohortRepository.manager, { query: jest.fn().mockResolvedValue([]) });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -188,7 +189,6 @@ describe("CohortsService", () => {
     it("should transition from DRAFT to ACTIVE", async () => {
       cohortRepository.findOne
         .mockResolvedValueOnce({ ...mockCohort, status: CohortStatus.DRAFT })
-        .mockResolvedValueOnce({ ...mockCohort, status: CohortStatus.DRAFT })
         .mockResolvedValueOnce(null); // No other active cohort
       cohortRepository.save.mockResolvedValue({ ...mockCohort, status: CohortStatus.ACTIVE });
 
@@ -216,7 +216,6 @@ describe("CohortsService", () => {
 
     it("should throw ConflictException if another cohort is already active", async () => {
       cohortRepository.findOne
-        .mockResolvedValueOnce({ ...mockCohort, status: CohortStatus.DRAFT })
         .mockResolvedValueOnce({ ...mockCohort, status: CohortStatus.DRAFT })
         .mockResolvedValueOnce({ id: "other-cohort", name: "Other Active" }); // Another active cohort exists
 

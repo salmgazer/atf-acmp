@@ -1,15 +1,17 @@
 "use client";
+import type { StageClock } from "@/components/submissions/stage-countdown";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../client";
 import { FormAnswers, TEAM_WORKFLOW_STEPS, TeamWorkflowStep } from "@acmp/shared";
 import { FileUrl } from "./use-submissions";
 export interface TeamWorkflowProgress {
+  serverNow?: string; timingMode?: "fixed" | "rolling"; formationOpen?: boolean;
   team: null | { id: string; name: string; briefId?: string; briefTitle?: string; briefPreference: string; githubRepoUrl?: string; registered?: boolean };
   canEdit: boolean; canSubmitOwnBrief: boolean; learningComplete?: boolean; inactiveFor14Days?: boolean;
   ownBrief?: { id: string; title: string; status: string; reviewFeedback?: string } | null;
   warmup?: { id: string; status: string; jobStatus?: string; rejectionReason?: string; result?: { passed: boolean; summary: string } } | null;
   proposal?: { id: string; status: string; rejectionReason?: string; approvalNotes?: string; evaluationNotes?: string } | null;
-  steps: Array<{ key: TeamWorkflowStep; number: number; name: string; stageId?: string; completed: boolean; status: string; deadline?: string; startDate?: string | null }>;
+  steps: Array<{ key: TeamWorkflowStep; number: number; name: string; stageId?: string; completed: boolean; status: string; deadline?: string | null; allowLateSubmissions?: boolean; timing?: StageClock; startDate?: string | null }>;
 }
 export interface OwnTeamBrief { id: string; status: string; reviewFeedback?: string; answers: FormAnswers; fileUrls: FileUrl[] }
 export const workflowKey = ["team-workflow"] as const;

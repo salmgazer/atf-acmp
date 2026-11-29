@@ -128,17 +128,18 @@ export function CohortForm({ cohort, onSubmit, onCancel, isLoading }: CohortForm
   };
 
   const handleFormSubmit = (data: CohortFormData) => {
+    const { deadlines, ...details } = data;
     // Convert date strings to ISO format
     const formattedDeadlines: Record<string, string> = {};
-    Object.entries(data.deadlines).forEach(([key, value]) => {
+    Object.entries(deadlines).forEach(([key, value]) => {
       if (value) {
         formattedDeadlines[key] = new Date(`${value}T23:59:59.999Z`).toISOString();
       }
     });
 
     onSubmit({
-      ...data,
-      deadlines: formattedDeadlines as any,
+      ...details,
+      ...(cohort?.stageTimingMode !== "rolling" ? { deadlines: formattedDeadlines as any } : {}),
     });
   };
 
@@ -319,7 +320,7 @@ export function CohortForm({ cohort, onSubmit, onCancel, isLoading }: CohortForm
       </div>
 
       {/* Deadlines */}
-      <div className="space-y-4">
+      {cohort?.stageTimingMode !== "rolling" && <div className="space-y-4">
         <div>
           <h3 className="text-lg font-medium">Deadlines</h3>
           <p className="text-sm text-muted-foreground">
@@ -348,17 +349,18 @@ export function CohortForm({ cohort, onSubmit, onCancel, isLoading }: CohortForm
         <p className="text-sm text-muted-foreground bg-muted/50 p-3 rounded-lg">
           The six programme steps and their deadlines are managed in the Stages section after creating the cohort.
         </p>
-      </div>
+      </div>}
+      {cohort?.stageTimingMode === "rolling" && <p className="rounded-lg bg-muted p-3 text-sm">This cohort uses per-team countdowns. Configure day allowances and open or close team formation on its Stages page.</p>}
 
       <div className="space-y-4">
-        <div id="groups" className="scroll-mt-6"><h3 className="text-lg font-medium">Groups</h3><p className="text-sm text-muted-foreground">Tag participants within this cohort. Teams can only contain participants in the same group. A group will be required when importing participants if any groups are configured.</p></div>
+        <div id="groups" className="scroll-mt-6"><h3 className="text-lg font-medium">Groups</h3><p className="text-sm text-muted-foreground">Label participant import batches within this cohort. Groups do not restrict team membership. A group is required when importing new participants if groups are configured.</p></div>
         <div className="flex gap-2">
           <Input aria-label="New group name" placeholder="e.g., University A or Regional Hub" maxLength={100} value={groupInput} onChange={event => setGroupInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addGroup(); } }} />
           <Button type="button" variant="outline" onClick={addGroup} disabled={!groupInput.trim() || groups.length >= 100}>Add group</Button>
         </div>
         <div className="flex flex-wrap gap-2">{groups.map(group => <Badge key={group} variant="secondary" className="gap-2">{group}<button type="button" aria-label={`Remove group ${group}`} onClick={() => setValue("groups", groups.filter(name => name !== group), { shouldValidate: true })}><X className="h-3 w-3" /></button></Badge>)}</div>
         {errors.groups && <p className="text-sm text-destructive">{errors.groups.message}</p>}
-        <p className="text-xs text-muted-foreground">Groups assigned to participants or teams cannot be removed.</p>
+        <p className="text-xs text-muted-foreground">Groups assigned to participants cannot be removed.</p>
       </div>
 
       {/* Rubric Criteria */}

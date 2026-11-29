@@ -5,7 +5,6 @@ import { InactiveTeams } from "@/components/teams/staff-team-workflow";
 
 import { StaffOnly, useStaffPermission } from "@/components/auth/staff-only";
 import { useRef, useState, useEffect } from "react";
-import { GroupFilter } from "@/components/cohorts/group-filter";
 import Link from "next/link";
 import { CreateTeamDialog } from "@/components/teams/create-team-dialog";
 import { StaffLayout } from "@/components/layouts";
@@ -97,7 +96,6 @@ function TeamRow({ team }: { team: Team }) {
           </p>
         </div>
       </td>
-      <td className="p-4 text-sm">{team.group || "Not assigned"}</td>
       <td className="p-4">
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <Users className="h-4 w-4 text-muted-foreground" />
@@ -143,7 +141,6 @@ function TeamsContent() {
   const canManage = useStaffPermission("manage");
   const [statusFilter, setStatusFilter] = useState<TeamStatus | "all">("all");
   const [search, setSearch] = useState("");
-  const [groupFilter, setGroupFilter] = useState("all");
   const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
   const [briefFilter, setBriefFilter] = useState<string>("all");
@@ -170,15 +167,11 @@ function TeamsContent() {
 
   // Use local cohort if explicitly set, otherwise fall back to global
   const effectiveCohortId = selectedCohortId ?? globalCohortId ?? undefined;
-  const groupOptions = Array.from(new Set(cohorts.filter(c => !effectiveCohortId || c.id === effectiveCohortId).flatMap(c => c.groups || [])));
-  useEffect(() => { setGroupFilter("all"); setPage(1); }, [effectiveCohortId]);
 
   const { data: teamsData, isLoading } = useTeams({
     status: statusFilter === "all" ? undefined : statusFilter,
     search: search || undefined,
     cohortId: effectiveCohortId,
-    group: groupFilter.startsWith("group:") ? groupFilter.slice(6) : undefined,
-    ungrouped: groupFilter === "ungrouped" || undefined,
     hasbrief: briefFilter === "all" ? undefined : briefFilter === "with",
     page,
     limit: 20,
@@ -218,7 +211,6 @@ function TeamsContent() {
   };
 
   const activeFilterCount = [
-    groupFilter !== "all",
     statusFilter !== "all",
     selectedCohortId !== null && selectedCohortId !== globalCohortId,
     briefFilter !== "all",
@@ -227,7 +219,6 @@ function TeamsContent() {
   const hasActiveFilters = activeFilterCount > 0;
 
   const clearFilters = () => {
-    setGroupFilter("all");
     setStatusFilter("all");
     setSelectedCohortId(null);
     setBriefFilter("all");
@@ -241,8 +232,6 @@ function TeamsContent() {
       if (statusFilter !== "all") params.set("status", statusFilter);
       if (search) params.set("search", search);
       if (effectiveCohortId) params.set("cohortId", effectiveCohortId);
-      if (groupFilter.startsWith("group:")) params.set("group", groupFilter.slice(6));
-      if (groupFilter === "ungrouped") params.set("ungrouped", "true");
       if (briefFilter !== "all") params.set("hasbrief", briefFilter === "with" ? "true" : "false");
       params.set("limit", "500");
       const allTeams: Team[] = [];
@@ -264,7 +253,6 @@ function TeamsContent() {
       const headers = [
         "Team Name",
         "Invite Code",
-        "Group",
         "Member Count",
         "Brief",
         "Partner",
@@ -277,7 +265,6 @@ function TeamsContent() {
       const rows = allTeams.map((t) => [
         t.name,
         t.inviteCode,
-        t.group || "",
         String(t.members?.length || t.memberCount || 0),
         t.brief?.title || "",
         t.brief?.organization?.name || "",
@@ -341,7 +328,7 @@ function TeamsContent() {
               </span>
             </Button>}
             {effectiveCohortId && <Button asChild variant="outline"><Link href={`/staff/matching?cohortId=${effectiveCohortId}`}><FileText className="h-4 w-4" />Assign briefs</Link></Button>}
-            <CreateTeamDialog key={effectiveCohortId || "none"} cohortId={effectiveCohortId} groups={groupOptions} />
+            <CreateTeamDialog key={effectiveCohortId || "none"} cohortId={effectiveCohortId} />
           </div>}
         </div>
 
@@ -468,7 +455,6 @@ function TeamsContent() {
                 <option value="without">Without Brief</option>
               </select>
             </div>
-            <GroupFilter groups={groupOptions} value={groupFilter} onChange={value => { setGroupFilter(value); setPage(1); }} />
             {hasActiveFilters && (
               <button
                 onClick={clearFilters}
@@ -505,7 +491,6 @@ function TeamsContent() {
                 <thead className="bg-muted">
                   <tr>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Team</th>
-                    <th className="text-left p-4 text-sm font-medium text-muted-foreground">Group</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Members</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Brief</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Status</th>
@@ -632,7 +617,7 @@ function TeamsContent() {
                   </div>
                 )}
 
-                {formationPreview.proposedTeams.length > 0 && <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[720px] text-sm"><thead><tr>{["Proposed team", "Group / country", "Members", "Builders / non-computing", "Role and mix guidance"].map(label => <th key={label} className="p-3 text-left">{label}</th>)}</tr></thead><tbody>{formationPreview.proposedTeams.map(team => <tr key={team.proposedTeamId} className="border-t"><td className="p-3">{team.suggestedName}<span className="mt-1 block text-xs">{team.registrationOutcome === "draft" ? "Draft — needs builders" : team.registrationOutcome === "exception" ? "Staff builder exception" : "Ready to register"}{team.eligibility?.builderCount === 0 && " · No builder"}</span></td><td className="p-3">{team.group || "No group"} · {team.competitionCountry || "Choose at registration"}</td><td className="p-3">{team.participants.map(person => <span key={person.id} className="mb-2 block">{person.firstName} {person.lastName}<span className="ml-2 rounded bg-muted px-2 py-0.5 text-xs">{BUILDER_STATUS_LABELS[person.builderStatus || "non_builder"]}</span></span>)}</td><td className="p-3">{team.eligibility?.builderCount ?? "—"} / {team.eligibility?.nonComputingCount ?? "—"}</td><td className="p-3"><ul>{team.eligibility?.guidance.map(message => <li key={message}>{message}</li>)}</ul></td></tr>)}</tbody></table></div>}
+                {formationPreview.proposedTeams.length > 0 && <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[720px] text-sm"><thead><tr>{["Proposed team", "Competition country", "Members", "Builders / non-computing", "Role and mix guidance"].map(label => <th key={label} className="p-3 text-left">{label}</th>)}</tr></thead><tbody>{formationPreview.proposedTeams.map(team => <tr key={team.proposedTeamId} className="border-t"><td className="p-3">{team.suggestedName}<span className="mt-1 block text-xs">{team.registrationOutcome === "draft" ? "Draft — needs builders" : team.registrationOutcome === "exception" ? "Staff builder exception" : "Ready to register"}{team.eligibility?.builderCount === 0 && " · No builder"}</span></td><td className="p-3">{team.competitionCountry || "Choose at registration"}</td><td className="p-3">{team.participants.map(person => <span key={person.id} className="mb-2 block">{person.firstName} {person.lastName}<span className="ml-2 rounded bg-muted px-2 py-0.5 text-xs">{BUILDER_STATUS_LABELS[person.builderStatus || "non_builder"]}</span></span>)}</td><td className="p-3">{team.eligibility?.builderCount ?? "—"} / {team.eligibility?.nonComputingCount ?? "—"}</td><td className="p-3"><ul>{team.eligibility?.guidance.map(message => <li key={message}>{message}</li>)}</ul></td></tr>)}</tbody></table></div>}
 
                 {formationPreview.warnings.length > 0 && (
                   <div className="rounded-md bg-amber-50 dark:bg-amber-950/20 p-3">
@@ -653,7 +638,7 @@ function TeamsContent() {
 
             {!formationPreview && !formationLoading && (
               <p className="text-sm text-muted-foreground mt-3">
-                Click &quot;Run Team Formation&quot; to generate a preview of proposed teams using ATF sector priorities, builder/non-computing coverage, country consent and group boundaries,
+                Click &quot;Run Team Formation&quot; to generate a preview of proposed teams using ATF sector priorities, builder/non-computing coverage, country consent,
                 skills, and interests. You can review before finalizing.
               </p>
             )}

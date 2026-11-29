@@ -62,7 +62,7 @@ test('grouped participant imports require a selection and include it in the requ
   expect((await sent).postDataJSON()).toMatchObject({ cohortId: cohort.id, group: 'South' });
 });
 
-for (const resource of ['participants', 'teams']) test(`staff ${resource} filters send the selected group`, async ({ context, page }) => {
+for (const resource of ['participants']) test(`staff ${resource} filters send the selected group`, async ({ context, page }) => {
   await setup(context, page);
   await page.goto(`/staff/${resource}`);
   await page.getByRole('button', { name: /Filters/ }).click();
@@ -81,9 +81,9 @@ test('participant profile displays the assigned group', async ({ context, page }
   await expect(page.getByText('North', { exact: true })).toBeVisible();
 });
 
-test('staff manual team creation shows the lead group and sends the lead identity', async ({ context, page }) => {
+test('staff manual team creation accepts leads independently of import batch', async ({ context, page }) => {
   await setup(context, page);
-  await page.route('**/teams/search/participants?**', route => route.fulfill({ json: [participant] }));
+  await page.route('**/teams/search/participants?**', route => route.fulfill({ json: [{ ...participant, group: null }] }));
   await page.route('**/api/teams', async route => {
     if (route.request().method() === 'POST') await route.fulfill({ json: { id: 'created-team' } });
     else await route.fallback();
@@ -94,8 +94,27 @@ test('staff manual team creation shows the lead group and sends the lead identit
   await dialog.getByLabel('Team name').fill('Manual team');
   await dialog.getByLabel('Find a team lead').fill('Group');
   await dialog.getByLabel('Team lead', { exact: true }).selectOption(participant.id);
-  await expect(dialog.getByText('Group: North', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Filter by group')).toHaveCount(0);
+  await expect(dialog.getByText('Group: North', { exact: true })).toHaveCount(0);
   const created = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/teams'));
   await dialog.getByRole('button', { name: 'Create team', exact: true }).click();
   expect((await created).postDataJSON()).toEqual({ name: 'Manual team', cohortId: cohort.id, creatorId: participant.id });
+});
+
+
+test('editing a rolling cohort preserves participant batch controls without sending legacy date fields', async ({ context, page }) => {
+  await setup(context, page);
+  await page.route('**/cohorts/group-cohort', async route => {
+    if (route.request().method() === 'PATCH') return route.fulfill({ json: { ...cohort, stageTimingMode: 'rolling' } });
+    return route.fulfill({ json: { ...cohort, stageTimingMode: 'rolling', formationOpen: true, deadlines: { briefSelectionEnd: '2000-01-01T23:59:00Z' } } });
+  });
+  await page.goto('/staff/cohorts/group-cohort/edit');
+  await expect(page.getByLabel('Brief Selection End')).toHaveCount(0);
+  await expect(page.getByText('This cohort uses per-team countdowns.', { exact: false })).toBeVisible();
+  await page.getByLabel('New group name').fill('Third batch');
+  await page.getByRole('button', { name: 'Add group', exact: true }).click();
+  const saved = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/cohorts/group-cohort'));
+  await page.getByRole('button', { name: 'Update Cohort' }).click();
+  expect((await saved).postDataJSON().groups).toContain('Third batch');
+  expect((await saved).postDataJSON()).not.toHaveProperty('deadlines');
 });

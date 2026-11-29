@@ -6,7 +6,6 @@ import { resolveCohortTeamDeadlines } from "@/common/services/cohort-team-deadli
 import { assertJoiningWindow, assertMemberAdmission, chooseCompetitionCountry, teamRuleContext } from "@/common/services/team-rules";
 import { formAtfTeams, compareMatchingCandidates, matchingGuideScore } from "./atf-team-matcher";
 import { canShareTeam, evaluateTeamRules, hasNonComputingStudy, normalizeTeamCountry, participantTeamIssues, TeamBriefPreference } from "@acmp/shared";
-import { resolveCohortGroup } from "@/common/services/cohort-groups";
 import { briefCountry, isBriefCountryAllowed } from "@/common/services/brief-country-access";
 import { Inject } from "@nestjs/common";
 import { CACHE_MANAGER, Cache } from "@nestjs/cache-manager";
@@ -61,6 +60,8 @@ interface ParticipantWithPreferences {
   techSkillCount: number;
   nonTechSkillCount: number;
 }
+
+const FORMATION_POLICY_VERSION = "atf-2026-v8";
 
 interface TeamSkillBalance {
   techCount: number;
@@ -127,7 +128,7 @@ export class TeamFormationService {
       const selected: Participant[] = [];
       for (let slot = 0; slot < slots; slot++) {
         const current = [...confirmed, ...selected];
-        const candidates = available.filter(p => (p.group || null) === (team.group || null) && canShareTeam([...current, p]));
+        const candidates = available.filter(p => canShareTeam([...current, p]));
         const needsBuilder = builderCoverage(current, config).counted < config.minimumBuilders, needsNonComputing = !current.some(hasNonComputingStudy);
         const required = candidates.filter(p => (needsBuilder && countsAsFormationBuilder(p, config.builderEligibility)) || (needsNonComputing && hasNonComputingStudy(p)));
         const reserve = Math.floor(Math.max(0, available.length - 1) / config.teamSizeMin) * Math.max(1, config.minimumBuilders);
@@ -137,7 +138,7 @@ export class TeamFormationService {
         if (!next) break;
         selected.push(next); available = available.filter(p => p.id !== next.id);
       }
-      if (selected.length) proposedBackfills.push({ teamId: team.id, teamName: team.name, group: team.group, currentMemberCount: confirmed.length, targetSize: Math.min(config.teamSizeMax, 5), participantsToAdd: selected.map(p => { const source = prepared.find(person => person.participant.id === p.id)!; return { id: p.id, participantId: p.participantId, firstName: p.firstName, lastName: p.lastName, country: p.country, skills: p.skills, interests: p.interests, skillProfile: source.skillProfile }; }), briefId: team.briefId || null, verticalPreferences: [], existingCountries: [...new Set(confirmed.map(p => p.country))], addAsPending: true, skillBalanceAfter: this.calculateTeamSkillBalance(prepared.filter(p => [...confirmed, ...selected].some(person => person.id === p.participant.id))), participantIdsToAdd: selected.map(p => p.id), compatibilityScore: matchingGuideScore([...confirmed, ...selected]), introducesCrossCountry: new Set([...confirmed, ...selected].map(p => normalizeTeamCountry(p.country))).size > 1 } as ProposedBackfillDto);
+      if (selected.length) proposedBackfills.push({ teamId: team.id, teamName: team.name, group: null, currentMemberCount: confirmed.length, targetSize: Math.min(config.teamSizeMax, 5), participantsToAdd: selected.map(p => { const source = prepared.find(person => person.participant.id === p.id)!; return { id: p.id, participantId: p.participantId, firstName: p.firstName, lastName: p.lastName, country: p.country, skills: p.skills, interests: p.interests, skillProfile: source.skillProfile }; }), briefId: team.briefId || null, verticalPreferences: [], existingCountries: [...new Set(confirmed.map(p => p.country))], addAsPending: true, skillBalanceAfter: this.calculateTeamSkillBalance(prepared.filter(p => [...confirmed, ...selected].some(person => person.id === p.participant.id))), participantIdsToAdd: selected.map(p => p.id), compatibilityScore: matchingGuideScore([...confirmed, ...selected]), introducesCrossCountry: new Set([...confirmed, ...selected].map(p => normalizeTeamCountry(p.country))).size > 1 } as ProposedBackfillDto);
     }
     if (!rows.length) warnings.push("No eligible participants found for team formation");
     const formed = config.matchingScope === "backfill" ? { teams: [], unassigned: available } : formAtfTeams(available, config.teamSizeMax, config, config.teamSizeMin);
@@ -165,7 +166,7 @@ export class TeamFormationService {
       const waived = config.minimumBuilders === 0 || coverage.counted < config.minimumBuilders && config.shortageAction === "exception";
       const report = evaluateTeamRules(cohort, people, { builderPolicy: { ...config, minimumBuilders: waived ? 0 : config.minimumBuilders }, competitionCountry, hasBrief: !!brief, problemCountry: brief ? briefCountry(brief) : undefined });
       const guideScore = matchingGuideScore(people, config);
-      return { proposedTeamId: uuidv4(), suggestedName: availableTeamName(`Team ${index + 1}`, takenNames), group: lead.group || null, participantIds: people.map(p => p.id),
+      return { proposedTeamId: uuidv4(), suggestedName: availableTeamName(`Team ${index + 1}`, takenNames), group: null, participantIds: people.map(p => p.id),
         registrationOutcome: waived ? "exception" : report.canRegister ? "registered" : "draft",
         participants: preparedMembers.map(p => ({ builderStatus: formationBuilderStatus(p.participant), id: p.participant.id, participantId: p.participant.participantId, firstName: p.participant.firstName, lastName: p.participant.lastName, country: p.participant.country, skills: p.skills, interests: p.interests, isProposedLead: p.participant.id === lead.id, isProposedCoLead: p.participant.id === coLead.id, skillProfile: p.skillProfile })),
         leadParticipantId: lead.id, coLeadParticipantId: coLead.id, compatibilityScore: guideScore, scoreBreakdown: { skillScore: 0, interestScore: 0, verticalScore: 0, countryScore: 0, techBalanceScore: 0, total: guideScore },
@@ -198,7 +199,7 @@ export class TeamFormationService {
     };
     if (builderSummary.draftTeams) warnings.push(`${builderSummary.draftTeams} team(s) will remain drafts until their builder requirement is met`);
     if (builderSummary.exceptionTeams) warnings.push(`${builderSummary.exceptionTeams} team(s) may register and progress under an explicit staff builder exception`);
-    const preview = { previewId: uuidv4(), builderSummary, cohortId, cohortName: cohort.name, generatedAt: new Date(), proposedTeams, proposedBackfills, proposedBriefAssignments, unassignedParticipantIds, unassignedBriefIds: approvedBriefs.filter(brief => (capacity.get(brief.id) || 0) > 0).map(brief => brief.id), statistics, configUsed: config, warnings, policyVersion: "atf-2026-v7", deadlineVersion: cohort.teamRuleDeadlineVersion, sourceVersions, cohortVersion: cohort.updatedAt?.toISOString() };
+    const preview = { previewId: uuidv4(), builderSummary, cohortId, cohortName: cohort.name, generatedAt: new Date(), proposedTeams, proposedBackfills, proposedBriefAssignments, unassignedParticipantIds, unassignedBriefIds: approvedBriefs.filter(brief => (capacity.get(brief.id) || 0) > 0).map(brief => brief.id), statistics, configUsed: config, warnings, policyVersion: FORMATION_POLICY_VERSION, deadlineVersion: cohort.teamRuleDeadlineVersion, sourceVersions, cohortVersion: cohort.updatedAt?.toISOString() };
     await this.previewStore.set("formation:" + cohortId, preview, 30 * 60 * 1000);
     return preview;
   }
@@ -208,7 +209,7 @@ export class TeamFormationService {
    */
   async getTeamFormationPreview(cohortId: string): Promise<TeamFormationPreviewDto | null> {
     const preview = await this.previewStore.get<TeamFormationPreviewDto>("formation:" + cohortId);
-    return preview?.policyVersion === "atf-2026-v7" ? preview : null;
+    return preview?.policyVersion === FORMATION_POLICY_VERSION ? preview : null;
   }
 
   /**
@@ -228,7 +229,7 @@ export class TeamFormationService {
     actor?: { id: string; role: string; email?: string },
   ): Promise<{ createdTeamCount: number; backfilledTeamCount: number; briefsAssigned: number; errors: string[] }> {
     const preview = await this.previewStore.get<TeamFormationPreviewDto>("formation:" + cohortId);
-    if (!preview || preview.policyVersion !== "atf-2026-v7") throw new BadRequestException("Run a fresh team formation preview under the current ATF rules before finalizing");
+    if (!preview || preview.policyVersion !== FORMATION_POLICY_VERSION) throw new BadRequestException("Run a fresh team formation preview under the current ATF rules before finalizing");
     if (dto.previewId && dto.previewId !== preview.previewId) throw new ConflictException("Another preview replaced this one. Reload and review it before finalizing");
     const cohort = await this.cohortRepository.findOneBy({ id: cohortId });
     if (!cohort) throw new NotFoundException("Cohort not found");
@@ -271,7 +272,7 @@ export class TeamFormationService {
       if (!brief || !isPoolBrief(brief) || team.cohortId !== cohortId || team.briefId) throw new BadRequestException("An existing team or brief changed since the preview; run it again");
       const country = briefCountry(brief);
       if (!isBriefCountryAllowed(brief, members.map(member => member.country))) throw new BadRequestException("The problem country must match a country where a team member lives");
-      await this.teamRepository.update(team.id, { briefId: brief.id, competitionCountry: country, challengeStartedAt: null, status: TeamStatus.FORMING });
+      await this.teamRepository.update(team.id, { briefId: brief.id, problemChosenAt: new Date(), competitionCountry: country, challengeStartedAt: null, status: TeamStatus.FORMING });
       briefsAssigned++;
     }
     const plans = preview.proposedTeams.map(team => ({ ids: team.participantIds.filter(id => !excluded.has(id) && !manualIds.has(id)), name: team.suggestedName, generatedName: true, lead: team.leadParticipantId, coLead: team.coLeadParticipantId, briefId: team.assignedBriefId }));
@@ -746,8 +747,7 @@ export class TeamFormationService {
     const participants = await this.participantRepository.find({ where: { id: In(participantIds), cohortId } });
     const lead = participants.find(participant => participant.id === leadParticipantId);
     if (!lead || participants.length !== new Set(participantIds).size) throw new BadRequestException("Every member and the team lead must belong to this cohort");
-    const group = resolveCohortGroup(cohort, lead.group);
-    if (participants.some(participant => (participant.group || null) !== group)) throw new BadRequestException("Every team member must belong to the team lead's group");
+    const group = null;
     await resolveCohortTeamDeadlines(this.teamRepository.manager, cohort);
     assertJoiningWindow(cohort);
     if (new Set(participantIds).size !== participantIds.length || !participantIds.includes(coLeadParticipantId) || leadParticipantId === coLeadParticipantId) throw new BadRequestException("Team members and lead/co-lead selections must be unique and valid");
@@ -779,6 +779,7 @@ export class TeamFormationService {
     
     if (briefId) {
       teamData.briefId = briefId;
+      teamData.problemChosenAt = new Date();
     }
 
     const team = this.teamRepository.create(teamData);
@@ -829,7 +830,7 @@ export class TeamFormationService {
       if (await this.teamMemberRepository.countBy({ participantId })) throw new BadRequestException("Participant already has a team membership");
       additions.push(await assertMemberAdmission(this.teamRepository.manager, teamId, participantId));
     }
-    if (!canShareTeam([...confirmed, ...additions])) throw new BadRequestException("Backfill would violate group or cross-country consent rules");
+    if (!canShareTeam([...confirmed, ...additions])) throw new BadRequestException("Backfill would violate cross-country consent rules");
     // Create team members for the new participants with PENDING status
     // Team lead will need to approve these members
     const members: TeamMember[] = [];

@@ -4,6 +4,7 @@ import { Cohort } from "@/database/entities/cohort.entity";
 import { Stage } from "@/database/entities/stage.entity";
 
 export async function resolveCohortTeamDeadlines(manager: EntityManager, cohort: Cohort) {
+  if (cohort.stageTimingMode === "rolling") { cohort.teamRuleDeadlines = { joining: null, certification: null }; cohort.teamRuleDeadlineVersion = JSON.stringify(["rolling", cohort.formationOpen, cohort.rollingStartedAt]); return cohort.teamRuleDeadlines; }
   const fixed = await manager.find(Stage, { where: { cohortId: cohort.id } });
   const formation = fixed.find(stage => stage.workflowKey === "team"), proposal = fixed.find(stage => stage.workflowKey === "proposal");
   if (formation && proposal) { cohort.teamJoiningStageId = formation.id; cohort.learningCertificationStageId = proposal.id; }
@@ -16,6 +17,11 @@ export async function resolveCohortTeamDeadlines(manager: EntityManager, cohort:
   return cohort.teamRuleDeadlines;
 }
 export async function validateCohortDeadlineStages(manager: EntityManager, cohort: Cohort) {
+  if (cohort.stageTimingMode === "rolling") {
+    const ids = [...new Set([cohort.teamJoiningStageId, cohort.learningCertificationStageId].filter(Boolean))] as string[];
+    if (ids.length && await manager.count(Stage, { where: { id: In(ids), cohortId: cohort.id } }) !== ids.length) throw new BadRequestException("Select stages belonging to this cohort");
+    return;
+  }
   const requestedJoin = cohort.teamJoiningStageId, requestedCertificate = cohort.learningCertificationStageId;
   await resolveCohortTeamDeadlines(manager, cohort);
   if (requestedJoin !== cohort.teamJoiningStageId || requestedCertificate !== cohort.learningCertificationStageId) throw new BadRequestException("ATF cohorts use Step 1 for joining and Step 3 for learning certification; edit those step deadlines");
