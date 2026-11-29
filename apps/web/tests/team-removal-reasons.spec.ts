@@ -84,6 +84,8 @@ test('ordinary members do not gain removal-request controls', async ({ page, con
 
 test('staff can read the note on the request and both decision dialogs, with markup displayed as plain text', async ({ page, context }) => {
   await setup(page, context, { staff: true });
+  await expect(page.getByRole('link', { name: 'Example Lead', exact: true })).toHaveAttribute('href', `/staff/participants/${id}`);
+  await expect(page.getByRole('link', { name: 'Target Member', exact: true })).toHaveAttribute('href', `/staff/participants/${targetId}`);
   const reason = page.getByText(note, { exact: true });
   await expect(reason).toBeVisible(); await expect(reason).toHaveCSS('white-space', 'pre-wrap');
   for (const action of ['Approve', 'Reject']) {

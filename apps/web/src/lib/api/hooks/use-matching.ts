@@ -351,6 +351,7 @@ export function useRunTeamFormation() {
       api.post<TeamFormationPreview>(`/admin/cohorts/${cohortId}/matching/formation/run`, dto || {}),
     onSuccess: (data) => {
       queryClient.setQueryData(teamFormationKeys.preview(data.cohortId), data);
+      queryClient.invalidateQueries({ queryKey: ["team-formation", "report", data.cohortId] });
       queryClient.invalidateQueries({
         queryKey: teamFormationKeys.participantStatus(data.cohortId),
       });
@@ -371,6 +372,7 @@ export function useFinalizeTeamFormation() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: teamFormationKeys.preview(data.cohortId) });
+      queryClient.invalidateQueries({ queryKey: ["team-formation", "report", data.cohortId] });
       queryClient.invalidateQueries({
         queryKey: teamFormationKeys.participantStatus(data.cohortId),
       });
@@ -390,6 +392,7 @@ export function useClearTeamFormationPreview() {
     },
     onSuccess: (cohortId) => {
       queryClient.setQueryData(teamFormationKeys.preview(cohortId), null);
+      queryClient.invalidateQueries({ queryKey: ["team-formation", "report", cohortId] });
     },
   });
 }
@@ -401,5 +404,5 @@ export function useFormationDefaults(cohortId: string) {
 export function useSaveFormationDefaults(cohortId: string) {
   const client = useQueryClient();
   return useMutation({ mutationFn: (body: { config: FormationSettings; expectedUpdatedAt: string }) => api.patch<{ settings: FormationSettings; updatedAt: string }>(`/admin/cohorts/${cohortId}/matching/formation/defaults`, body),
-    onSuccess: data => { client.setQueryData(['formation-defaults', cohortId], data); client.setQueryData(teamFormationKeys.preview(cohortId), null); client.invalidateQueries({ queryKey: ['cohorts'] }); } });
+    onSuccess: data => { client.setQueryData(['formation-defaults', cohortId], data); client.setQueryData(teamFormationKeys.preview(cohortId), null); client.invalidateQueries({ queryKey: ['team-formation', 'report', cohortId] }); client.invalidateQueries({ queryKey: ['cohorts'] }); } });
 }
