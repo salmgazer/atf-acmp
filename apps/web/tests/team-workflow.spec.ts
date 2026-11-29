@@ -4,13 +4,24 @@ const date = "2040-02-01T23:59:00.000Z";
 const briefAnswers = { hasOrganization: "No", setting: "Community clinics", sector: "Healthcare", country: "Ghana", city: "Accra", title: "Missed clinic appointments", problemStatement: "Patients miss appointments in community clinics.", description: "Patients cannot easily track their appointments.", affected: "About 100 people, based on clinic records.", cost: "Lost time and delayed care.", workarounds: "Paper cards are often misplaced.", urgency: "The clinic serves more patients now.", expectedOutcomes: "Fewer missed appointments.", improvement: "More patients attend on time.", dataDescription: "Two years of clinic appointment records.", contactName: "External Contact", contactRole: "Clinic manager", contactEmail: "contact@example.test", contactPhone: "+233123456789", contactConnection: "Manages appointments.", contactSupport: "Yes", contactConsent: true, discovery: "Research", discoveryDetails: "We interviewed clinic users.", consultationCount: 3, findings: "Appointment cards are often lost.", q1: "judgement", q2: "good_records", q3: "hard", q4: "yes", q5: "clear", q6: "very_often", contactReviewed: "Yes", q7: "meaningful", q8: "local", sensitivities: ["Health information"], conflict: "No", original: true, acceptReview: true, shareWithTeams: false };
 const proposalAnswers = { projectName: "Clinic reminders", summary: "Help patients keep their appointments.", learning: "Patients need reminders.", solution: "A reminder service.", aiApproach: "Classify incoming requests.", whyAi: "Understand varied messages.", technology: "TypeScript and PostgreSQL.", dataPermission: "Clinic data with permission.", llmPlatform: "To be agreed with ATF", creditsPlan: "Small prototype tests.", demoScope: "Working reminders.", milestones: [1, 2, 3].map(i => ({ milestone: `Milestone ${i}`, date: `2040-01-0${i}` })), testing: "Test with clinic volunteers.", risks: "Data delays; start with synthetic data.", responsibleAi: "Keep a human reviewer.", directBeneficiaries: "Clinic patients.", indirectBeneficiaries: "Families.", indicators: [1, 2].map(i => ({ indicator: `Metric ${i}`, measurement: "Survey", target: "20" })), impactType: "Social impact", impactExplanation: "Improved access to care.", afterChallenge: "Pilot with another clinic.", skills: "Research and engineering.", mentorSupport: ["Technical or AI"], mentorSupportDetails: "Review the architecture.", weeklyHours: 6, original: true, aiWriting: "No", acceptRules: true, shareWithContact: true, surveyConsent: true };
 
-async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; viewer?: boolean; passed?: boolean; own?: boolean; choosing?: boolean; noTeam?: boolean; failProgress?: boolean; warmup?: boolean; missingExercise?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; viewer?: boolean; passed?: boolean; own?: boolean; choosing?: boolean; noTeam?: boolean; failProgress?: boolean; warmup?: boolean; missingExercise?: boolean; rolling?: boolean; formationClosed?: boolean } = {}) {
   const portal = options.staff ? "staff" : "participant";
   const user = { id: participantId, role: options.staff ? options.viewer ? "viewer" : "program_manager" : "participant", firstName: "Synthetic", lastName: "Lead", email: "synthetic@example.test", participantId: "SYNTHETIC-ID", participant: { id: participantId, cohortId }, cohortId, status: "assigned", onboardingComplete: true, mustChangePassword: false, country: "Ghana", skills: [], interests: [] };
   const team = { id: teamId, name: "Synthetic team", cohortId, briefId: options.choosing ? null : briefId, briefPreference: options.own ? "own" : "partner", githubRepoUrl: "https://github.com/example/project" };
   const stages = ["team", "problem", "proposal", "warmup", "evaluation", "build"].map((key, index) => ({ id: `workflow-stage-${key}`, cohortId, workflowKey: key, number: index + 1, name: ["Form a team", "Choose a problem", "Submit a proposal", "Team warmup", "Pass evaluation", "Build and submit"][index], deadline: date, type: "mixed", requirements: key === "warmup" && !options.missingExercise ? { exerciseUrl: "https://atf.example.test/warmup" } : {}, isActive: true, isOpen: true, allowLateSubmissions: false, stats: { total: 0 } }));
   const completedCount = options.noTeam ? 0 : options.passed ? 5 : options.warmup ? 3 : options.choosing ? 1 : 2;
   const progress: any = { team: options.noTeam ? null : { ...team, briefTitle: options.choosing ? undefined : "Community clinic problem" }, canEdit: true, canSubmitOwnBrief: true, learningComplete: true, ownBrief: options.own ? { id: briefId, status: "draft" } : null, proposal: { id: submissionId, status: options.passed ? "approved" : "draft" }, steps: stages.map((stage, index) => ({ key: stage.workflowKey, number: stage.number, name: stage.name, stageId: stage.id, deadline: date, completed: index < completedCount, status: index < completedCount ? "completed" : index === completedCount ? "available" : "locked" })) };
+  const cohort: any = { id: cohortId, name: "Synthetic cohort", status: "active", stageTimingMode: options.rolling ? "rolling" : "fixed", formationOpen: !options.formationClosed, deadlines: {}, countries: ["Ghana"] };
+  if (options.rolling) {
+    progress.timingMode = "rolling"; progress.formationOpen = !options.formationClosed;
+    for (const [index, step] of progress.steps.entries()) {
+      const started = index <= completedCount && !options.noTeam;
+      const due = started && !["team", "evaluation"].includes(step.key) ? new Date(Date.now() + 7 * 86400000).toISOString() : null;
+      const timing = { mode: "rolling", startedAt: started ? new Date().toISOString() : null, dueAt: due, completedAt: step.completed ? new Date().toISOString() : null, allowedDays: ["team", "evaluation"].includes(step.key) ? null : 7, previousStageId: index ? stages[index - 1].id : null, previousStageName: index ? stages[index - 1].name : null, unlocked: index <= completedCount && !(options.noTeam && options.formationClosed) };
+      Object.assign(step, { timing, deadline: due, startDate: timing.startedAt });
+      Object.assign(stages[index], { teamTiming: timing, deadline: due, previousStageId: timing.previousStageId, allowedDays: timing.allowedDays });
+    }
+  }
   let own = { id: briefId, status: "draft", answers: briefAnswers, fileUrls: [] as any[] }, submission: any = { id: submissionId, teamId, stageId: stages[2].id, stage: stages[2], team, status: options.staff ? "pending_approval" : "draft", content: options.warmup ? { deploymentUrl: "", repositoryUrl: "" } : proposalAnswers, fileUrls: [] };
   const writes: Array<{ path: string; body: any }> = [];
   await context.addCookies([{ name: "auth_token", value: "present", url: "http://localhost:63781" }, { name: "auth_portal", value: portal, url: "http://localhost:63781" }]);
@@ -41,12 +52,13 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
     else if (path.includes("/stages/")) data = stages.find(stage => path.endsWith(stage.id));
     else if (path.endsWith(`/briefs/${briefId}`)) data = { id: briefId, source: "team", cohortId, title: "Community clinic problem", description: "A clinic problem", status: "submitted", fitScore: 100, impactScore: 4, createdAt: "2026-11-18T12:00:00Z", imageUrls: [], tags: [], maxTeams: 25, teamsCount: 0 };
     else if (path.endsWith("/cohorts")) data = { data: [{ id: cohortId, name: "Synthetic cohort" }], total: 1 };
-    else if (path.endsWith(`/cohorts/${cohortId}`)) data = { id: cohortId, name: "Synthetic cohort", status: "active", deadlines: {}, countries: ["Ghana"] };
+    else if (path.endsWith(`/cohorts/${cohortId}`)) data = cohort;
+    else if (path.endsWith(`/cohorts/${cohortId}/timing`)) { Object.assign(cohort, { stageTimingMode: request.postDataJSON().timingMode, formationOpen: request.postDataJSON().formationOpen }); data = cohort; }
     else if (path.endsWith(`/teams/my/${participantId}`)) data = options.noTeam ? null : team;
     else if (path.endsWith("/unread-count")) data = { count: 0 };
     await route.fulfill({ json: data });
   });
-  return { writes, progress, stages };
+  return { writes, progress, stages, cohort };
 }
 
 test("six steps use completion events, with no evaluation-stage participant submission", async ({ page, context }) => {
@@ -250,4 +262,84 @@ test('warmup explains that ATF must provide the exercise before submissions open
   await expect(page.getByRole('status').filter({ hasText: 'ATF will share the exercise link here' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit warmup for AI evaluation' })).toHaveCount(0);
   await expect(page.getByLabel('Public deployment URL')).toBeDisabled();
+});
+
+
+test("rolling dashboard shows the personal countdown and disabled future stages on mobile", async ({ page, context }) => {
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  await setup(page, context, { rolling: true }); await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/participant/dashboard");
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  await expect(roadmap.locator("li")).toHaveCount(6);
+  await expect(roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) })).toContainText("Your team’s deadline");
+  await expect(roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) }).getByRole("timer")).toContainText("remaining");
+  const warmup = roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
+  await expect(warmup).toHaveAttribute("data-state", "locked");
+  await expect(warmup).toContainText("7 days after Submit a proposal is completed. The countdown has not started.");
+  await expect(warmup.getByRole("timer")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("rolling proposal form uses the personal deadline and future warmup stays locked", async ({ page, context }) => {
+  await setup(page, context, { rolling: true });
+  await page.goto("/participant/submissions/workflow-stage-proposal");
+  await expect(page.getByRole("heading", { name: "Team proposal", exact: true })).toBeVisible();
+  await expect(page.getByRole("timer")).toContainText("remaining");
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByText("Submit your proposal and complete the learning checks before starting team warmup", { exact: false })).toBeVisible();
+});
+
+test("staff can opt a cohort into rolling allowances and formation closure", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true });
+  await page.goto(`/staff/cohorts/${cohortId}/stages`);
+  await page.getByLabel("Deadline model").selectOption("rolling");
+  await page.getByLabel("Team formation", { exact: true }).selectOption("closed");
+  const fields = page.getByLabel("Allowed days", { exact: true });
+  await expect(fields).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Save timing settings" })).toBeDisabled();
+  for (let i = 0; i < 4; i++) await fields.nth(i).fill(String(5 + i));
+  await page.getByRole("button", { name: "Save timing settings" }).click();
+  await expect(page.getByText("Stage timing saved", { exact: true })).toBeVisible();
+  expect(state.writes.find(write => write.path.endsWith("/timing"))?.body).toEqual({ timingMode: "rolling", formationOpen: false, stages: ["problem", "proposal", "warmup", "build"].map((key, index) => ({ stageId: `workflow-stage-${key}`, allowedDays: 5 + index })) });
+  await expect(page.getByLabel("Deadline (UTC)", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Save step 2", exact: true }).click();
+  const step = state.writes.at(-1)!;
+  expect(step.body).not.toHaveProperty("deadline"); expect(step.body).not.toHaveProperty("startDate");
+});
+
+test("closed rolling formation disables team creation and joining", async ({ page, context }) => {
+  await setup(page, context, { noTeam: true, rolling: true, formationClosed: true });
+  await page.goto("/participant/team");
+  await expect(page.getByRole("status").filter({ hasText: "Team formation is closed" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create Team", exact: true })).toBeDisabled();
+  await page.getByPlaceholder("Enter 8-character code").fill("TESTCODE");
+  await expect(page.getByRole("button", { name: "Join", exact: true })).toBeDisabled();
+});
+
+
+test("read-only staff can inspect rolling allowances but cannot change timing", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true, viewer: true });
+  state.cohort.stageTimingMode = "rolling";
+  for (const stage of state.stages) Object.assign(stage, { allowedDays: ["team", "evaluation"].includes(stage.workflowKey) ? null : 7 });
+  await page.goto(`/staff/cohorts/${cohortId}/stages`);
+  await expect(page.getByLabel("Deadline model")).toHaveValue("rolling");
+  await expect(page.getByLabel("Deadline model")).toBeDisabled();
+  await expect(page.getByLabel("Allowed days", { exact: true }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save timing settings" })).toHaveCount(0);
+  expect(state.writes).toEqual([]);
+});
+
+test("unsaved rolling timing choices survive a stage-data refresh", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true });
+  await page.goto(`/staff/cohorts/${cohortId}/stages`);
+  await page.getByLabel("Deadline model").selectOption("rolling");
+  const fields = page.getByLabel("Allowed days", { exact: true });
+  for (let index = 0; index < 4; index++) await fields.nth(index).fill(String(5 + index));
+  Object.assign(state.stages[1], { instructions: "Updated instructions from another editor" });
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/stats"));
+  await page.getByRole("button", { name: "Save step 2", exact: true }).click();
+  await refreshed;
+  await expect(page.getByLabel("Deadline model")).toHaveValue("rolling");
+  for (let index = 0; index < 4; index++) await expect(fields.nth(index)).toHaveValue(String(5 + index));
 });

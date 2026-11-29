@@ -1,4 +1,5 @@
 "use client";
+import { StageCountdown } from "./stage-countdown";
 
 import Link from "next/link";
 import { CheckCircle, ChevronRight, Clock, Lock } from "lucide-react";
@@ -54,7 +55,7 @@ export function ProgrammeRoadmap({ progress }: { progress: TeamWorkflowProgress 
           </div>
           <h3 className="text-sm font-semibold">{step.name}</h3>
           <span className="text-xs font-medium">{state.label}</span>
-          {step.deadline && <p className="text-xs">Deadline: {formatUtcDeadline(step.deadline)}</p>}
+          <StageCountdown timing={step.timing} deadline={step.deadline} completed={step.completed} />
           {state.locked ? <p className="text-xs leading-relaxed">{state.explanation}</p> : <Link href={stepHref(step, progress)} className="mt-auto inline-flex items-center gap-1 pt-1 text-sm font-medium text-primary hover:underline">{step.completed || step.key === "evaluation" ? "View stage" : "Continue"}<ChevronRight aria-hidden="true" className="h-4 w-4" /></Link>}
         </li>;
       })}

@@ -17,10 +17,10 @@ describe("Participant-compatible team discovery", () => {
     return { service, participants, qb };
   }
 
-  it("shows same-country teams without requiring cross-country consent and filters other groups/countries", async () => {
+  it("shows same-country teams without requiring cross-country consent across groups while filtering incompatible countries", async () => {
     const self = person("self"), local = person("local", "GH"), foreign = person("foreign", "Kenya", true), other = person("other", "Ghana", true, "B");
     const { service } = fixture(self, [team("local", [local]), team("foreign", [foreign]), team("other", [other], "B")], [local, foreign, other]);
-    expect((await service.findOpenTeams("cohort", undefined, self.id)).map(t => t.id)).toEqual(["local"]);
+    expect((await service.findOpenTeams("cohort", undefined, self.id)).map(t => t.id)).toEqual(["local", "other"]);
   });
   it("requires the requester and every confirmed teammate to opt in, including already mixed teams", async () => {
     const self = person("self", "Ghana", true), foreign = person("foreign", "Kenya", true), unwilling = person("unwilling", "Ghana", false);
@@ -43,10 +43,10 @@ describe("Participant-compatible team discovery", () => {
     expect((await fixture(self, teams, members, 4).service.findOpenTeams("cohort", undefined, self.id)).map(t => t.id)).toEqual(["three"]);
     expect((await fixture(self, teams, members, 8).service.findOpenTeams("cohort", undefined, self.id)).map(t => t.id)).toEqual(["three", "four"]);
   });
-  it("fails closed for missing member profiles and legacy mixed-group rosters", async () => {
+  it("fails closed for missing profiles but accepts mixed-group rosters", async () => {
     const self = person("self"), other = person("other", "Ghana", false, "B");
     const { service } = fixture(self, [team("missing", [person("missing")]), team("mixed", [other])], [other]);
-    expect(await service.findOpenTeams("cohort", undefined, self.id)).toEqual([]);
+    expect((await service.findOpenTeams("cohort", undefined, self.id)).map(team => team.id)).toEqual(["mixed"]);
   });
   it("preserves staff discovery without applying a participant's personal preferences", async () => {
     const { service, participants } = fixture(person("self"), [team("other", [person("other", "Kenya")], "B")], []);
@@ -112,12 +112,12 @@ describe("Participant-compatible team discovery", () => {
     await expect(service.removeMember("team", "lead")).rejects.toThrow("only member");
   });
 
-  it("explains group and cross-country failures separately without relaxing direct admission", async () => {
+  it("accepts different import groups while preserving cross-country consent", async () => {
     const self = { ...person("self", "Kenya", true), status: "ready", onboardingComplete: true, learningHalfwayReached: true, preference: { crossCountryWilling: true, matchingProfileCompletedAt: new Date() } };
     const deadline = new Date(Date.now() + 86400000);
     const manager = { find: async () => [{ id: "joining", deadline, updatedAt: new Date() }], findOne: async () => self };
     const cohort = { id: "cohort", status: "active", groups: ["A", "B"], teamJoiningStageId: "joining" };
-    await expect(assertParticipantTeamAdmission(manager as any, cohort as any, "self", [person("lead", "Ghana", true, "B")])).rejects.toThrow("same cohort group");
+    await expect(assertParticipantTeamAdmission(manager as any, cohort as any, "self", [person("lead", "Ghana", true, "B")])).resolves.toBe(self);
     await expect(assertParticipantTeamAdmission(manager as any, cohort as any, "self", [person("lead", "Ghana", false)])).rejects.toThrow("every member");
     await expect(assertParticipantTeamAdmission(manager as any, cohort as any, "self", [person("lead", "Ghana", true)])).resolves.toBe(self);
   });

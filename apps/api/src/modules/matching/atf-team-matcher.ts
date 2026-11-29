@@ -53,10 +53,8 @@ export function selectAtfTeam(pool: TeamRuleParticipant[], maximum = 5, policy: 
 }
 export function formAtfTeams(pool: TeamRuleParticipant[], maximum = 5, policy: FormationSettings = { ...DEFAULT_FORMATION_SETTINGS, shortageAction: 'leave_unassigned' }, minimumSize = 3): { teams: TeamRuleParticipant[][]; unassigned: TeamRuleParticipant[] } {
   let remaining = [...pool]; const teams: TeamRuleParticipant[][] = [];
-  const groups = [...new Set(remaining.map(p => p.group || null))].sort();
   const pass = (requirement: FormationSettings) => {
-    for (const group of groups) {
-      let available = remaining.filter(p => (p.group || null) === group);
+      let available = [...remaining];
       while (available.length >= minimumSize) {
         const remainder = available.length % maximum;
         const target = available.length > maximum && remainder > 0 && remainder < minimumSize ? Math.max(minimumSize, maximum - (minimumSize - remainder)) : maximum;
@@ -65,7 +63,6 @@ export function formAtfTeams(pool: TeamRuleParticipant[], maximum = 5, policy: F
         const selected = new Set(team.map(p => p.id));
         teams.push(team); available = available.filter(p => !selected.has(p.id)); remaining = remaining.filter(p => !selected.has(p.id));
       }
-    }
   };
   pass(policy);
   if (policy.shortageAction !== 'leave_unassigned' && policy.minimumBuilders > 0) pass({ ...policy, minimumBuilders: 0 });

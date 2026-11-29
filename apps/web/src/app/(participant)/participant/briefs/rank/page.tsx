@@ -1,4 +1,6 @@
 "use client";
+import { StageCountdown } from "@/components/submissions/stage-countdown";
+import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
 
 import { Fragment, useState, useEffect } from "react";
 import Link from "next/link";
@@ -203,6 +205,9 @@ function DragOverlayItem({ brief, rank }: { brief: Brief; rank: number }) {
 
 function RankingContent() {
   const router = useRouter();
+  const { data: programme } = useTeamWorkflow();
+  const problemStep = programme?.steps.find(step => step.key === "problem");
+  const rollingClosed = programme?.timingMode === "rolling" && (programme.team ? !!problemStep?.timing?.dueAt && Date.parse(problemStep.timing.dueAt) < Date.now() && !problemStep.allowLateSubmissions : programme.formationOpen === false);
   const [orderedBriefs, setOrderedBriefs] = useState<Brief[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [initialized, setInitialized] = useState(false);
@@ -299,7 +304,7 @@ function RankingContent() {
 
   // Handle save
   const handleSave = () => {
-    if (!participant || !hasChanges || loadFailed || activeId || updateRankingsMutation.isPending) return;
+    if (rollingClosed || !participant || !hasChanges || loadFailed || activeId || updateRankingsMutation.isPending) return;
     updateRankingsMutation.mutate({ participantId: participant.id, briefRankings: topRankings });
   };
 
@@ -331,6 +336,8 @@ function RankingContent() {
           </div>
         </div>
 
+        {programme?.timingMode === "rolling" && <StageCountdown timing={problemStep?.timing} completed={problemStep?.completed} />}
+        {rollingClosed && <p role="alert" className="rounded-lg border p-3 text-sm">Your problem-selection window is closed. Contact ATF staff if changes are needed.</p>}
         {loadFailed && <div role="alert" className="space-y-2 rounded-lg border border-destructive p-3 text-sm"><p>Could not load your briefs or saved rankings. Try again before saving.</p><Button variant="outline" onClick={() => { void refetchPreferences(); void refetchBriefs(); }}>Try again</Button></div>}
         {!loadFailed && !orderedBriefs.length && <p className="py-8 text-center text-sm text-muted-foreground">No approved briefs are currently available to rank.</p>}
 
@@ -377,7 +384,7 @@ function RankingContent() {
           className="w-full"
           size="lg"
           onClick={handleSave}
-          disabled={updateRankingsMutation.isPending || !hasChanges || loadFailed || activeId !== null}
+          disabled={rollingClosed || updateRankingsMutation.isPending || !hasChanges || loadFailed || activeId !== null}
         >
           {updateRankingsMutation.isPending ? (
             <>

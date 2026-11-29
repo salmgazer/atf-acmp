@@ -253,8 +253,6 @@ export function useTeams(params?: TeamQueryParams) {
       if (params?.page) searchParams.set("page", String(params.page));
       if (params?.limit) searchParams.set("limit", String(params.limit));
       if (params?.cohortId) searchParams.set("cohortId", params.cohortId);
-      if (params?.group) searchParams.set("group", params.group);
-      if (params?.ungrouped) searchParams.set("ungrouped", "true");
       if (params?.status) searchParams.set("status", params.status);
       if (params?.briefId) searchParams.set("briefId", params.briefId);
       if (params?.organizationId) searchParams.set("organizationId", params.organizationId);
@@ -335,12 +333,12 @@ export function useTeamSessions(teamId: string) {
   });
 }
 
-export function useSearchAvailableParticipants(cohortId: string, query: string, group?: string | null) {
+export function useSearchAvailableParticipants(cohortId: string, query: string) {
   return useQuery({
-    queryKey: [...teamKeys.searchParticipants(cohortId, query), group],
+    queryKey: teamKeys.searchParticipants(cohortId, query),
     queryFn: () =>
       api.get<any[]>(
-        `/teams/search/participants?cohortId=${cohortId}&query=${encodeURIComponent(query)}${group === null ? "&ungrouped=true" : group !== undefined ? `&group=${encodeURIComponent(group)}` : ""}`
+        `/teams/search/participants?cohortId=${cohortId}&query=${encodeURIComponent(query)}`
       ),
     enabled: !!cohortId && query.length >= 2,
   });

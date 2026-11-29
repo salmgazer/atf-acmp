@@ -6,6 +6,7 @@ import { LanguageNeutralBuildersAndWarmup1795478400000 } from "@/database/migrat
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 (databaseUrl ? describe : describe.skip)("Language-neutral builder and six-step migration", () => {
   let admin: DataSource, db: DataSource, database: string;
+  let allMigrations: DataSource["migrations"];
   beforeAll(async () => {
     const url = new URL(databaseUrl!);
     if (!/^\/acmp_regression_[a-z0-9_]+_test$/.test(url.pathname) || !["127.0.0.1", "localhost"].includes(url.hostname)) throw new Error("Disposable regression cluster required");
@@ -13,7 +14,8 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     url.pathname = "/postgres"; admin = await new DataSource({ type: "postgres", url: url.toString() }).initialize();
     await admin.query(`CREATE DATABASE "${database}"`); url.pathname = `/${database}`;
     db = await new DataSource({ type: "postgres", url: url.toString(), entities: [path.join(__dirname, "../../src/database/entities/*.entity.ts")], migrations: [path.join(__dirname, "../../src/database/migrations/*.ts")] }).initialize();
-    db.migrations = db.migrations.filter(m => !m.constructor.name.startsWith("LanguageNeutralBuildersAndWarmup")); await db.runMigrations();
+    allMigrations = [...db.migrations];
+    db.migrations = db.migrations.filter(m => Number(m.constructor.name.slice(-13)) < 1795478400000); await db.runMigrations();
   }, 120000);
   afterAll(async () => { if (db?.isInitialized) await db.destroy(); if (admin?.isInitialized) { if (database) await admin.query(`DROP DATABASE "${database}"`); await admin.destroy(); } });
   it("retains every previously qualified builder, dates, IDs, submissions and proposal records", async () => {
@@ -58,9 +60,12 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(stages[3]).toMatchObject({ requires_ai_evaluation: true, requires_manual_approval: false, requirements: {} });
     expect(stages[2].requires_manual_approval).toBe(false);
     expect((await db.query("SELECT team_joining_stage_id,learning_certification_stage_id FROM cohorts WHERE id=$1", [cohort]))[0]).toEqual({ team_joining_stage_id: stageIds[0], learning_certification_stage_id: stageIds[2] });
-    expect((await db.driver.createSchemaBuilder().log()).upQueries.map(q => q.query)).toEqual([]);
+
     expect((await db.query("SELECT * FROM submissions WHERE id=$1", [proposalId]))[0]).toEqual(originalProposal);
     expect(await db.runMigrations()).toEqual([]);
     await expect(db.undoLastMigration()).rejects.toThrow("must be preserved");
+    db.migrations = allMigrations;
+    await db.runMigrations();
+    expect((await db.driver.createSchemaBuilder().log()).upQueries.map(q => q.query)).toEqual([]);
   }, 120000);
 });
