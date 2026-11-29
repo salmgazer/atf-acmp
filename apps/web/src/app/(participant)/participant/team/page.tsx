@@ -1,4 +1,5 @@
 "use client";
+import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
 
 import { TeamEligibility } from "@/components/teams/team-eligibility";
 import { TeamBriefPreferenceControl } from "@/components/teams/team-brief-preference";
@@ -268,7 +269,6 @@ function TeamDashboard({
         <div className="flex items-start justify-between">
           <div>
             <h1 className="text-xl font-bold">{team.name}</h1>
-            {team.group && <p className="mt-1 text-sm">Group: {team.group}</p>}
             <p className="text-sm opacity-90 mt-1">
               {confirmedMembers.length} member{confirmedMembers.length !== 1 ? "s" : ""}
               {pendingMembers.length > 0 && (
@@ -543,7 +543,6 @@ function TeamDashboard({
         teamId={team.id}
         cohortId={team.cohortId}
         invitedBy={participantId}
-        group={team.group || null}
       />
 
       {/* Settings Dialog */}
@@ -643,22 +642,19 @@ function InviteDialog({
   teamId,
   cohortId,
   invitedBy,
-  group,
 }: {
   open: boolean;
   onClose: () => void;
   teamId: string;
   cohortId: string;
   invitedBy: string;
-  group: string | null;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [message, setMessage] = useState("");
 
   const { data: participants, isLoading } = useSearchAvailableParticipants(
     cohortId,
-    searchQuery,
-    group
+    searchQuery
   );
   const sendInvitation = useSendInvitation();
 
@@ -834,7 +830,9 @@ function TeamSettingsDialog({
   );
 }
 
-function NoTeamView({ participantId, cohortId, group }: { participantId: string; cohortId: string; group: string | null }) {
+function NoTeamView({ participantId, cohortId }: { participantId: string; cohortId: string }) {
+  const { data: programme } = useTeamWorkflow();
+  const formationClosed = programme?.timingMode === "rolling" && programme.formationOpen === false;
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [teamName, setTeamName] = useState("");
   const [teamDescription, setTeamDescription] = useState("");
@@ -845,7 +843,7 @@ function NoTeamView({ participantId, cohortId, group }: { participantId: string;
   const joinMutation = useJoinTeamByCode();
   const { data: invitations } = useMyInvitations(participantId, "pending");
   const { data: allOpenTeams, isLoading: teamsLoading } = useOpenTeams(cohortId, teamSearch);
-  const openTeams = allOpenTeams?.filter(team => (team.group || null) === group);
+  const openTeams = allOpenTeams;
 
   const handleCreate = async () => {
     await createMutation.mutateAsync({
@@ -882,8 +880,10 @@ function NoTeamView({ participantId, cohortId, group }: { participantId: string;
         </p>
       </div>
 
+      {formationClosed && <div role="status" className="rounded-lg border bg-muted p-4 text-sm">Team formation is closed. Contact ATF staff if you need help with team membership.</div>}
+
       {/* Pending Invitations */}
-      {invitations && invitations.length > 0 && (
+      {!formationClosed && invitations && invitations.length > 0 && (
         <div>
           <h2 className="font-semibold mb-3">
             Pending Invitations ({invitations.length})
@@ -912,7 +912,7 @@ function NoTeamView({ participantId, cohortId, group }: { participantId: string;
           />
           <Button
             onClick={handleJoinByCode}
-            disabled={joinMutation.isPending || inviteCode.length !== 8}
+            disabled={formationClosed || joinMutation.isPending || inviteCode.length !== 8}
           >
             {joinMutation.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -930,7 +930,7 @@ function NoTeamView({ participantId, cohortId, group }: { participantId: string;
         <p className="mt-2 text-sm text-muted-foreground">
           Create a team and invite other participants to join
         </p>
-        <Button className="mt-4" onClick={() => setShowCreateDialog(true)}>
+        <Button className="mt-4" disabled={formationClosed} onClick={() => setShowCreateDialog(true)}>
           <Plus className="h-4 w-4 mr-2" />
           Create Team
         </Button>
@@ -962,7 +962,7 @@ function NoTeamView({ participantId, cohortId, group }: { participantId: string;
                 key={team.id}
                 team={team}
                 onJoin={() => handleJoinTeam(team)}
-                isJoining={joinMutation.isPending}
+                isJoining={formationClosed || joinMutation.isPending}
               />
             ))}
           </div>
@@ -1219,7 +1219,7 @@ function TeamPageContent() {
       ) : team ? (
         <TeamDashboard team={team} participantId={participant.id} />
       ) : (
-        <NoTeamView participantId={participant.id} cohortId={participant.cohortId} group={participant.group || null} />
+        <NoTeamView participantId={participant.id} cohortId={participant.cohortId} />
       )}
     </ParticipantLayout>
   );

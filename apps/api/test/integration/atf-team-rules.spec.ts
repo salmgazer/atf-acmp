@@ -344,7 +344,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 
   it("keeps drafts unregistered, registers valid teams and assigns briefs without starting; all members must be certified to start", async () => {
     const lead = await builder(), team = await teams.create({ name: "Draft", cohortId: cohort.id, creatorId: lead.id });
-    expect(team).toMatchObject({ status: TeamStatus.FORMING, registeredAt: null, challengeStartedAt: null, group: "A" });
+    expect(team).toMatchObject({ status: TeamStatus.FORMING, registeredAt: null, challengeStartedAt: null, group: null });
     await expect(teams.registerTeam(team.id, "Ghana")).rejects.toThrow("3 to 5");
     const nonComputing = await person({ fieldOfStudy: "Medicine" }), other = await person();
     await teams.addMember(team.id, { participantId: nonComputing.id }); await teams.addMember(team.id, { participantId: other.id });

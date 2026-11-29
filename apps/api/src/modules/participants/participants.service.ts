@@ -1,3 +1,6 @@
+import { applyTeamStageTiming } from "@/common/services/team-stage-timing";
+import { TeamMember, TeamMemberStatus } from "@/database/entities/team.entity";
+import { Stage } from "@/database/entities/stage.entity";
 import { validateBuilderProfile } from "@acmp/shared";
 import { ConfirmBuilderProfileDto } from "./dto/builder-profile.dto";
 import { isPoolBrief } from "@/common/services/team-workflow";
@@ -368,10 +371,6 @@ export class ParticipantsService {
     const cohort = await this.cohortRepository.findOne({ where: { id: participant.cohortId } });
     if (!cohort) throw new NotFoundException('Cohort not found');
     const group = resolveCohortGroup(cohort, value);
-    if ((participant.group || null) !== group) {
-      const membership = await this.participantRepository.manager.getRepository('TeamMember').findOne({ where: { participantId: id } });
-      if (membership) throw new BadRequestException('Remove the participant from their team before changing group');
-    }
     participant.group = group;
     return this.participantRepository.save(participant);
   }
@@ -710,7 +709,7 @@ export class ParticipantsService {
     participantId: string,
     dto: OnboardingPreferencesDto
   ): Promise<ParticipantPreference> {
-    if (dto.briefRankings?.length) await this.validateBriefRankings(participantId, dto.briefRankings);
+    if (dto.briefRankings !== undefined) await this.validateBriefRankings(participantId, dto.briefRankings);
     let preference = await this.preferenceRepository.findOne({
       where: { participantId },
     });
@@ -814,7 +813,7 @@ export class ParticipantsService {
     if (new Set(verticalIds).size !== verticalIds.length) throw new BadRequestException("Choose different programme verticals");
     const changedVerticals = ["verticalId1", "verticalId2"].some(field => field in patch && patch[field] !== (preference as any)[field]);
     if (changedVerticals && verticalIds.length && await this.participantRepository.manager.getRepository(Vertical).countBy({ id: In(verticalIds), cohortId: participant.cohortId, isActive: true }) !== verticalIds.length) throw new BadRequestException("Choose active verticals from your cohort");
-    if (patch.briefRankings?.length) await this.validateBriefRankings(participantId, patch.briefRankings);
+    if (patch.briefRankings !== undefined) await this.validateBriefRankings(participantId, patch.briefRankings);
     const changes = Object.entries(patch).filter(([field, value]) => JSON.stringify(value ?? null) !== JSON.stringify((preference as any)[field] ?? null));
     if (!changes.length) return (await this.getPreferences(participantId))!;
     const update: Record<string, any> = { ...Object.fromEntries(changes), preferencesUpdatedAt: new Date() };
@@ -864,7 +863,7 @@ export class ParticipantsService {
     participantId: string,
     briefRankings: string[]
   ): Promise<ParticipantPreference> {
-    if (briefRankings.length) await this.validateBriefRankings(participantId, briefRankings);
+    await this.validateBriefRankings(participantId, briefRankings);
     let preference = await this.preferenceRepository.findOne({
       where: { participantId },
     });
@@ -885,6 +884,16 @@ export class ParticipantsService {
 
   private async validateBriefRankings(participantId: string, briefRankings: string[]): Promise<void> {
     const scope = await participantBriefScope(this.participantRepository.manager, participantId);
+    const manager = this.participantRepository.manager;
+    const cohort = await manager.findOne(Cohort, { where: { id: scope.cohortId } });
+    if (cohort?.stageTimingMode === "rolling") {
+      const membership = await manager.findOne(TeamMember, { where: { participantId, status: TeamMemberStatus.CONFIRMED }, relations: ["team"] });
+      if (membership?.team) {
+        const stage = await manager.findOne(Stage, { where: { cohortId: scope.cohortId, workflowKey: "problem" } });
+        if (!stage || !(await applyTeamStageTiming(manager, stage, membership.team)).isOpen()) throw new BadRequestException("Your team's problem-selection window is closed; contact ATF staff");
+      } else if (!cohort.formationOpen) throw new BadRequestException("Team formation is closed");
+    }
+    if (!briefRankings.length) return;
     const briefs = await this.participantRepository.manager.getRepository(Brief).find({
       where: { id: In(briefRankings), cohortId: scope.cohortId, status: BriefStatus.APPROVED }, relations: ["organization"],
     });

@@ -26,13 +26,13 @@ describe("ATF hard rules and matching priorities", () => {
     expect(report(baseline().map(p => ({ ...p, fieldOfStudy: "Computer Science" }))).canRegister).toBe(false);
     expect(report(baseline().map(p => ({ ...p, developmentExperience: false }))).canRegister).toBe(false);
   });
-  it("normalizes country codes and requires every cross-country member's opt-in while retaining group boundaries", () => {
+  it("normalizes country codes and requires every cross-country member's opt-in across import batches", () => {
     expect(report([{ ...baseline()[0], country: "GH" }, ...baseline().slice(1)]).canRegister).toBe(true);
     const mixed = baseline().map((p, index) => ({ ...p, country: index === 1 ? "Nigeria" : p.country }));
     expect(report(mixed).canRegister).toBe(false);
     const willing = mixed.map(p => ({ ...p, preference: { ...p.preference, crossCountryWilling: true } }));
     expect(report(willing).canRegister).toBe(true);
-    expect(report([{ ...willing[0], group: "B" }, ...willing.slice(1)]).canRegister).toBe(false);
+    expect(report([{ ...willing[0], group: "B" }, ...willing.slice(1)]).canRegister).toBe(true);
     expect(report(willing, { competitionCountry: "Kenya" }).canRegister).toBe(false);
     expect(report(willing, { hasBrief: true, problemCountry: "Kenya" }).canRegister).toBe(false);
     expect(report(willing, { hasBrief: true, problemCountry: "Kenya" }).competitionCountries).toEqual([]);
@@ -76,9 +76,9 @@ describe("ATF hard rules and matching priorities", () => {
     expect(formed.unassigned).toHaveLength(0);
     for (const team of formed.teams) expect(report(team).canRegister).toBe(true);
   });
-  it("never teams people across groups or countries without mutual opt-in", () => {
+  it("can combine import groups while respecting country consent", () => {
     const people = [...baseline(), ...baseline().map(p => ({ ...p, id: p.id + "-other", group: "B", country: "Nigeria" }))];
     const formed = formAtfTeams(people); expect(formed.teams).toHaveLength(2);
-    for (const team of formed.teams) { expect(new Set(team.map(p => p.group)).size).toBe(1); expect(new Set(team.map(p => p.country)).size).toBe(1); }
+    for (const team of formed.teams) { expect(new Set(team.map(p => p.country)).size).toBe(1); }
   });
 });

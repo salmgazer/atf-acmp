@@ -1,6 +1,7 @@
+import { resolveTeamStageTiming } from "@/common/services/team-stage-timing";
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, Between, In, Not, LessThan, MoreThan } from "typeorm";
+import { Repository, Between, In } from "typeorm";
 import { Stage, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
 import { Team, TeamMember, TeamStatus } from "@/database/entities/team.entity";
 import { OneSignalService } from "@/modules/notifications/onesignal.service";
@@ -8,7 +9,7 @@ import { OneSignalService } from "@/modules/notifications/onesignal.service";
 interface DeadlineReminderResult {
   stageId: string;
   stageName: string;
-  deadline: Date;
+  deadline: Date | null;
   teamsNotified: number;
   participantsNotified: number;
 }
@@ -49,24 +50,27 @@ export class DeadlineReminderService {
         isActive: true,
         deadline: Between(reminderWindowStart, reminderWindow),
       },
+      relations: ["cohort"],
     });
 
     this.logger.log(`Found ${stages.length} stages with deadlines in ${hoursBeforeDeadline}h window`);
 
     for (const stage of stages) {
+      if (stage.cohort?.stageTimingMode === "rolling") continue;
       if (stage.workflowKey && !["proposal", "build"].includes(stage.workflowKey)) continue;
       if (!stage.workflowKey && await this.stageRepository.exists({ where: { cohortId: stage.cohortId, workflowKey: "team" } })) continue;
       const result = await this.sendReminderForStage(stage, hoursBeforeDeadline);
       results.push(result);
     }
 
+    results.push(...await this.sendRollingReminders(reminderWindowStart, reminderWindow));
     return results;
   }
 
   /**
    * Send reminder for a specific stage to teams that haven't submitted yet
    */
-  private async sendReminderForStage(stage: Stage, hoursRemaining: number): Promise<DeadlineReminderResult> {
+  private async sendReminderForStage(stage: Stage, hoursRemaining: number, onlyTeam?: Team): Promise<DeadlineReminderResult> {
     // Get all teams in the cohort that haven't submitted for this stage
     const teamsWithSubmissions = await this.submissionRepository.find({
       where: {
@@ -86,7 +90,8 @@ export class DeadlineReminderService {
         excludedStatuses: [TeamStatus.DISQUALIFIED],
       });
 
-    if (submittedTeamIds.length > 0) {
+    if (onlyTeam) teamsQuery.andWhere("team.id = :onlyTeamId", { onlyTeamId: onlyTeam.id });
+    if (!onlyTeam && submittedTeamIds.length > 0) {
       teamsQuery.andWhere("team.id NOT IN (:...submittedTeamIds)", { submittedTeamIds });
     }
 
@@ -154,6 +159,29 @@ export class DeadlineReminderService {
     };
   }
 
+  /** Personal clocks are synchronized from completion events, then each team receives its own deadline. */
+  private async sendRollingReminders(from?: Date, until?: Date, onlyStage?: Stage): Promise<DeadlineReminderResult[]> {
+    const teams = await this.teamRepository.createQueryBuilder("team")
+      .innerJoinAndSelect("team.cohort", "cohort")
+      .where("cohort.stageTimingMode = :mode", { mode: "rolling" })
+      .andWhere("cohort.status IN (:...statuses)", { statuses: ["active", "evaluation"] })
+      .andWhere("team.status <> :disqualified", { disqualified: TeamStatus.DISQUALIFIED })
+      .andWhere(onlyStage ? "team.cohortId = :cohortId" : "1=1", { cohortId: onlyStage?.cohortId }).getMany();
+    const results: DeadlineReminderResult[] = [];
+    for (const team of teams) {
+      const clocks = await resolveTeamStageTiming(this.teamRepository.manager, team);
+      const stages = onlyStage ? [onlyStage] : await this.stageRepository.find({ where: { cohortId: team.cohortId, isActive: true } });
+      for (const stage of stages) {
+        if (!["problem", "proposal", "warmup", "build"].includes(stage.workflowKey || "")) continue;
+        const clock = clocks.get(stage.id), due = clock?.dueAt ? new Date(clock.dueAt) : null;
+        if (!stage.isActive || !clock?.unlocked || clock.completedAt || !due || (from && due < from) || (until && due > until)) continue;
+        const personal = Object.assign(new Stage(), stage, { deadline: due });
+        results.push(await this.sendReminderForStage(personal, Math.max(0, (due.getTime() - Date.now()) / 3600000), team));
+      }
+    }
+    return results;
+  }
+
   /**
    * Format deadline for notification message
    */
@@ -174,10 +202,16 @@ export class DeadlineReminderService {
   async sendImmediateReminder(stageId: string): Promise<DeadlineReminderResult> {
     const stage = await this.stageRepository.findOne({
       where: { id: stageId },
+      relations: ["cohort"],
     });
 
     if (!stage) {
       throw new Error("Stage not found");
+    }
+
+    if (stage.cohort?.stageTimingMode === "rolling") {
+      const results = await this.sendRollingReminders(undefined, undefined, stage);
+      return { stageId: stage.id, stageName: stage.name, deadline: null, teamsNotified: results.reduce((sum, item) => sum + item.teamsNotified, 0), participantsNotified: results.reduce((sum, item) => sum + item.participantsNotified, 0) };
     }
 
     const hoursRemaining = Math.max(

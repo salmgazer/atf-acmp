@@ -742,6 +742,7 @@ export class MatchingService {
 
     // Assign brief and update status
     team.briefId = briefId;
+    team.problemChosenAt = new Date();
     team.competitionCountry = briefCountry(brief);
     team.status = TeamStatus.FORMING;
     // A brief from a resident member's country preserves an existing timely registration.

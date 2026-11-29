@@ -1,7 +1,7 @@
 import { EvaluationsModule } from "../evaluations/evaluations.module";
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
-import { Stage, Submission, SubmissionHistory } from "@/database/entities/stage.entity";
+import { Stage, Submission, SubmissionHistory, TeamStageTiming } from "@/database/entities/stage.entity";
 import { Team, TeamMember } from "@/database/entities/team.entity";
 import { User } from "@/database/entities/user.entity";
 import { SubmissionsService } from "./submissions.service";
@@ -17,7 +17,7 @@ import { NotificationsModule } from "@/modules/notifications/notifications.modul
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Stage, Submission, SubmissionHistory, Team, TeamMember, User]),
+    TypeOrmModule.forFeature([TeamStageTiming, Stage, Submission, SubmissionHistory, Team, TeamMember, User]),
     UploadModule,
     EvaluationsModule,
     NotificationsModule,

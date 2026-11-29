@@ -56,10 +56,11 @@ export class StagesController {
   @Get()
   @ApiOperation({ summary: "Get all stages for a cohort" })
   @ApiResponse({ status: 200, description: "List of stages" })
-  async getStages(@Query() query: StageQueryDto) {
-    const stages = await this.submissionsService.getStages(query);
+  async getStages(@Query() query: StageQueryDto, @Request() req?: any) {
+    const stages = await this.submissionsService.personalizeStages(await this.submissionsService.getStages(query), req?.user);
     return stages.map((stage) => ({
       ...stage,
+      deadline: stage.teamTiming ? stage.teamTiming.dueAt : stage.deadline,
       isOpen: stage.isOpen(),
       isPastDeadline: stage.isPastDeadline(),
     }));
@@ -70,10 +71,11 @@ export class StagesController {
   @ApiParam({ name: "id", description: "Stage ID" })
   @ApiResponse({ status: 200, description: "Stage details" })
   @ApiResponse({ status: 404, description: "Stage not found" })
-  async getStage(@Param("id", ParseUUIDPipe) id: string) {
-    const stage = await this.submissionsService.getStage(id);
+  async getStage(@Param("id", ParseUUIDPipe) id: string, @Request() req?: any) {
+    const [stage] = await this.submissionsService.personalizeStages([await this.submissionsService.getStage(id)], req?.user);
     return {
       ...stage,
+      deadline: stage.teamTiming ? stage.teamTiming.dueAt : stage.deadline,
       isOpen: stage.isOpen(),
       isPastDeadline: stage.isPastDeadline(),
     };

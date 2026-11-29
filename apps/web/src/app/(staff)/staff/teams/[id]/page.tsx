@@ -576,7 +576,6 @@ function TeamDetailContent({ id }: { id: string }) {
             <div className="rounded-lg border bg-card p-6">
               <h2 className="font-semibold mb-4">Team Details</h2>
               <dl className="space-y-4">
-                <div><dt className="text-sm text-muted-foreground">Group</dt><dd className="mt-1">{team.group || "Not assigned"}</dd></div>
                 <div>
                   <dt className="text-sm text-muted-foreground">Invite Code</dt>
                   <dd className="flex items-center gap-2 mt-1">

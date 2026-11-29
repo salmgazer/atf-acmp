@@ -297,7 +297,7 @@ function CohortDetailContent({ id }: { id: string }) {
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Brief Selection</dt>
                 <dd className="font-medium">
-                  {cohort.deadlines.briefSelectionEnd
+                  {cohort.stageTimingMode === "rolling" ? "Per-team countdown" : cohort.deadlines.briefSelectionEnd
                     ? formatUtcDeadline(cohort.deadlines.briefSelectionEnd)
                     : "—"}
                 </dd>
@@ -305,7 +305,7 @@ function CohortDetailContent({ id }: { id: string }) {
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Team Formation</dt>
                 <dd className="font-medium">
-                  {cohort.deadlines.teamFormationEnd
+                  {cohort.stageTimingMode === "rolling" ? (cohort.formationOpen ? "Open" : "Closed") : cohort.deadlines.teamFormationEnd
                     ? formatUtcDeadline(cohort.deadlines.teamFormationEnd)
                     : "—"}
                 </dd>
@@ -399,7 +399,7 @@ function CohortDetailContent({ id }: { id: string }) {
                       <h3 className="font-medium truncate">{stage.name}</h3>
                     </div>
                     <div className="text-xs text-muted-foreground space-y-1">
-                      <p>Deadline: {formatUtcDeadline(stage.deadline)}</p>
+                      <p>{cohort.stageTimingMode === "rolling" ? stage.workflowKey === "team" ? `Formation ${cohort.formationOpen ? "open" : "closed"}` : stage.allowedDays ? `${stage.allowedDays} days after the previous step` : "Automatic completion" : `Deadline: ${formatUtcDeadline(stage.deadline)}`}</p>
                       {stage.stats && (
                         <p>
                           {stage.stats.submitted + stage.stats.late + stage.stats.evaluated} submitted

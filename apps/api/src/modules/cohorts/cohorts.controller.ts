@@ -6,6 +6,7 @@ import {
   Delete,
   Body,
   Param,
+  ParseUUIDPipe,
   Query,
   UseGuards,
   UseInterceptors,
@@ -20,6 +21,7 @@ import {
   ApiParam,
 } from "@nestjs/swagger";
 import { CohortsService } from "./cohorts.service";
+import { ConfigureStageTimingDto } from "./dto/stage-timing.dto";
 import {
   CreateCohortDto,
   UpdateCohortDto,
@@ -43,6 +45,11 @@ import { AuditAction } from "../../database/entities/audit-log.entity";
 @ApiBearerAuth()
 export class CohortsController {
   constructor(private readonly cohortsService: CohortsService) {}
+
+  @Patch(":id/timing")
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER)
+  @Audit({ action: AuditAction.UPDATE, entityType: "Cohort", getEntityId: result => result?.id, getDescription: () => "Configured cohort stage timing and formation availability" })
+  configureTiming(@Param("id", ParseUUIDPipe) id: string, @Body() dto: ConfigureStageTimingDto) { return this.cohortsService.configureStageTiming(id, dto); }
 
   @Post()
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER)
