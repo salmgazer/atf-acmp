@@ -51,7 +51,7 @@ export interface PaginatedResponse<T> {
 async function tryRefreshToken(): Promise<string | null> {
   try {
     // Use a fresh axios instance to avoid interceptors
-    const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true });
+    const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true, timeout: API_TIMEOUT });
 
     const { accessToken, user } = response.data;
     console.log("[tryRefreshToken] Refresh successful, got new access token");

@@ -23,6 +23,7 @@ import { MentorStatus, MentorPaymentStatus } from "@/database/entities/mentor.en
 
 export class CreateMentorDto {
   @ApiProperty()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
   @IsEmail()
   email: string;
 

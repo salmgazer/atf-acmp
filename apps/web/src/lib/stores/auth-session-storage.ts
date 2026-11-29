@@ -23,6 +23,15 @@ export function writeAuthCookie(value: string): void {
   try { document.cookie = value; } catch { /* A blocked cookie must not prevent local recovery. */ }
 }
 
+function restoreAuthCookies(portal: string): boolean {
+  writeAuthCookie("auth_token=present; path=/; max-age=604800; samesite=lax");
+  writeAuthCookie(`auth_portal=${portal}; path=/; max-age=604800; samesite=lax`);
+  try {
+    const cookies = document.cookie.split(";").map(value => value.trim());
+    return cookies.includes("auth_token=present") && cookies.includes(`auth_portal=${portal}`);
+  } catch { return false; }
+}
+
 export function clearBrowserAuth(): void {
   for (const key of [AUTH_STORAGE_KEY, "auth_token", "refresh_token"]) removeAuthItem(key);
   writeAuthCookie("auth_token=; path=/; max-age=0");
@@ -48,6 +57,12 @@ export const authSessionStorage: StateStorage = {
       if (!readAuthItem("auth_token") && !writeAuthItem("auth_token", state.token)) {
         clearBrowserAuth(); return null;
       }
+      // Saved storage can outlive the middleware marker cookie. Restore the
+      // marker so the API can validate/renew the session instead of bouncing
+      // between the login page and dashboard. Blocked cookies require sign-in.
+      if (!restoreAuthCookies(state.portal)) {
+        clearBrowserAuth(); return null;
+      }
       return raw;
     } catch {
       clearBrowserAuth(); return null;
@@ -65,12 +80,7 @@ export function saveBrowserLogin(state: { user: unknown; token: string; portal: 
     !writeAuthItem(AUTH_STORAGE_KEY, JSON.stringify({ state, version: AUTH_STORAGE_VERSION }))) {
     clearBrowserAuth(); throw new Error(failure);
   }
-  writeAuthCookie("auth_token=present; path=/; max-age=604800; samesite=lax");
-  writeAuthCookie(`auth_portal=${state.portal}; path=/; max-age=604800; samesite=lax`);
-  try {
-    const cookies = document.cookie.split(";").map(value => value.trim());
-    if (!cookies.includes("auth_token=present") || !cookies.includes(`auth_portal=${state.portal}`)) throw new Error(failure);
-  } catch {
+  if (!restoreAuthCookies(state.portal)) {
     clearBrowserAuth(); throw new Error(failure);
   }
   removeAuthItem("refresh_token");
