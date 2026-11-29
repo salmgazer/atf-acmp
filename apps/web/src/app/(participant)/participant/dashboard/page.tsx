@@ -1,14 +1,15 @@
 "use client";
 import { formatUtcDeadline } from "@/lib/utc-deadline";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
 import { useMyTeam } from "@/lib/api/hooks/use-teams";
-import { useCohort } from "@/lib/api/hooks/use-cohorts";
+import { useAuthStore } from "@/lib/stores/auth-store";
+import { Button } from "@/components/ui/button";
 import { TeamWorkflowOverview } from "@/components/submissions/team-workflow-overview";
 import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
 import { useStages, Stage } from "@/lib/api/hooks/use-stages";
@@ -90,11 +91,30 @@ function canUserSubmit(role: TeamRole | null): boolean {
   return role === "lead" || role === "co_lead";
 }
 
+function DashboardLoading() {
+  const [takingLonger, setTakingLonger] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTakingLonger(true), 12000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+    <Loader2 aria-label="Loading your dashboard" className="h-8 w-8 animate-spin text-primary" />
+    <p role="status">Loading your dashboard…</p>
+    {takingLonger && <>
+      <p className="max-w-sm text-sm text-muted-foreground">This is taking longer than expected. Check your connection, then try reloading.</p>
+      <Button onClick={() => window.location.reload()}>Reload page</Button>
+      <a href="/participant/login" className="underline" onClick={() => useAuthStore.getState().logout()}>Back to sign in</a>
+    </>}
+  </div>;
+}
+
 function DashboardContent() {
   const router = useRouter();
-  const { data: participant, isLoading } = useCurrentParticipant();
+  const { data: participant, isLoading, refetch, isFetching } = useCurrentParticipant();
   const { data: team, isLoading: teamLoading } = useMyTeam(participant?.id || "");
-  const { data: cohort, isLoading: cohortLoading } = useCohort(participant?.cohortId || "");
+  // The authenticated profile already includes this participant's cohort.
+  // The general /cohorts/:id endpoint is restricted to staff.
+  const cohort = participant?.cohort;
   const { data: workflow } = useTeamWorkflow();
   const { data: stages, isLoading: stagesLoading } = useStages(participant?.cohortId, true);
 
@@ -178,21 +198,22 @@ function DashboardContent() {
     };
   }, [team, stagesWithStatus, workflow]);
 
-  if (isLoading || teamLoading || cohortLoading || stagesLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+  if (!isLoading && !participant) {
+    return <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+      <h1 className="text-xl font-semibold">We couldn’t load your profile</h1>
+      <p className="max-w-sm text-muted-foreground">Check your connection and try again. Your saved profile and team have not been changed.</p>
+      <Button disabled={isFetching} onClick={() => refetch()}>{isFetching ? "Trying again…" : "Try again"}</Button>
+      <a href="/participant/login" className="underline" onClick={() => useAuthStore.getState().logout()}>Back to sign in</a>
+    </div>;
+  }
+
+  if (isLoading || teamLoading || stagesLoading) {
+    return <DashboardLoading />;
   }
 
   // Don't render until we know onboarding is complete
   if (!participant?.onboardingComplete) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <DashboardLoading />;
   }
 
   const hasTeam = !!team;

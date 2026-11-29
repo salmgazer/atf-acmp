@@ -16,7 +16,7 @@ import { useAuthStore, type Portal, getDashboardPath } from "@/lib/stores/auth-s
 import { toast } from "sonner";
 
 const emailSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.string().trim().email("Please enter a valid email address").transform(value => value.toLowerCase()),
 });
 
 const codeSchema = z.object({
@@ -117,7 +117,7 @@ export function MagicLinkForm({ portal }: MagicLinkFormProps) {
         email,
         portal: portal === "partner" ? "organization" : portal,
       });
-      toast.success("If this email is registered, a new code has been sent");
+      toast.success("If this email is registered, you'll receive a new verification code");
     } catch (error: any) {
       toast.error(error.message || "Failed to resend code");
     } finally {
@@ -177,7 +177,7 @@ export function MagicLinkForm({ portal }: MagicLinkFormProps) {
             <Mail className="h-6 w-6 text-primary" />
           </div>
           <p className="text-sm text-muted-foreground">
-            We sent a 6-digit code to
+            If this email is registered for this portal, you&apos;ll receive a 6-digit code at
           </p>
           <p className="font-medium">{email}</p>
         </div>

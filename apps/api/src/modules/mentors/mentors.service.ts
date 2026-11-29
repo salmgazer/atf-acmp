@@ -30,6 +30,7 @@ import { ChatService } from "@/modules/chat/chat.service";
 import { OneSignalService } from "@/modules/notifications/onesignal.service";
 import { EmailService } from "@/email/email.service";
 import { ConfigService } from "@nestjs/config";
+import { Transactional, afterCommit } from '@/common/decorators/transactional.decorator';
 import {
   CreateMentorDto,
   UpdateMentorDto,
@@ -118,13 +119,17 @@ export class MentorsService {
     return { created, skipped };
   }
 
+  @Transactional()
   async create(dto: CreateMentorDto): Promise<Mentor> {
+    dto = { ...dto, email: dto.email.trim().toLowerCase() };
     const cohort = await this.cohortRepository.findOne({
       where: { id: dto.cohortId },
     });
     if (!cohort) {
       throw new NotFoundException("Cohort not found");
     }
+
+    const existingUser = await this.findAvailableMentorUser(dto.email);
 
     // Check for existing mentor (including soft-deleted)
     const existing = await this.mentorRepository.findOne({
@@ -164,16 +169,8 @@ export class MentorsService {
     }
 
     // Check if user with this email exists
-    const existingUser = await this.userRepository.findOne({
-      where: { email: dto.email.toLowerCase() },
-    });
-
     let user: User;
     if (existingUser) {
-      // Update existing user to mentor role if not already
-      if (existingUser.role !== Role.MENTOR) {
-        this.logger.warn(`User ${existingUser.id} already exists with role ${existingUser.role}, keeping existing role`);
-      }
       user = existingUser;
     } else {
       // Create user record for mentor (for magic link login)
@@ -190,6 +187,7 @@ export class MentorsService {
 
     const mentor = this.mentorRepository.create({
       ...dto,
+      status: MentorStatus.IMPORTED,
       email: dto.email.toLowerCase(),
       expertise: dto.expertise || [],
       verticalScope: dto.verticalScope || [],
@@ -208,9 +206,7 @@ export class MentorsService {
    * Ensure a User record exists for a mentor (for magic link login)
    */
   private async ensureUserRecordExists(mentor: Mentor): Promise<void> {
-    const existingUser = await this.userRepository.findOne({
-      where: { email: mentor.email },
-    });
+    const existingUser = await this.findAvailableMentorUser(mentor.email);
 
     if (!existingUser) {
       const user = this.userRepository.create({
@@ -225,18 +221,27 @@ export class MentorsService {
     }
   }
 
+  private async findAvailableMentorUser(email: string): Promise<User | null> {
+    const user = await this.userRepository.findOne({ where: { email }, withDeleted: true });
+    if (user && user.role !== Role.MENTOR) throw new ConflictException('This email already belongs to another portal account. Use a different mentor email or contact support to review access.');
+    if (user && (!user.isActive || user.deletedAt)) throw new ConflictException('The login account for this email is inactive or deleted. Restore it before inviting the mentor.');
+    return user;
+  }
+
   /**
    * Send mentor welcome email asynchronously (non-blocking)
    */
   private sendMentorWelcomeEmailAsync(mentor: Mentor, cohortName?: string): void {
-    this.emailService.sendMentorWelcomeEmail({
-      to: mentor.email,
-      firstName: mentor.firstName,
-      lastName: mentor.lastName,
-      cohortName,
-      portalUrl: this.frontendUrl,
-    }).catch((error) => {
-      this.logger.warn(`Failed to send welcome email to mentor ${mentor.email}: ${error.message}`);
+    afterCommit(this, async () => {
+      try {
+        const sent = await this.emailService.sendMentorWelcomeEmail({
+          to: mentor.email, firstName: mentor.firstName, lastName: mentor.lastName,
+          cohortName, portalUrl: this.frontendUrl,
+        }, true);
+        if (!sent) this.logger.warn(`Welcome email was not delivered for mentor ${mentor.id}`);
+      } catch {
+        this.logger.warn(`Welcome email delivery failed for mentor ${mentor.id}; invitation can be retried from the imported mentor list`);
+      }
     });
   }
 
@@ -542,7 +547,7 @@ export class MentorsService {
     };
 
     for (let i = 0; i < mentors.length; i++) {
-      const row = mentors[i];
+      const row = { ...mentors[i], email: mentors[i].email?.trim().toLowerCase() };
       const rowNumber = i + 2; // Account for header row
 
       try {
@@ -556,6 +561,8 @@ export class MentorsService {
         if (!emailRegex.test(row.email)) {
           throw new Error("Invalid email format");
         }
+
+        const existingUser = await this.findAvailableMentorUser(row.email);
 
         // Check for existing mentor (including soft-deleted)
         const existing = await this.mentorRepository.findOne({
@@ -606,10 +613,6 @@ export class MentorsService {
         }
 
         // Check if user with this email exists
-        const existingUser = await this.userRepository.findOne({
-          where: { email: row.email.toLowerCase() },
-        });
-
         if (!existingUser) {
           // Create user record for mentor (for magic link login)
           const user = this.userRepository.create({
