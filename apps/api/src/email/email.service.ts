@@ -129,12 +129,14 @@ export class EmailService {
   }
 
   async sendMagicLinkCode(params: MagicLinkEmailParams): Promise<void> {
+    this.requireDeliveryConfiguration();
     const { to, code, firstName, expiryMinutes } = params;
 
     const subject = `Your ATF Login Code: ${code}`;
     const html = this.getMagicLinkTemplate(code, firstName, expiryMinutes);
 
-    await this.sendEmail(to, subject, html);
+    const text = `Your ATF login code is ${code}. It expires in ${expiryMinutes} minutes. If you did not request this code, ignore this email.`;
+    await this.sendEmail(to, subject, html, text, undefined, true);
   }
 
   async sendWelcomeEmail(params: WelcomeEmailParams): Promise<void> {
@@ -884,7 +886,7 @@ The ATF Team
 
   // ============ Mentor Welcome Email ============
 
-  async sendMentorWelcomeEmail(params: MentorWelcomeEmailParams, requireDelivery = false): Promise<boolean> {
+  async sendMentorWelcomeEmail(params: MentorWelcomeEmailParams, requireDelivery = true): Promise<boolean> {
     if (requireDelivery) this.requireDeliveryConfiguration();
     const { to, firstName, lastName, cohortName, portalUrl } = params;
 

@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { toast } from "sonner";
+import type { CohortDeadlines } from "./use-cohorts";
 import type { BuilderAnswers, ParticipantLearningProfile, ParticipantMatchingProfile, BuildDeployAbility, MatchingRole, MatchingSector, MatchingTeamStatus, PARTICIPANT_PROFILE_IMPORT_FIELDS, PARTICIPANT_LEARNING_FIELDS } from "@acmp/shared";
 
 // Types
@@ -32,7 +33,7 @@ export interface Participant extends ParticipantLearningProfile {
   status: ParticipantStatus;
   cohortId: string;
   group?: string | null;
-  cohort?: { countries: string[] };
+  cohort?: { countries: string[]; deadlines?: CohortDeadlines };
   createdAt: string;
   updatedAt: string;
   preference?: ParticipantPreference;
