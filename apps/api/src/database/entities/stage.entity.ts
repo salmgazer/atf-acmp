@@ -2,6 +2,8 @@ import {
   Entity,
   Column,
   Index,
+  Check,
+  Unique,
   ManyToOne,
   JoinColumn,
   OneToMany,
@@ -55,10 +57,18 @@ export interface StageRequirements {
 }
 
 @Entity("stages")
+@Check("stage_allowed_days_check", "allowed_days BETWEEN 1 AND 3650")
 @Index("stages_cohort_workflow_key", ["cohortId", "workflowKey"], { unique: true, where: "deleted_at IS NULL AND workflow_key IS NOT NULL" })
 @Index(["cohortId", "number"])
 @Index(["cohortId", "isActive"])
 export class Stage extends BaseEntity {
+  @Column({ name: "previous_stage_id", type: "uuid", nullable: true }) previousStageId: string | null;
+  @ManyToOne(() => Stage, { nullable: true, onDelete: "RESTRICT" })
+  @JoinColumn({ name: "previous_stage_id", foreignKeyConstraintName: "stage_previous_stage_fk" }) previousStage?: Stage | null;
+  @Column({ name: "allowed_days", type: "integer", nullable: true }) allowedDays: number | null;
+  @Column({ name: "allowance_history", type: "jsonb", default: [] })
+  allowanceHistory: Array<{ effectiveAt: string; days: number }>;
+  teamTiming?: { mode: "rolling"; startedAt: string | null; dueAt: string | null; completedAt: string | null; allowedDays: number | null; previousStageId: string | null; previousStageName: string | null; unlocked: boolean };
   @Column({ name: "workflow_key", type: "varchar", length: 20, nullable: true })
   workflowKey?: TeamWorkflowStep | null;
   @Column({ name: "cohort_id" })
@@ -129,6 +139,7 @@ export class Stage extends BaseEntity {
    * Check if stage is currently open for submissions
    */
   isOpen(): boolean {
+    if (this.teamTiming) return this.isActive && this.teamTiming.unlocked && (!this.teamTiming.dueAt || this.allowLateSubmissions || Date.now() <= Date.parse(this.teamTiming.dueAt));
     const now = new Date();
     if (this.startDate && now < this.startDate) return false;
     if (!this.allowLateSubmissions && now > this.deadline) return false;
@@ -139,8 +150,25 @@ export class Stage extends BaseEntity {
    * Check if current time is past deadline
    */
   isPastDeadline(): boolean {
+    if (this.teamTiming) return !!this.teamTiming.dueAt && Date.now() > Date.parse(this.teamTiming.dueAt);
     return new Date() > this.deadline;
   }
+}
+
+@Entity("team_stage_timings")
+@Unique("team_stage_timing_unique", ["teamId", "stageId"])
+@Check("team_stage_allowance_check", "allowance_days BETWEEN 1 AND 3650")
+@Index("team_stage_timing_due_idx", ["dueAt"], { where: "completed_at IS NULL AND deleted_at IS NULL" })
+export class TeamStageTiming extends BaseEntity {
+  @Column({ name: "team_id", type: "uuid" }) teamId: string;
+  @ManyToOne(() => Team, { onDelete: "CASCADE" }) @JoinColumn({ name: "team_id", foreignKeyConstraintName: "team_timing_team_fk" }) team: Team;
+  @Column({ name: "stage_id", type: "uuid" }) stageId: string;
+  @ManyToOne(() => Stage, { onDelete: "CASCADE" }) @JoinColumn({ name: "stage_id", foreignKeyConstraintName: "team_timing_stage_fk" }) stage: Stage;
+  @Column({ name: "context_brief_id", type: "uuid", nullable: true }) contextBriefId: string | null;
+  @Column({ name: "started_at", type: "timestamptz", nullable: true }) startedAt: Date | null;
+  @Column({ name: "due_at", type: "timestamptz", nullable: true }) dueAt: Date | null;
+  @Column({ name: "completed_at", type: "timestamptz", nullable: true }) completedAt: Date | null;
+  @Column({ name: "allowance_days", type: "integer", nullable: true }) allowanceDays: number | null;
 }
 
 @Entity("submissions")

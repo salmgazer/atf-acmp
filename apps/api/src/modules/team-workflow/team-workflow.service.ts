@@ -1,3 +1,4 @@
+import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
 import { EvaluationJob } from "@/database/entities/evaluation.entity";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -19,6 +20,7 @@ import { afterCommit, Transactional } from "@/common/decorators/transactional.de
 import { NotificationsService } from "../notifications/notifications.service";
 import { NotificationRecipientType, NotificationType } from "@/database/entities/notification.entity";
 import { User, Role } from "@/database/entities/user.entity";
+import { Participant } from "@/database/entities/participant.entity";
 import { ReviewTeamBriefDto, SaveTeamBriefDto } from "./team-workflow.dto";
 
 @Injectable()
@@ -35,12 +37,21 @@ export class TeamWorkflowService {
 
   async progressForParticipant(participantId: string) {
     const member = await this.manager.findOne(TeamMember, { where: { participantId, status: TeamMemberStatus.CONFIRMED } });
-    if (!member) return { team: null, steps: TEAM_WORKFLOW_STEPS.map(step => ({ ...step, completed: false, status: step.key === "team" ? "available" : "locked" })), canEdit: false, canSubmitOwnBrief: false };
+    if (!member) {
+      const participant = await this.manager.findOne(Participant, { where: { id: participantId }, relations: ["cohort"] });
+      const stages = participant ? await this.manager.find(Stage, { where: { cohortId: participant.cohortId } }) : [];
+      const rolling = participant?.cohort?.stageTimingMode === "rolling";
+      return { team: null, timingMode: rolling ? "rolling" : "fixed", formationOpen: participant?.cohort?.formationOpen, steps: TEAM_WORKFLOW_STEPS.map(step => {
+        const stage = stages.find(item => item.workflowKey === step.key);
+        return { ...step, stageId: stage?.id, allowLateSubmissions: stage?.allowLateSubmissions, completed: false, status: step.key === "team" && (!rolling || participant?.cohort?.formationOpen) ? "available" : "locked",
+          timing: rolling ? { mode: "rolling" as const, startedAt: null, dueAt: null, completedAt: null, allowedDays: stage?.allowedDays || null, previousStageId: stage?.previousStageId || null, previousStageName: stages.find(item => item.id === stage?.previousStageId)?.name || null, unlocked: step.key === "team" && !!participant?.cohort?.formationOpen } : undefined };
+      }), canEdit: false, canSubmitOwnBrief: false };
+    }
     return { ...await this.progress(member.teamId), canEdit: [TeamRole.LEAD, TeamRole.CO_LEAD].includes(member.role), canSubmitOwnBrief: member.role === TeamRole.LEAD };
   }
 
   async progress(teamId: string) {
-    const { team, members, report } = await teamRuleContext(this.manager, teamId);
+    const { team, members, report, stageTimings: timing } = await teamRuleContext(this.manager, teamId);
     const stages = await this.manager.find(Stage, { where: { cohortId: team.cohortId }, order: { number: "ASC" } });
     const submissions = await this.manager.find(Submission, { where: { teamId } });
     const proposal = submissions.find(submission => stages.find(stage => stage.id === submission.stageId)?.workflowKey === "proposal");
@@ -68,10 +79,12 @@ export class TeamWorkflowService {
       learningComplete, eligibilityIssues: report.challengeIssues,
       inactiveFor14Days: passed && report.canStartChallenge && !final?.submittedAt && activity > 0 && Date.now() - activity >= 14 * 86400000,
       lastBuildActivityAt: activity ? new Date(activity).toISOString() : null,
+      serverNow: new Date().toISOString(), timingMode: team.cohort.stageTimingMode || "fixed", formationOpen: team.cohort.formationOpen,
       steps: TEAM_WORKFLOW_STEPS.map((step, index) => {
         const stage = stages.find(item => item.workflowKey === step.key);
-        return { ...step, stageId: stage?.id, startDate: stage?.startDate, deadline: stage?.deadline, completed: completed[index],
-          status: completed[index] ? "completed" : (step.key === "build" && !report.canStartChallenge) || (index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
+        const clock = stage && timing.get(stage.id);
+        return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: completed[index],
+          status: completed[index] ? "completed" : (step.key === "build" && !report.canStartChallenge) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
       }),
       proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes } : null,
     };
@@ -93,6 +106,7 @@ export class TeamWorkflowService {
     const { team, members } = await teamRuleContext(this.manager, member.teamId);
     if (team.status === TeamStatus.DISQUALIFIED || team.briefPreference !== TeamBriefPreference.OWN) throw new BadRequestException("Choose the own-brief route for an eligible team first");
     const stage = await this.manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "problem" } });
+    if (stage) await applyTeamStageTiming(this.manager, stage, team);
     if (!stage || !stage.isOpen()) throw new BadRequestException("The problem-selection window is closed; contact staff");
     let brief = await this.manager.findOne(Brief, { where: { submittedByTeamId: team.id, source: "team" } });
     if (brief && ![BriefStatus.DRAFT, BriefStatus.REVISION_REQUESTED, BriefStatus.REJECTED].includes(brief.status)) throw new BadRequestException("This brief has been submitted; wait for ATF's review");
@@ -201,7 +215,7 @@ export class TeamWorkflowService {
       if (errors.length) throw new BadRequestException(errors.join("; "));
       brief.approvedAt = new Date();
       await this.manager.update(Brief, briefId, { status: BriefStatus.APPROVED, approvedAt: brief.approvedAt });
-      await this.manager.update(Team, team.id, { briefId, competitionCountry: brief.problemCountry!, challengeStartedAt: null, status: TeamStatus.FORMING });
+      await this.manager.update(Team, team.id, { briefId, problemChosenAt: new Date(), competitionCountry: brief.problemCountry!, challengeStartedAt: null, status: TeamStatus.FORMING });
       brief.teamsCount = 1;
       if (brief.verticalId) await this.manager.increment(Vertical, { id: brief.verticalId }, "briefCount", 1);
     }

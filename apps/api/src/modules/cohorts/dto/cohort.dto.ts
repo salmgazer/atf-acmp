@@ -99,7 +99,7 @@ export class RubricConfigDto {
 export class CreateCohortDto {
   @IsOptional() @IsUUID() teamJoiningStageId?: string | null;
   @IsOptional() @IsUUID() learningCertificationStageId?: string | null;
-  @ApiPropertyOptional({ description: "Participant and team group tags", type: [String] })
+  @ApiPropertyOptional({ description: "Participant import-batch tags", type: [String] })
   @IsOptional() @IsArray() @IsString({ each: true })
   groups?: string[];
 

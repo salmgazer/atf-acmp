@@ -14,11 +14,12 @@ export interface TeamRuleParticipant extends BuilderProfile {
   preference?: (Pick<ParticipantMatchingProfile, "buildDeployAbility" | "preferredRole" | "firstChoiceSector" | "backupSector" | "teamStatus"> & { matchingProfileCompletedAt?: string | Date | null; crossCountryWilling?: boolean }) | null;
 }
 export interface TeamRuleCohort {
-  id: string; status?: string; groups?: string[]; teamSizeMin?: number; teamSizeMax?: number;
+  id: string; stageTimingMode?: "fixed" | "rolling"; formationOpen?: boolean; status?: string; groups?: string[]; teamSizeMin?: number; teamSizeMax?: number;
   teamRuleDeadlines?: { joining?: string | null; certification?: string | null };
 }
 export interface TeamRuleIssue { code: string; message: string; participantId?: string }
 export interface TeamRuleReport {
+  timingMode?: "fixed" | "rolling"; formationOpen?: boolean;
   builderCoverage?: ReturnType<typeof builderCoverage>; builderMinimum?: number; builderEligibility?: string;
   canRegister: boolean; canStartChallenge: boolean; registrationIssues: TeamRuleIssue[]; challengeIssues: TeamRuleIssue[];
   guidance: string[]; builderCount: number; nonComputingCount: number; sectorSpecialistCount: number;
@@ -45,11 +46,9 @@ export function participantTeamIssues(p: TeamRuleParticipant, cohort: TeamRuleCo
   if (!p.onboardingComplete || !p.preference?.matchingProfileCompletedAt) add("onboarding", "Complete the matching questions before joining a team");
   if (p.learningHalfwayReached !== true) add("halfway", "At least 20 of the 40 learning lessons must be completed");
   if (!normalizeTeamCountry(p.country)) add("country", "Confirm country of residence");
-  if (cohort.groups?.length && (!p.group || !cohort.groups.includes(p.group))) add("group", "Assign a valid cohort group before joining a team");
   return issues;
 }
 export function canShareTeam(members: TeamRuleParticipant[]): boolean {
-  if (new Set(members.map(p => p.group || null)).size > 1) return false;
   const countries = new Set(members.map(p => normalizeTeamCountry(p.country).toLowerCase()));
   return countries.size <= 1 || members.every(p => p.preference?.crossCountryWilling === true);
 }
@@ -75,14 +74,15 @@ export function evaluateTeamRules(cohort: TeamRuleCohort, members: TeamRuleParti
   if (cohort.status && cohort.status !== "active") add("cohort_inactive", "The cohort must be active");
   if (members.length < ATF_TEAM_MIN || members.length > ATF_TEAM_MAX) add("size", "A registered team must have 3 to 5 confirmed members");
   if (new Set(members.map(p => p.id)).size !== members.length) add("duplicate", "Every team member must be unique");
-  if (!joinDeadline || !Number.isFinite(Date.parse(joinDeadline))) add("joining_stage", "Staff must select a team-joining deadline stage for this cohort");
+  if (cohort.stageTimingMode === "rolling") { if (cohort.formationOpen === false && !options.registeredAt) add("formation_closed", "Team formation is closed"); }
+  else if (!joinDeadline || !Number.isFinite(Date.parse(joinDeadline))) add("joining_stage", "Staff must select a team-joining deadline stage for this cohort");
   else if (!options.registeredAt && now.getTime() > Date.parse(joinDeadline)) add("deadline", "The team joining and registration deadline has passed");
   const requirement = options.builderPolicy || DEFAULT_FORMATION_SETTINGS;
   const coverage = builderCoverage(members, requirement);
   const builderCount = members.filter(person => countsAsFormationBuilder(person, requirement.builderEligibility)).length, nonComputingCount = members.filter(hasNonComputingStudy).length;
   if (builderCount < requirement.minimumBuilders) add("builder", requirement.minimumBuilders === 1 && requirement.builderEligibility === "recorded" ? "Include at least one qualified builder with development, testing and deployment experience in their preferred programming language" : `Include at least ${requirement.minimumBuilders} builder(s) counted under the team’s ${requirement.builderEligibility} builder policy`);
   if (!nonComputingCount) add("non_computing", "Include at least one member with a confirmed field of study outside Computer Science, IT and Software Engineering");
-  if (!canShareTeam(members)) add("group_country", "Members must share a cohort group; every member of a cross-country team must have opted in");
+  if (!canShareTeam(members)) add("group_country", "Every member of a cross-country team must have opted in");
   const countries = [...new Set(members.map(p => normalizeTeamCountry(p.country)).filter(Boolean))];
   const competitionCountry = normalizeTeamCountry(options.competitionCountry);
   if (!competitionCountry || !countries.some(country => country.toLowerCase() === competitionCountry.toLowerCase())) add("competition_country", "Choose a competition country where at least one member lives");
@@ -91,7 +91,7 @@ export function evaluateTeamRules(cohort: TeamRuleCohort, members: TeamRuleParti
   const challengeIssues = [...registrationIssues];
   if (!options.registeredAt) challengeIssues.push({ code: "unregistered", message: "Register the team before starting the challenge" });
   if (!options.hasBrief) challengeIssues.push({ code: "brief", message: "An approved challenge brief must be assigned" });
-  if (!certificateDeadline || !Number.isFinite(Date.parse(certificateDeadline || ""))) challengeIssues.push({ code: "certificate_deadline", message: "Staff must select a learning-certification deadline stage for this cohort" });
+  if (cohort.stageTimingMode !== "rolling" && (!certificateDeadline || !Number.isFinite(Date.parse(certificateDeadline || "")))) challengeIssues.push({ code: "certificate_deadline", message: "Staff must select a learning-certification deadline stage for this cohort" });
   for (const p of members) {
     if (p.learningFinishedAllLessons !== true || p.learningCertificateIssued !== true || !p.learningCertificateId?.trim()) {
       challengeIssues.push({ code: "certificate", participantId: p.id, message: "Complete all 40 lessons and hold the learning certificate before starting" });
@@ -113,7 +113,7 @@ export function evaluateTeamRules(cohort: TeamRuleCohort, members: TeamRuleParti
   if (!impactLeadCount) guidance.push("Aim to include a user, business and impact lead");
   if (!femaleCount) guidance.push("Include at least one female member where possible");
   if (institutionCount < 2) guidance.push("Include members from more than one institution where possible");
-  return { builderCoverage: coverage, builderMinimum: requirement.minimumBuilders, builderEligibility: requirement.builderEligibility, canRegister: !registrationIssues.length, canStartChallenge: !challengeIssues.length, registrationIssues, challengeIssues, guidance,
+  return { timingMode: cohort.stageTimingMode || "fixed", formationOpen: cohort.formationOpen, builderCoverage: coverage, builderMinimum: requirement.minimumBuilders, builderEligibility: requirement.builderEligibility, canRegister: !registrationIssues.length, canStartChallenge: !challengeIssues.length, registrationIssues, challengeIssues, guidance,
     builderCount, nonComputingCount, sectorSpecialistCount, impactLeadCount, femaleCount, institutionCount, countries,
     teamSize: members.length, joinDeadline, certificateDeadline,
     competitionCountries: options.hasBrief && problemCountry ? countries.filter(country => country.toLowerCase() === problemCountry.toLowerCase()) : countries };

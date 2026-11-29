@@ -1,4 +1,5 @@
 "use client";
+import { StageCountdown, type StageClock } from "@/components/submissions/stage-countdown";
 import { formatUtcDeadline } from "@/lib/utc-deadline";
 
 import { useEffect, useMemo, useState } from "react";
@@ -142,7 +143,9 @@ function DashboardContent() {
       const deadline = new Date(stage.deadline);
       
       let status: "upcoming" | "open" | "closed";
-      if (startDate && isFuture(startDate)) {
+      if (stage.teamTiming) {
+        status = !stage.teamTiming.unlocked ? "upcoming" : stage.teamTiming.dueAt && isPast(new Date(stage.teamTiming.dueAt)) && !stage.allowLateSubmissions ? "closed" : "open";
+      } else if (startDate && isFuture(startDate)) {
         status = "upcoming";
       } else if (isPast(deadline) && !stage.allowLateSubmissions) {
         status = "closed";
@@ -156,14 +159,14 @@ function DashboardContent() {
         ...stage,
         status,
         daysRemaining: getDaysRemaining(stage.deadline),
-        canSubmit: userCanSubmit && status === "open" && (!stage.workflowKey || (["proposal", "build"].includes(stage.workflowKey) && workflow?.steps.find(step => step.key === stage.workflowKey)?.status !== "locked")),
+        canSubmit: userCanSubmit && status === "open" && (!stage.workflowKey || (["proposal", "warmup", "build"].includes(stage.workflowKey) && workflow?.steps.find(step => step.key === stage.workflowKey)?.status !== "locked")),
       };
     }).sort((a, b) => a.number - b.number);
   }, [stages, userRole, workflow]);
 
   // Get active (open) stages
   const activeStages = useMemo(() => {
-    return stagesWithStatus.filter((s) => s.status === "open" && (!s.workflowKey || (["proposal", "build"].includes(s.workflowKey) && workflow?.steps.find(step => step.key === s.workflowKey)?.status === "available")));
+    return stagesWithStatus.filter((s) => s.status === "open" && (!s.workflowKey || (["proposal", "warmup", "build"].includes(s.workflowKey) && workflow?.steps.find(step => step.key === s.workflowKey)?.status === "available")));
   }, [stagesWithStatus, workflow]);
 
   // Calculate overall progress
@@ -403,7 +406,7 @@ function DashboardContent() {
           </div>
           <div className="mt-3 space-y-3">
             {hasFixedWorkflow ? <>
-              {workflow?.steps.filter(step => !step.completed && step.deadline).slice(0, 2).map(step => <DeadlineItem key={step.key} title={`Stage ${step.number}: ${step.name}`} subtitle="Programme milestone" deadline={step.deadline!} />)}
+              {workflow?.steps.filter(step => !step.completed && step.deadline).slice(0, 2).map(step => <DeadlineItem key={step.key} title={`Stage ${step.number}: ${step.name}`} subtitle="Programme milestone" deadline={step.deadline!} timing={step.timing} />)}
               {workflow && !workflow.steps.some(step => !step.completed && step.deadline) && <p className="text-sm text-muted-foreground">No upcoming deadlines</p>}
             </> : <>
             {/* Team Formation Deadline */}
@@ -467,11 +470,13 @@ function DeadlineItem({
   title, 
   subtitle, 
   deadline,
+  timing,
   variant = "default" 
 }: { 
   title: string; 
   subtitle: string; 
   deadline: string;
+  timing?: StageClock;
   variant?: "default" | "highlight";
 }) {
   const deadlineDate = new Date(deadline);
@@ -479,7 +484,7 @@ function DeadlineItem({
   const daysLeft = getDaysRemaining(deadline);
   const isUrgent = daysLeft !== null && daysLeft <= 3 && !isPastDeadline;
 
-  if (isPastDeadline) return null; // Don't show past deadlines
+  if (isPastDeadline && !timing) return null; // Don't show past deadlines
 
   return (
     <div className={`flex items-center justify-between ${
@@ -497,7 +502,7 @@ function DeadlineItem({
           : "text-muted-foreground"
       }`}>
         <Clock className="h-3.5 w-3.5" />
-        {formatDeadline(deadline)}
+        {timing ? <StageCountdown timing={timing} deadline={deadline} /> : formatDeadline(deadline)}
       </div>
     </div>
   );

@@ -35,6 +35,9 @@ export interface RubricConfig {
 export type CohortStatus = "draft" | "active" | "evaluation" | "completed" | "archived";
 
 export interface Cohort {
+  stageTimingMode?: "fixed" | "rolling";
+  formationOpen?: boolean;
+  rollingStartedAt?: string | null;
   teamJoiningStageId?: string | null;
   learningCertificationStageId?: string | null;
   teamRuleDeadlines?: { joining: string | null; certification: string | null };

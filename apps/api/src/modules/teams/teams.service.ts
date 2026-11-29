@@ -3,7 +3,6 @@ import { validateTeamName } from "@/common/services/team-names";
 import { assertProposalPassed, isPoolBrief } from "@/common/services/team-workflow";
 import { assertParticipantTeamAdmission, assertMemberAdmission, teamRuleContext, clearTeamRegistration } from "@/common/services/team-rules";
 import { ATF_TEAM_MAX, canShareTeam, evaluateTeamRules, normalizeTeamCountry, TeamBriefPreference, isQualifiedBuilder, hasNonComputingStudy, GITHUB_USERNAME_PATTERN, type ParticipantPeerProfile } from "@acmp/shared";
-import { resolveCohortGroup } from "@/common/services/cohort-groups";
 import { briefCountry, confirmedTeamCountries, isBriefCountryAllowed } from "@/common/services/brief-country-access";
 import { Transactional, afterCommit } from "@/common/decorators/transactional.decorator";
 import { SocketSessionsService } from "@/auth/socket-sessions.service";
@@ -83,11 +82,6 @@ export class TeamsService {
     @Optional() private readonly socketSessions?: SocketSessionsService,
   ) {}
 
-  private assertSameGroup(team: Team, participant: Participant, cohort: Cohort | null): void {
-    const group = resolveCohortGroup(cohort || {}, participant.group);
-    if (group !== (team.group || null)) throw new BadRequestException("Participants must belong to the same group as the team");
-  }
-
   // ============ Helper Methods ============
 
   /**
@@ -133,7 +127,6 @@ export class TeamsService {
       throw new ConflictException("Participant is already in a team");
     }
 
-    resolveCohortGroup(cohort, creator.group);
     await assertParticipantTeamAdmission(this.teamRepository.manager, cohort, creator.id);
 
     // Generate unique invite code
@@ -144,7 +137,7 @@ export class TeamsService {
       name,
       description: dto.description,
       cohortId: dto.cohortId,
-      group: resolveCohortGroup(cohort, creator.group),
+      group: null,
       inviteCode,
       status: TeamStatus.FORMING,
     });
@@ -190,9 +183,6 @@ export class TeamsService {
       qb.andWhere("team.cohortId = :cohortId", { cohortId: query.cohortId });
     }
 
-    if (query.group && query.ungrouped) throw new BadRequestException("Choose a group or ungrouped teams");
-    if (query.group) qb.andWhere("team.group = :group", { group: query.group });
-    if (query.ungrouped) qb.andWhere("team.group IS NULL");
 
     if (query.status) {
       qb.andWhere("team.status = :status", { status: query.status });
@@ -298,7 +288,6 @@ export class TeamsService {
     if (!participant) {
       throw new NotFoundException("Participant not found in this cohort");
     }
-    this.assertSameGroup(team, participant, cohort);
 
     // Check if participant is already in a team (confirmed or pending)
     const existingMembership = await this.memberRepository.findOne({
@@ -877,8 +866,7 @@ export class TeamsService {
       if (confirmed.length >= maxTeamSize) return false;
       if (!requester) return true;
       const members = confirmed.map(member => byId.get(member.participantId));
-      return (team.group || null) === (requester.group || null)
-        && members.every((member): member is Participant => !!member)
+      return members.every((member): member is Participant => !!member)
         && canShareTeam([...members, requester]);
     });
   }
@@ -982,7 +970,7 @@ export class TeamsService {
 
     // Update team with new brief
     if (!isBriefCountryAllowed(brief, confirmedTeamCountries(team.members, team.cohortId))) throw new BadRequestException("The brief's problem country must match a confirmed team member's country");
-    const updateData: any = { briefId, competitionCountry: briefCountry(brief) };
+    const updateData: any = { briefId, problemChosenAt: previousBriefId === briefId ? team.problemChosenAt : new Date(), competitionCountry: briefCountry(brief) };
     updateData.challengeStartedAt = null;
     updateData.status = TeamStatus.FORMING;
     await this.teamRepository.update(id, updateData);
@@ -1083,7 +1071,6 @@ export class TeamsService {
     if (!participant) {
       throw new NotFoundException("Participant not found in this cohort");
     }
-    this.assertSameGroup(team, participant, cohort);
 
     // Check if participant is already in a team
     const existingMembership = await this.memberRepository.findOne({
@@ -1219,7 +1206,6 @@ export class TeamsService {
     if (!participant) {
       throw new NotFoundException("Participant not found in this cohort");
     }
-    this.assertSameGroup(team, participant, cohort);
 
     // Verify participant has completed onboarding and is ready
     // This ensures they have logged in and set up their account before receiving invitations
@@ -1374,7 +1360,6 @@ export class TeamsService {
 
     const participant = await this.participantRepository.findOne({ where: { id: invitation.participantId, cohortId: invitation.team.cohortId } });
     if (!participant) throw new NotFoundException("Participant not found in this cohort");
-    this.assertSameGroup(invitation.team, participant, cohort);
 
     await assertMemberAdmission(this.teamRepository.manager, invitation.teamId, invitation.participantId);
 
@@ -1568,8 +1553,6 @@ export class TeamsService {
         .select(["p.id", "p.firstName", "p.lastName", "p.country", "p.institution", "p.skills", "p.interests", "p.group", "p.cohortId", "matchingPreference.id", "matchingPreference.preferredRole", "matchingPreference.firstChoiceSector", "matchingPreference.backupSector"]);
     }
 
-    if (group === null) qb.andWhere("p.group IS NULL");
-    else if (group !== undefined) qb.andWhere("p.group = :group", { group });
 
     if (excludeIds.length > 0) {
       qb.andWhere("p.id NOT IN (:...excludeIds)", { excludeIds });

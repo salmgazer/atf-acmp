@@ -23,10 +23,10 @@ describe('Flexible formation policy', () => {
     expect(formAtfTeams([person('a'), person('b'), person('c')], 5, strict).teams).toHaveLength(minimum === 0 ? 1 : 0);
     expect(formAtfTeams([person('a'), person('b'), person('c')], 5, { ...strict, shortageAction: 'draft' }).teams).toHaveLength(1);
   });
-  it('preserves country consent, groups, non-computing coverage and the selected minimum team size in permissive mode', () => {
+  it('preserves country consent and non-computing coverage and the selected minimum team size in permissive mode', () => {
     const policy = { ...DEFAULT_FORMATION_SETTINGS, minimumBuilders: 0 };
     expect(formAtfTeams([person('a'), { ...person('b'), country: 'Nigeria' }, person('c')], 5, policy).teams).toHaveLength(0);
-    expect(formAtfTeams([person('a'), { ...person('b'), group: 'B' }, person('c')], 5, policy).teams).toHaveLength(0);
+    expect(formAtfTeams([person('a'), { ...person('b'), group: 'B' }, person('c')], 5, policy).teams).toHaveLength(1);
     expect(formAtfTeams(['a','b','c'].map(id => ({ ...person(id), fieldOfStudy: 'Computer Science' })), 5, policy).teams).toHaveLength(0);
     expect(formAtfTeams(['a','b','c'].map(person), 5, policy, 4).teams).toHaveLength(0);
   });

@@ -1,4 +1,6 @@
 import { TEAM_WORKFLOW_STEPS } from "@acmp/shared";
+import { Transactional, afterCommit } from "@/common/decorators/transactional.decorator";
+import { ConfigureStageTimingDto } from "./dto/stage-timing.dto";
 import { resolveCohortTeamDeadlines, validateCohortDeadlineStages } from "@/common/services/cohort-team-deadlines";
 import { normalizeGroups } from "@/common/services/cohort-groups";
 import {
@@ -34,6 +36,37 @@ export interface CohortWithStageCount extends Cohort {
 
 @Injectable()
 export class CohortsService {
+  @Transactional()
+  async configureStageTiming(id: string, dto: ConfigureStageTimingDto) {
+    const manager = this.cohortRepository.manager;
+    await manager.query("SELECT id FROM cohorts WHERE id=$1 FOR UPDATE", [id]);
+    const cohort = await manager.findOneBy(Cohort, { id });
+    if (!cohort) throw new NotFoundException("Cohort not found");
+    const stages = await manager.find(Stage, { where: { cohortId: id } });
+    const effectiveAt = new Date();
+    const ordered = TEAM_WORKFLOW_STEPS.map(step => stages.find(stage => stage.workflowKey === step.key));
+    if (ordered.some(stage => !stage)) throw new BadRequestException("All six programme steps must be configured first");
+    if (new Set(dto.stages.map(item => item.stageId)).size !== dto.stages.length) throw new BadRequestException("Each stage can be configured once");
+    for (const item of dto.stages) {
+      const stage = ordered.find(stage => stage!.id === item.stageId);
+      if (!stage || ["team", "evaluation"].includes(stage.workflowKey!)) throw new BadRequestException("Only participant action stages have a day allowance");
+      if (stage.allowedDays !== item.allowedDays) stage.allowanceHistory = [...(stage.allowanceHistory || []), { effectiveAt: effectiveAt.toISOString(), days: item.allowedDays }];
+      stage.allowedDays = item.allowedDays;
+    }
+    for (let i = 0; i < ordered.length; i++) {
+      const stage = ordered[i]!;
+      stage.previousStageId = i ? ordered[i - 1]!.id : null;
+      if (["team", "evaluation"].includes(stage.workflowKey!)) stage.allowedDays = null;
+      else if (dto.timingMode === "rolling" && (!Number.isInteger(stage.allowedDays) || stage.allowedDays! < 1 || stage.allowedDays! > 3650)) throw new BadRequestException(`Set the number of days for ${stage.name}`);
+      await manager.save(stage);
+    }
+    cohort.stageTimingMode = dto.timingMode;
+    cohort.formationOpen = dto.formationOpen;
+    if (dto.timingMode === "rolling" && !cohort.rollingStartedAt) cohort.rollingStartedAt = effectiveAt;
+    await manager.save(cohort);
+    afterCommit(this, () => this.cacheService.invalidateCohort(id));
+    return cohort;
+  }
   private readonly logger = new Logger(CohortsService.name);
 
   // Valid status transitions map
@@ -409,6 +442,7 @@ export class CohortsService {
   async withTeamDeadlineView<T extends { id: string; deadlines?: Record<string, any> }>(cohort: T): Promise<T> {
     const copy = Object.assign(new Cohort(), cohort);
     const resolved = await resolveCohortTeamDeadlines(this.cohortRepository.manager, copy);
+    if (copy.stageTimingMode === "rolling") return { ...cohort, teamRuleDeadlines: resolved, deadlines: {} } as T;
     const fixed = await this.cohortRepository.manager.find(Stage, { where: { cohortId: cohort.id, workflowKey: In(TEAM_WORKFLOW_STEPS.map(step => step.key)) } });
     const date = (key: string) => fixed.find(stage => stage.workflowKey === key)?.deadline.toISOString();
     return { ...cohort, teamRuleDeadlines: resolved, deadlines: { ...cohort.deadlines,
@@ -530,6 +564,8 @@ export class CohortsService {
     if (!cohort) {
       throw new NotFoundException(`Cohort with ID ${id} not found`);
     }
+
+    if (cohort.stageTimingMode === "rolling" && updateCohortDto.deadlines && Object.values(updateCohortDto.deadlines).some(Boolean)) throw new BadRequestException("This cohort uses rolling timing; edit day allowances on the Stages page instead of cohort dates");
 
     // Validate team size if both are provided
     const teamSizeMin = updateCohortDto.teamSizeMin ?? cohort.teamSizeMin;

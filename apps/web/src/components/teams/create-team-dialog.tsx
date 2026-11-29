@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useCreateTeam, useSearchAvailableParticipants } from "@/lib/api/hooks/use-teams";
 
-export function CreateTeamDialog({ cohortId, groups }: { cohortId?: string; groups: string[] }) {
+export function CreateTeamDialog({ cohortId }: { cohortId?: string }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
@@ -15,14 +15,14 @@ export function CreateTeamDialog({ cohortId, groups }: { cohortId?: string; grou
   const router = useRouter();
   const create = useCreateTeam();
   const { data: participants = [] } = useSearchAvailableParticipants(open ? cohortId || "" : "", search);
-  const leads = participants.filter(p => !groups.length || (p.group && groups.includes(p.group)));
+  const leads = participants;
   const lead = leads.find(p => p.id === leadId);
   return <>
     <Button disabled={!cohortId} onClick={() => { setName(""); setSearch(""); setLeadId(""); setOpen(true); }}><Plus className="h-4 w-4" />Create team</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent>
         <DialogTitle>Create team</DialogTitle>
-        <DialogDescription>Select a team lead. The team inherits their group, and every member must share it.</DialogDescription>
+        <DialogDescription>Select a team lead. Eligible participants from any import group can join this team.</DialogDescription>
         <form className="space-y-4" onSubmit={async event => {
           event.preventDefault();
           if (!cohortId || !lead || !name.trim()) return;
@@ -38,7 +38,6 @@ export function CreateTeamDialog({ cohortId, groups }: { cohortId?: string; grou
             <option value="" disabled>Select a participant</option>
             {leads.map(p => <option key={p.id} value={p.id}>{p.firstName} {p.lastName} — {p.email}{p.group ? ` (${p.group})` : ""}</option>)}
           </select></label>
-          <p className="text-sm text-muted-foreground">Group: {lead?.group || (groups.length ? "Select a lead with an assigned group" : "No groups configured")}</p>
           <button disabled={!lead || !name.trim() || create.isPending} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">{create.isPending ? "Creating…" : "Create team"}</button>
         </form>
       </DialogContent>

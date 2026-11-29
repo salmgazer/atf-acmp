@@ -27,15 +27,16 @@ describe("ATF team formation previews", () => {
     await expect(service.runTeamFormation("cohort", { config: { forceCrossCountry: true } })).rejects.toThrow("cannot be overridden");
     await expect(service.runTeamFormation("cohort", { config: { teamSizeMax: 6 } })).rejects.toThrow("3 to 5");
   });
-  it.each([false, true])("keeps group boundaries in both brief-assignment modes (%s)", async useBriefCentricAssignment => {
+  it.each([false, true])("matches across import batches in both brief-assignment modes (%s)", async useBriefCentricAssignment => {
     const rows = [1, 2, 3].map(id => person(`a${id}`)).concat([1, 2, 3].map(id => person(`b${id}`, "B")), [person("ungrouped", "")]);
     load(rows); const preview = await service.runTeamFormation("cohort", { config: { useBriefCentricAssignment } });
-    expect(preview.proposedTeams).toHaveLength(2); expect(preview.unassignedParticipantIds).toContain("ungrouped");
-    for (const team of preview.proposedTeams) expect(new Set(team.participants.map(p => rows.find(r => r.id === p.id)!.group)).size).toBe(1);
+    expect(preview.proposedTeams).toHaveLength(2); expect(preview.unassignedParticipantIds).toHaveLength(0);
+    expect(preview.proposedTeams.flatMap(team => team.participantIds).sort()).toEqual(rows.map(row => row.id).sort());
+    expect(preview.proposedTeams.every(team => team.group === null)).toBe(true);
   });
-  it("does not combine undersized groups to make a team", async () => {
+  it("combines undersized import batches into a valid team", async () => {
     load([person("a1"), person("a2"), person("b1", "B"), person("b2", "B")]);
-    const preview = await service.runTeamFormation("cohort"); expect(preview.proposedTeams).toHaveLength(0); expect(preview.unassignedParticipantIds).toHaveLength(4);
+    const preview = await service.runTeamFormation("cohort"); expect(preview.proposedTeams).toHaveLength(1); expect(preview.unassignedParticipantIds).toHaveLength(0);
   });
   it("excludes programme opt-outs, missing halfway data, full-team declarations and unanswered matching profiles", async () => {
     const rows = [person("opt"), person("half"), person("full"), person("missing")]; Object.assign(rows[0], { programmeOptedOut: true }); Object.assign(rows[1], { learningHalfwayReached: false });

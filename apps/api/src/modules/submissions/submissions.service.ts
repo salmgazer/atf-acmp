@@ -1,3 +1,4 @@
+import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
 import { Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { EvaluationsService } from "../evaluations/evaluations.service";
@@ -26,6 +27,7 @@ import {
   SubmissionStatus,
   StageRequirements,
 } from "@/database/entities/stage.entity";
+import { Cohort } from "@/database/entities/cohort.entity";
 import { Team, TeamMember } from "@/database/entities/team.entity";
 import { User, Role } from "@/database/entities/user.entity";
 import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
@@ -93,14 +95,16 @@ export class SubmissionsService {
       if (dto.requirements.exerciseUrl) { try { const url = new URL(dto.requirements.exerciseUrl); if (url.protocol !== "https:" || url.username || url.password) throw new Error(); } catch { throw new BadRequestException("Provide an HTTPS exercise URL"); } }
     }
     if (stage.workflowKey) await this.stageRepository.manager.query("SELECT id FROM cohorts WHERE id=$1 FOR UPDATE", [stage.cohortId]);
+    const cohort = stage.workflowKey ? await this.stageRepository.manager.findOneBy(Cohort, { id: stage.cohortId }) : null;
+    if (cohort?.stageTimingMode === "rolling" && (dto.deadline !== undefined || dto.startDate !== undefined)) throw new BadRequestException("This cohort uses rolling timing; configure its day allowances instead of stage dates");
     Object.assign(stage, {
       ...Object.fromEntries(Object.entries(dto).filter(([, value]) => value !== undefined)),
       startDate: dto.startDate === null ? null : dto.startDate ? parseStageTimestamp(dto.startDate) : stage.startDate,
       deadline: dto.deadline ? parseStageTimestamp(dto.deadline) : stage.deadline,
     });
 
-    if (stage.startDate && stage.startDate > stage.deadline) throw new BadRequestException("The opening date must not follow the deadline");
-    if (stage.workflowKey === "team" || stage.workflowKey === "proposal") {
+    if (cohort?.stageTimingMode !== "rolling" && stage.startDate && stage.startDate > stage.deadline) throw new BadRequestException("The opening date must not follow the deadline");
+    if (cohort?.stageTimingMode !== "rolling" && (stage.workflowKey === "team" || stage.workflowKey === "proposal")) {
       const other = await this.stageRepository.findOne({ where: { cohortId: stage.cohortId, workflowKey: stage.workflowKey === "team" ? "proposal" : "team" } });
       if (other && (stage.workflowKey === "team" ? stage.deadline > other.deadline : stage.deadline < other.deadline)) throw new BadRequestException("The learning-certification deadline cannot precede team joining");
     }
@@ -134,6 +138,23 @@ export class SubmissionsService {
       throw new NotFoundException("Stage not found");
     }
     return stage;
+  }
+
+  async personalizeStages(stages: Stage[], user?: { role: string; id: string; cohortId?: string }): Promise<Stage[]> {
+    if (user?.role !== "participant") return stages;
+    const team = await this.getTeamForParticipant(user.id);
+    const clocks = team ? await resolveTeamStageTiming(this.teamRepository.manager, team) : new Map();
+    const cohort = !team && user.cohortId ? await this.teamRepository.manager.findOneBy(Cohort, { id: user.cohortId }) : null;
+    for (const stage of stages) {
+      if (stage.cohortId !== user.cohortId) throw new ForbiddenException("Stage must belong to your cohort");
+      const clock = clocks.get(stage.id);
+      if (clock) { stage.teamTiming = clock; stage.startDate = clock.startedAt ? new Date(clock.startedAt) : null; if (clock.dueAt) stage.deadline = new Date(clock.dueAt); }
+      else if (!team) {
+        if (cohort?.stageTimingMode === "rolling") stage.teamTiming = { mode: "rolling", startedAt: null, dueAt: null, completedAt: null, allowedDays: stage.allowedDays,
+          previousStageId: stage.previousStageId, previousStageName: stages.find(item => item.id === stage.previousStageId)?.name || null, unlocked: stage.workflowKey === "team" && cohort.formationOpen };
+      }
+    }
+    return stages;
   }
 
   async getStages(query: StageQueryDto): Promise<Stage[]> {
@@ -212,7 +233,7 @@ export class SubmissionsService {
 
     await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [team.id]);
     Object.assign(team, await this.teamRepository.findOneByOrFail({ id: team.id }));
-    const stage = await this.getStage(dto.stageId);
+    const stage = await applyTeamStageTiming(this.teamRepository.manager, await this.getStage(dto.stageId), team);
     
     // Check existing submission to see if it's rejected (allows editing)
     const existingSubmission = await this.submissionRepository.findOne({
@@ -278,7 +299,7 @@ export class SubmissionsService {
 
     await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [team.id]);
     Object.assign(team, await this.teamRepository.findOneByOrFail({ id: team.id }));
-    const stage = await this.getStage(dto.stageId);
+    const stage = await applyTeamStageTiming(this.teamRepository.manager, await this.getStage(dto.stageId), team);
     
     // Check if stage allows submissions
     const now = new Date();
@@ -384,6 +405,7 @@ export class SubmissionsService {
       Object.assign(submission, { evaluatedAt: null, evaluatedBy: null, feedback: null, approvedAt: null, approvalNotes: null, rejectedAt: null, rejectionReason: null });
     }
     const savedSubmission = await this.submissionRepository.save(submission);
+    if (stage.teamTiming) await resolveTeamStageTiming(this.teamRepository.manager, team);
     if (stage.workflowKey === "warmup") {
       const manager = this.submissionRepository.manager;
       const id = randomUUID();
