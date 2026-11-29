@@ -69,7 +69,9 @@ export class TeamWorkflowService {
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });
     const analysis = await this.manager.findOne(GitHubAnalysis, { where: { teamId }, order: { analyzedAt: "DESC" } });
     const lastPush = Date.parse(analysis?.metrics?.lastPushedAt || "");
-    const activity = Math.max(stages.find(stage => stage.workflowKey === "build")?.startDate?.getTime() || 0, Number.isFinite(lastPush) ? lastPush : 0, team.challengeStartedAt?.getTime() || 0, lastJournal?.updatedAt.getTime() || 0,
+    const buildStage = stages.find(stage => stage.workflowKey === "build");
+    const buildStart = buildStage && timing.get(buildStage.id)?.startedAt;
+    const activity = Math.max(timing.size ? (buildStart ? Date.parse(buildStart) : 0) : buildStage?.startDate?.getTime() || 0, Number.isFinite(lastPush) ? lastPush : 0, team.challengeStartedAt?.getTime() || 0, lastJournal?.updatedAt.getTime() || 0,
       ...submissions.filter(item => stages.find(stage => stage.id === item.stageId)?.workflowKey === "build").map(item => (item.lastSavedAt || item.updatedAt).getTime()));
     return {
       team: { id: team.id, name: team.name, briefId: team.briefId, briefTitle: team.brief?.title, briefPreference: team.briefPreference, registered: !!team.registeredAt, githubRepoUrl: team.githubRepoUrl },
@@ -83,8 +85,8 @@ export class TeamWorkflowService {
       steps: TEAM_WORKFLOW_STEPS.map((step, index) => {
         const stage = stages.find(item => item.workflowKey === step.key);
         const clock = stage && timing.get(stage.id);
-        return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: completed[index],
-          status: completed[index] ? "completed" : (step.key === "build" && !report.canStartChallenge) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
+        return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: clock ? !!clock.completedAt : completed[index],
+          status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && !report.canStartChallenge) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
       }),
       proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes } : null,
     };

@@ -33,7 +33,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     if (!/^\/acmp_regression_[a-z0-9_]+_test$/.test(url.pathname) || !['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Disposable local database required');
     db = await new DataSource({ type: 'postgres', url: databaseUrl, entities: [path.join(__dirname, '../../src/database/entities/*.entity.ts')], migrations: [path.join(__dirname, '../../src/database/migrations/*.ts')] }).initialize();
     await db.runMigrations();
-    cohorts = Object.assign(Object.create(CohortsService.prototype), { cohortRepository: db.getRepository(Cohort), cacheService: { invalidateCohort: async () => {} } });
+    cohorts = Object.assign(Object.create(CohortsService.prototype), { cohortRepository: db.getRepository(Cohort), stageRepository: db.getRepository(Stage), logger: { log: () => {} }, cacheService: { invalidateCohort: async () => {} } });
     workflow = new TeamWorkflowService(db.getRepository(Team), uploads as any, {} as any);
     submissions = new SubmissionsService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(SubmissionHistory), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(User), {} as any, uploads as any);
   }, 120000);
@@ -97,7 +97,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(() => assertJoiningWindow(open)).not.toThrow();
     const closed = await enable(false);
     expect(() => assertJoiningWindow(closed)).toThrow('closed');
-    expect((await teamRuleContext(db.manager, team.id)).report.registrationIssues.some(i => i.code === 'joining_deadline')).toBe(false);
+    expect((await teamRuleContext(db.manager, team.id)).report.registrationIssues.some(i => ['formation_closed', 'joining_stage', 'deadline'].includes(i.code))).toBe(false);
   });
   it('keeps an untouched team clock on its original allowance after a configuration edit and a new service instance', async () => {
     const first = await enable(true, 7);
@@ -158,6 +158,73 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const reminders = new DeadlineReminderService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), push as any);
     await reminders.sendDeadlineReminders(24);
     expect(push.sendToExternalUserIds).toHaveBeenCalledWith(expect.arrayContaining([`participant:${lead.id}`]), expect.objectContaining({ data: expect.objectContaining({ stageId: stages[1].id, deadline: due.toISOString() }) }));
+  });
+  it('serializes ordinary cohort edits with timing changes without losing either change', async () => {
+    for (const allowance of [7, 8, 9]) {
+      const name = `Concurrent cohort edit ${randomUUID()}`;
+      await Promise.all([enable(true, allowance), cohorts.update(cohort.id, { name })]);
+      expect(await db.getRepository(Cohort).findOneByOrFail({ id: cohort.id })).toMatchObject({ name, stageTimingMode: 'rolling', formationOpen: true });
+      expect((await db.getRepository(Stage).findOneByOrFail({ id: stages[1].id })).allowedDays).toBe(allowance);
+    }
+  });
+  it('records learning eligibility once and only restarts that event after a real loss of eligibility', async () => {
+    const initial = await db.getRepository(Participant).findOneByOrFail({ id: lead.id });
+    await db.getRepository(Participant).update(lead.id, { learningCertificateId: randomUUID(), learningImportedAt: new Date(), city: 'Accra' });
+    const corrected = await db.getRepository(Participant).findOneByOrFail({ id: lead.id });
+    expect(corrected.learningCompletedAt).toEqual(initial.learningCompletedAt);
+    await db.getRepository(Participant).update(lead.id, { learningFinishedAllLessons: false });
+    expect((await db.getRepository(Participant).findOneByOrFail({ id: lead.id })).learningCompletedAt).toBeNull();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await db.getRepository(Participant).update(lead.id, { learningFinishedAllLessons: true });
+    expect((await db.getRepository(Participant).findOneByOrFail({ id: lead.id })).learningCompletedAt!.getTime()).toBeGreaterThan(initial.learningCompletedAt!.getTime());
+  });
+  it('retains both brief histories and restores the original deadline when staff reassign an earlier brief', async () => {
+    await enable(); const first = await assign();
+    await resolveTeamStageTiming(db.manager, team);
+    const expired = new Date(Date.now() - days);
+    await db.getRepository(TeamStageTiming).update({ teamId: team.id, stageId: stages[2].id }, { dueAt: expired });
+    const second = await assign();
+    const replacement = (await resolveTeamStageTiming(db.manager, team)).get(stages[2].id)!;
+    expect(Date.parse(replacement.dueAt!)).toBeGreaterThan(Date.now());
+    await db.getRepository(Team).update(team.id, { briefId: first.id, problemChosenAt: new Date() });
+    team = await db.getRepository(Team).findOneByOrFail({ id: team.id });
+    expect((await resolveTeamStageTiming(db.manager, team)).get(stages[2].id)?.dueAt).toBe(expired.toISOString());
+    expect((await db.getRepository(TeamStageTiming).findBy({ teamId: team.id, stageId: stages[2].id })).map(row => row.contextBriefId).sort()).toEqual([first.id, second.id].sort());
+  });
+  it('locks downstream stages after registration is cleared without resetting recorded deadlines', async () => {
+    await enable(); await assign();
+    await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date(), content: { briefId: team.briefId } });
+    const before = await resolveTeamStageTiming(db.manager, team);
+    await db.getRepository(Team).update(team.id, { registeredAt: null });
+    const progress = await workflow.progress(team.id);
+    expect(progress.steps[2]).toMatchObject({ completed: false, status: 'locked' });
+    expect(progress.steps[3]).toMatchObject({ completed: false, status: 'locked', deadline: before.get(stages[3].id)!.dueAt });
+  });
+  it('does not rewrite recorded timings when progress has not changed', async () => {
+    await enable(); await assign(); await resolveTeamStageTiming(db.manager, team);
+    const before = await db.getRepository(TeamStageTiming).findBy({ teamId: team.id });
+    await new Promise(resolve => setTimeout(resolve, 15));
+    await resolveTeamStageTiming(db.manager, team);
+    expect(await db.getRepository(TeamStageTiming).findBy({ teamId: team.id })).toEqual(before);
+  });
+  it('handles a removed participant record as ineligible instead of crashing the programme pages', async () => {
+    await enable(); await assign(); await db.getRepository(Participant).softDelete(lead.id);
+    await expect(workflow.progress(team.id)).resolves.toMatchObject({ learningComplete: false });
+  });
+  it('starts warmup when outstanding learning completion is recorded instead of backdating it to an old certificate date', async () => {
+    await db.getRepository(Participant).update(lead.id, { learningFinishedAllLessons: false });
+    await enable(); await assign();
+    const baseline = new Date(Date.now() - days);
+    await db.getRepository(Cohort).update(cohort.id, { rollingStartedAt: baseline });
+    await db.getRepository(Team).update(team.id, { problemChosenAt: new Date(Date.now() - 3 * days) });
+    await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date(Date.now() - 2 * days), content: { briefId: team.briefId } });
+    await resolveTeamStageTiming(db.manager, team);
+    const completionRecorded = new Date();
+    await db.getRepository(Participant).update(lead.id, { learningFinishedAllLessons: true, learningImportedAt: completionRecorded });
+    const clock = (await resolveTeamStageTiming(db.manager, team)).get(stages[3].id)!;
+    const person = await db.getRepository(Participant).findOneByOrFail({ id: lead.id });
+    expect(clock.startedAt).toBe(person.learningCompletedAt!.toISOString());
+    expect(Date.parse(clock.startedAt!)).toBeGreaterThan(baseline.getTime() + days / 2);
   });
   it('keeps the entity schema aligned with migrations', async () => { expect((await db.driver.createSchemaBuilder().log()).upQueries.map(q => q.query)).toEqual([]); });
 });

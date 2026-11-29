@@ -54,10 +54,10 @@ describe("ATF team formation previews", () => {
   });
   it("leaves role/mix guidance nonblocking and produces a current-policy cache receipt", async () => {
     load([person("a"), person("b"), person("c")]); const preview = await service.runTeamFormation("cohort");
-    expect(preview.policyVersion).toBe("atf-2026-v7"); expect(preview.proposedTeams[0].eligibility).toMatchObject({ canRegister: true, femaleCount: 0 });
+    expect(preview.policyVersion).toBe("atf-2026-v8"); expect(preview.proposedTeams[0].eligibility).toMatchObject({ canRegister: true, femaleCount: 0 });
     expect(await service.getTeamFormationPreview("cohort")).toEqual(preview); await service.clearFormationPreviewCache("cohort"); expect(await service.getTeamFormationPreview("cohort")).toBeNull();
   });
-  it.each(["old", "atf-2026-v4"])("rejects cached previews created before the membership fix (%s)", async policyVersion => {
+  it.each(["old", "atf-2026-v4", "atf-2026-v7"])("rejects cached previews created under older matching rules (%s)", async policyVersion => {
     await expect(service.finalizeTeamFormation("cohort")).rejects.toThrow("fresh");
     data.set("formation:cohort", { policyVersion });
     expect(await service.getTeamFormationPreview("cohort")).toBeNull();

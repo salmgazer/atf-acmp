@@ -557,9 +557,10 @@ export class CohortsService {
     return result;
   }
 
+  @Transactional()
   async update(id: string, updateCohortDto: UpdateCohortDto): Promise<CohortWithStageCount> {
     if (updateCohortDto.groups !== undefined) updateCohortDto.groups = normalizeGroups(updateCohortDto.groups);
-    const cohortWithCount = await this.findOne(id);
+    await this.cohortRepository.manager.query("SELECT id FROM cohorts WHERE id=$1 FOR UPDATE", [id]);
     const cohort = await this.cohortRepository.findOne({ where: { id } });
     if (!cohort) {
       throw new NotFoundException(`Cohort with ID ${id} not found`);
@@ -595,13 +596,14 @@ export class CohortsService {
     this.logger.log(`Updated cohort: ${savedCohort.id}`);
     
     // Invalidate cache
-    await this.cacheService.invalidateCohort(id);
+    afterCommit(this, () => this.cacheService.invalidateCohort(id));
     
     return this.attachStageCount(savedCohort);
   }
 
+  @Transactional()
   async updateStatus(id: string, newStatus: CohortStatus): Promise<CohortWithStageCount> {
-    const cohortWithCount = await this.findOne(id);
+    await this.cohortRepository.manager.query("SELECT id FROM cohorts WHERE id=$1 FOR UPDATE", [id]);
     const cohort = await this.cohortRepository.findOne({ where: { id } });
     if (!cohort) {
       throw new NotFoundException(`Cohort with ID ${id} not found`);
@@ -642,7 +644,7 @@ export class CohortsService {
     await this.updateForumChannelsStatus(id, newStatus);
     
     // Invalidate cache
-    await this.cacheService.invalidateCohort(id);
+    afterCommit(this, () => this.cacheService.invalidateCohort(id));
     
     this.logger.log(`Updated cohort ${id} status to ${newStatus}`);
     return this.attachStageCount(savedCohort);

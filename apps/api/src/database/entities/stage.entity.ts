@@ -3,7 +3,6 @@ import {
   Column,
   Index,
   Check,
-  Unique,
   ManyToOne,
   JoinColumn,
   OneToMany,
@@ -156,7 +155,8 @@ export class Stage extends BaseEntity {
 }
 
 @Entity("team_stage_timings")
-@Unique("team_stage_timing_unique", ["teamId", "stageId"])
+@Index("team_stage_timing_without_brief", ["teamId", "stageId"], { unique: true, where: "context_brief_id IS NULL" })
+@Index("team_stage_timing_with_brief", ["teamId", "stageId", "contextBriefId"], { unique: true, where: "context_brief_id IS NOT NULL" })
 @Check("team_stage_allowance_check", "allowance_days BETWEEN 1 AND 3650")
 @Index("team_stage_timing_due_idx", ["dueAt"], { where: "completed_at IS NULL AND deleted_at IS NULL" })
 export class TeamStageTiming extends BaseEntity {

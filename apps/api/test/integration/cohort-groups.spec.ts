@@ -95,6 +95,16 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(db.getRepository(Participant).save({ ...row(), cohortId: cohort.id })).rejects.toThrow('group is required');
     await expect(db.getRepository(Team).save({ name: randomUUID(), inviteCode: randomUUID(), cohortId: cohort.id })).resolves.toBeDefined();
   });
+  it('allows deleting a batch label used only by historical team metadata', async () => {
+    const c = await db.getRepository(Cohort).save({ name: 'Batch metadata regression', groups: ['Old import', 'Current import'] });
+    const p = await person('Old import', c);
+    const t = await db.getRepository(Team).save({ name: 'Historical team label', cohortId: c.id, group: 'Old import', inviteCode: randomUUID() });
+    await db.getRepository(TeamMember).save({ teamId: t.id, participantId: p.id, role: TeamRole.LEAD });
+    await db.getRepository(Participant).update(p.id, { group: 'Current import' });
+    await expect(db.getRepository(Cohort).update(c.id, { groups: ['Current import'] })).resolves.toBeDefined();
+    expect((await db.getRepository(Team).findOneByOrFail({ id: t.id })).group).toBe('Old import');
+    expect((await db.getRepository(Participant).findOneByOrFail({ id: p.id })).group).toBe('Current import');
+  });
   it('admits legacy participants without a batch and allows staff to label them after joining', async () => {
     const c = await db.getRepository(Cohort).save({ name: 'Legacy cohort', status: 'active' as any });
     await configureStages(c);

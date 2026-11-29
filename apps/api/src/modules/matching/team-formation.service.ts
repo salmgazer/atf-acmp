@@ -61,6 +61,8 @@ interface ParticipantWithPreferences {
   nonTechSkillCount: number;
 }
 
+const FORMATION_POLICY_VERSION = "atf-2026-v8";
+
 interface TeamSkillBalance {
   techCount: number;
   nonTechCount: number;
@@ -197,7 +199,7 @@ export class TeamFormationService {
     };
     if (builderSummary.draftTeams) warnings.push(`${builderSummary.draftTeams} team(s) will remain drafts until their builder requirement is met`);
     if (builderSummary.exceptionTeams) warnings.push(`${builderSummary.exceptionTeams} team(s) may register and progress under an explicit staff builder exception`);
-    const preview = { previewId: uuidv4(), builderSummary, cohortId, cohortName: cohort.name, generatedAt: new Date(), proposedTeams, proposedBackfills, proposedBriefAssignments, unassignedParticipantIds, unassignedBriefIds: approvedBriefs.filter(brief => (capacity.get(brief.id) || 0) > 0).map(brief => brief.id), statistics, configUsed: config, warnings, policyVersion: "atf-2026-v7", deadlineVersion: cohort.teamRuleDeadlineVersion, sourceVersions, cohortVersion: cohort.updatedAt?.toISOString() };
+    const preview = { previewId: uuidv4(), builderSummary, cohortId, cohortName: cohort.name, generatedAt: new Date(), proposedTeams, proposedBackfills, proposedBriefAssignments, unassignedParticipantIds, unassignedBriefIds: approvedBriefs.filter(brief => (capacity.get(brief.id) || 0) > 0).map(brief => brief.id), statistics, configUsed: config, warnings, policyVersion: FORMATION_POLICY_VERSION, deadlineVersion: cohort.teamRuleDeadlineVersion, sourceVersions, cohortVersion: cohort.updatedAt?.toISOString() };
     await this.previewStore.set("formation:" + cohortId, preview, 30 * 60 * 1000);
     return preview;
   }
@@ -207,7 +209,7 @@ export class TeamFormationService {
    */
   async getTeamFormationPreview(cohortId: string): Promise<TeamFormationPreviewDto | null> {
     const preview = await this.previewStore.get<TeamFormationPreviewDto>("formation:" + cohortId);
-    return preview?.policyVersion === "atf-2026-v7" ? preview : null;
+    return preview?.policyVersion === FORMATION_POLICY_VERSION ? preview : null;
   }
 
   /**
@@ -227,7 +229,7 @@ export class TeamFormationService {
     actor?: { id: string; role: string; email?: string },
   ): Promise<{ createdTeamCount: number; backfilledTeamCount: number; briefsAssigned: number; errors: string[] }> {
     const preview = await this.previewStore.get<TeamFormationPreviewDto>("formation:" + cohortId);
-    if (!preview || preview.policyVersion !== "atf-2026-v7") throw new BadRequestException("Run a fresh team formation preview under the current ATF rules before finalizing");
+    if (!preview || preview.policyVersion !== FORMATION_POLICY_VERSION) throw new BadRequestException("Run a fresh team formation preview under the current ATF rules before finalizing");
     if (dto.previewId && dto.previewId !== preview.previewId) throw new ConflictException("Another preview replaced this one. Reload and review it before finalizing");
     const cohort = await this.cohortRepository.findOneBy({ id: cohortId });
     if (!cohort) throw new NotFoundException("Cohort not found");

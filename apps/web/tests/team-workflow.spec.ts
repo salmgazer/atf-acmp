@@ -329,3 +329,17 @@ test("read-only staff can inspect rolling allowances but cannot change timing", 
   await expect(page.getByRole("button", { name: "Save timing settings" })).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });
+
+test("unsaved rolling timing choices survive a stage-data refresh", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true });
+  await page.goto(`/staff/cohorts/${cohortId}/stages`);
+  await page.getByLabel("Deadline model").selectOption("rolling");
+  const fields = page.getByLabel("Allowed days", { exact: true });
+  for (let index = 0; index < 4; index++) await fields.nth(index).fill(String(5 + index));
+  Object.assign(state.stages[1], { instructions: "Updated instructions from another editor" });
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/stats"));
+  await page.getByRole("button", { name: "Save step 2", exact: true }).click();
+  await refreshed;
+  await expect(page.getByLabel("Deadline model")).toHaveValue("rolling");
+  for (let index = 0; index < 4; index++) await expect(fields.nth(index)).toHaveValue(String(5 + index));
+});

@@ -29,6 +29,10 @@ describe('rolling stage clocks', () => {
     expect(run([['team', date(1)]], [], config)[1]).toMatchObject({ dueAt: date(17), allowanceDays: 7 });
     expect(run([['team', date(15)]], [], config)[1]).toMatchObject({ dueAt: date(35), allowanceDays: 20 });
   });
+  it('uses the last saved allowance when successive settings have the same effective timestamp', () => {
+    const config = stages.map(stage => stage.id === 'problem' ? { ...stage, allowedDays: 20, allowanceHistory: [{ effectiveAt: date(10).toISOString(), days: 7 }, { effectiveAt: date(10).toISOString(), days: 20 }] } : stage);
+    expect(run([['team', date(1)]], [], config)[1]).toMatchObject({ dueAt: date(30), allowanceDays: 20 });
+  });
   it('does not impose retrospective deadlines on stages completed before the switch', () => {
     const result = run([['team', date(1)], ['problem', date(2)]]);
     expect(result[1].dueAt).toBeNull();

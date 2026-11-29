@@ -137,6 +137,7 @@ export class Participant extends BaseEntity {
   @Column({ name: "learning_certificate_date", type: "date", nullable: true }) learningCertificateDate: string | null;
   @Column({ name: "learning_finished_all_lessons", type: "boolean", nullable: true }) learningFinishedAllLessons: boolean | null;
   @Column({ name: "learning_halfway_reached", type: "boolean", nullable: true }) learningHalfwayReached: boolean | null;
+  @Column({ name: "learning_completed_at", type: "timestamptz", nullable: true }) learningCompletedAt: Date | null;
   @Column({ name: "learning_imported_at", type: "timestamptz", nullable: true }) learningImportedAt: Date | null;
 
   @Column({ name: "programme_opted_out", default: false }) programmeOptedOut: boolean;
