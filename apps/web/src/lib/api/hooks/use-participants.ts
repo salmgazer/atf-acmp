@@ -53,7 +53,7 @@ export interface ParticipantPreference extends ParticipantMatchingProfile {
   vertical2?: { id: string; name: string } | null;
 }
 
-export type ParticipantMatchingChanges = Partial<Pick<ParticipantPreference, "buildDeployAbility" | "preferredRole" | "firstChoiceSector" | "backupSector" | "teamStatus" | "crossCountryWilling" | "matchingProfileConsent" | "briefRankings">> & { verticalId1?: string | null; verticalId2?: string | null; availabilityNotes?: string | null };
+export type ParticipantMatchingChanges = Partial<Pick<ParticipantPreference, "buildDeployAbility" | "preferredRole" | "firstChoiceSector" | "backupSector" | "teamStatus" | "crossCountryWilling" | "briefRankings">> & { verticalId1?: string | null; verticalId2?: string | null; availabilityNotes?: string | null };
 
 export interface ParticipantQueryParams {
   page?: number;
@@ -146,7 +146,7 @@ export interface CompleteOnboardingDto {
   skills: OnboardingSkills;
   preferences: OnboardingPreferences & {
     buildDeployAbility: BuildDeployAbility; preferredRole: MatchingRole; firstChoiceSector: MatchingSector;
-    backupSector: MatchingSector; teamStatus: MatchingTeamStatus; matchingProfileConsent: boolean;
+    backupSector: MatchingSector; teamStatus: MatchingTeamStatus;
   };
 }
 
@@ -475,13 +475,6 @@ export function useUploadMyProfilePicture() {
       queryClient.invalidateQueries({ queryKey: participantKeys.current() });
     },
   });
-}
-
-export function useUpdateMatchingConsent() {
-  const cache = useQueryClient();
-  return useMutation({ mutationFn: ({ id, consent }: { id: string; consent: boolean }) => api.patch<ParticipantPreference>(`/participants/${id}/matching-consent`, { consent }),
-    onSuccess: (preference, { id }) => { cache.setQueryData(participantKeys.preferences(id), preference); cache.invalidateQueries({ queryKey: participantKeys.all }); toast.success("Matching profile visibility updated"); },
-    onError: (error: Error) => toast.error(error.message || "Could not update consent") });
 }
 
 export function useUpdateCrossCountryPreference() {

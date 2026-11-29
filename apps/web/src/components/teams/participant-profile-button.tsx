@@ -51,7 +51,7 @@ function Profile({ profile }: { profile: ParticipantPeerProfile }) {
 function ProfileContent({ participantId }: { participantId: string }) {
   const { data, isPending, isFetching, isError, error, refetch } = useParticipantMatchingProfile(participantId);
   if (isPending || isFetching) return <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Loading matching profile…</div>;
-  if (isError || !data) return <div className="space-y-3 py-4"><p role="alert" className="text-sm text-muted-foreground">{error instanceof Error ? error.message : "This matching profile is not available. The participant may not have enabled profile sharing."}</p><Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button></div>;
+  if (isError || !data) return <div className="space-y-3 py-4"><p role="alert" className="text-sm text-muted-foreground">{error instanceof Error ? error.message : "This matching profile is not available."}</p><Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button></div>;
   return <Profile profile={data} />;
 }
 
