@@ -38,6 +38,7 @@ export class LoginDto {
 
 export class MagicLinkRequestDto {
   @ApiProperty({ description: "User email address" })
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
   @IsEmail()
   email: string;
 
@@ -48,6 +49,7 @@ export class MagicLinkRequestDto {
 
 export class VerifyMagicCodeDto {
   @ApiProperty({ description: "User email address" })
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
   @IsEmail()
   email: string;
 

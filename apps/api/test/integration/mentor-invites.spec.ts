@@ -58,6 +58,44 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     return new MagicLinkService(db.getRepository(VerificationCode), db.getRepository(User), db.getRepository(Organization), db.getRepository(Mentor), auth(), config, email as any);
   }
 
+  it('rejects new or restored mentors whose email belongs to another portal without changing its role', async () => {
+    const organizationUser = await db.getRepository(User).save({ email: address(), role: Role.ORGANIZATION, isActive: true });
+    const dto = { email: organizationUser.email, firstName: 'Test', lastName: 'Mentor', cohortId: cohort.id };
+    await expect(service.create(dto)).rejects.toThrow('another portal account');
+    expect(await db.getRepository(Mentor).findOneBy({ email: organizationUser.email })).toBeNull();
+    const existing = await db.getRepository(Mentor).save({ ...dto, deletedAt: new Date() });
+    await expect(service.create(dto)).rejects.toThrow('another portal account');
+    expect((await db.getRepository(Mentor).findOneOrFail({ where: { id: existing.id }, withDeleted: true })).deletedAt).not.toBeNull();
+    expect((await db.getRepository(User).findOneByOrFail({ id: organizationUser.id })).role).toBe(Role.ORGANIZATION);
+    expect(email.sendMentorWelcomeEmail).not.toHaveBeenCalled();
+  });
+
+  it('marks a newly created mentor imported, sends only after commit and rolls back a failed creation', async () => {
+    const to = address();
+    const created = await service.create({ email: ` ${to.toUpperCase()} `, firstName: 'Test', lastName: 'Mentor', cohortId: cohort.id });
+    expect(created).toMatchObject({ email: to, status: MentorStatus.IMPORTED });
+    expect(email.sendMentorWelcomeEmail).toHaveBeenCalledWith(expect.objectContaining({ to }), true);
+    email.sendMentorWelcomeEmail.mockClear();
+    const invalid = address();
+    await expect(service.create({ email: invalid, firstName: 'Test', lastName: 'Mentor', cohortId: cohort.id, maxTeams: 1.5 })).rejects.toThrow();
+    expect(await db.getRepository(User).findOneBy({ email: invalid })).toBeNull();
+    expect(email.sendMentorWelcomeEmail).not.toHaveBeenCalled();
+  });
+
+  it('reports conflicting imports as row failures while importing and inviting valid mentors', async () => {
+    const blocked = await db.getRepository(User).save({ email: address(), role: Role.ORGANIZATION, isActive: true });
+    const valid = address();
+    const result = await service.bulkImport(cohort.id, [
+      { email: blocked.email, firstName: 'Blocked', lastName: 'Mentor' },
+      { email: valid, firstName: 'Valid', lastName: 'Mentor' },
+    ]);
+    expect(result).toMatchObject({ success: 1, failed: 1 });
+    expect(result.errors[0].error).toContain('another portal account');
+    expect(await db.getRepository(Mentor).findOneBy({ email: blocked.email })).toBeNull();
+    expect(await db.getRepository(Mentor).findOneBy({ email: valid })).toMatchObject({ status: MentorStatus.IMPORTED });
+    expect((await db.getRepository(User).findOneByOrFail({ id: blocked.id })).role).toBe(Role.ORGANIZATION);
+  });
+
   it("updates the mentor and linked user atomically, revokes old sessions and invalidates codes", async () => {
     const { mentor, user } = await fixture();
     const session = await db.getRepository(RefreshToken).save({ userId: user.id, token: randomUUID(), isRevoked: false, expiresAt: new Date(Date.now() + 60000) });

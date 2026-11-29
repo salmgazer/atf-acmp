@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   BadRequestException,
   Logger,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, MoreThan, LessThan, IsNull } from "typeorm";
@@ -47,7 +48,7 @@ export class MagicLinkService {
   ) {}
 
   async sendMagicCode(email: string, portal: PortalType): Promise<void> {
-    const normalizedEmail = email.toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
 
     // Find user by email
     const user = await this.userRepository.findOne({
@@ -118,21 +119,29 @@ export class MagicLinkService {
       expiresAt: new Date(Date.now() + this.codeExpiryMinutes * 60 * 1000),
     });
 
-    await this.verificationCodeRepository.save(verificationCode);
+    const savedCode = await this.verificationCodeRepository.save(verificationCode);
 
     // Send email
-    await this.emailService.sendMagicLinkCode({
-      to: normalizedEmail,
-      code,
-      firstName: user.firstName,
-      expiryMinutes: this.codeExpiryMinutes,
-    });
+    try {
+      await this.emailService.sendMagicLinkCode({
+        to: normalizedEmail,
+        code,
+        firstName: user.firstName,
+        expiryMinutes: this.codeExpiryMinutes,
+      });
+    } catch {
+      // A rejected email must not leave a valid challenge or block the next request.
+      try { await this.verificationCodeRepository.delete(savedCode.id); }
+      catch { this.logger.error('Could not remove an undelivered verification challenge'); }
+      this.logger.warn(`Login-code delivery failed for ${portal} portal`);
+      throw new ServiceUnavailableException('Verification email delivery is temporarily unavailable. Please try again later.');
+    }
 
     this.logger.log(`Magic link code sent to ${normalizedEmail} for ${portal} portal`);
   }
 
   async verifyCode(email: string, code: string): Promise<AuthResponseDto> {
-    const normalizedEmail = email.toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
 
     // Find the most recent valid code
     const verificationCode = await this.verificationCodeRepository.findOne({
