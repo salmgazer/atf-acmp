@@ -2,6 +2,9 @@
 import { FormationSettingsPanel, FormationPolicySummary } from "@/components/teams/formation-settings";
 import { BUILDER_STATUS_LABELS, type FormationSettings } from "@acmp/shared";
 import { InactiveTeams } from "@/components/teams/staff-team-workflow";
+import { FormationParticipantReport } from '@/components/teams/formation-participant-report';
+import { useFormationReport } from '@/lib/api/hooks/use-formation-report';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import { StaffOnly, useStaffPermission } from "@/components/auth/staff-only";
 import { useRef, useState, useEffect } from "react";
@@ -149,6 +152,7 @@ function TeamsContent() {
   const [isExporting, setIsExporting] = useState(false);
   const [showFormationDialog, setShowFormationDialog] = useState(false);
   const [showFormationWorkspace, setShowFormationWorkspace] = useState(false);
+  const [formationTab, setFormationTab] = useState('formation');
   const formationButtonRef = useRef<HTMLButtonElement>(null);
 
   // Get global cohort from store (set by sidebar)
@@ -179,6 +183,7 @@ function TeamsContent() {
   const { data: stats } = useTeamStatistics(effectiveCohortId);
   const { data: removalRequests } = useAdminRemovalRequests(effectiveCohortId);
   const { data: participantStats } = useParticipantStatistics(effectiveCohortId);
+  const formationReport = useFormationReport(effectiveCohortId || '', { limit: 1 }, canManage);
 
   // Team Formation hooks
   const { data: formationPreview, isLoading: formationLoading } = useTeamFormationPreview(canManage ? effectiveCohortId ?? "" : "");
@@ -313,20 +318,21 @@ function TeamsContent() {
             <p className="mt-1 text-sm text-muted-foreground">Manage teams, assignments, and progress</p>
           </div>
           {canManage && <div className="flex flex-wrap items-center gap-2">
-            {effectiveCohortId && (participantsReadyForTeams > 0 || formationPreview) && <Button
+            {effectiveCohortId && <Button
               variant="outline"
               ref={formationButtonRef}
               aria-label="Team formation"
               aria-haspopup="dialog"
               aria-expanded={showFormationWorkspace}
-              onClick={() => setShowFormationWorkspace(true)}
+              onClick={(event) => { formationButtonRef.current = event.currentTarget; setFormationTab('formation'); setShowFormationWorkspace(true); void formationReport.refetch(); }}
             >
               <Wand2 className="h-4 w-4" />
               Team formation
               <span aria-hidden="true" className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                {formationPreview ? "Preview ready" : `${participantsReadyForTeams} ready`}
+                {formationPreview ? "Preview ready" : formationReport.data ? `${formationReport.data.summary.readyWithoutMembership} without membership` : `${participantsReadyForTeams} marked Ready`}
               </span>
             </Button>}
+            {effectiveCohortId && <Button variant="outline" onClick={(event) => { formationButtonRef.current = event.currentTarget; setFormationTab('report'); setShowFormationWorkspace(true); void formationReport.refetch(); }}><Users className="h-4 w-4" />Participant breakdown</Button>}
             {effectiveCohortId && <Button asChild variant="outline"><Link href={`/staff/matching?cohortId=${effectiveCohortId}`}><FileText className="h-4 w-4" />Assign briefs</Link></Button>}
             <CreateTeamDialog key={effectiveCohortId || "none"} cohortId={effectiveCohortId} />
           </div>}
@@ -534,7 +540,7 @@ function TeamsContent() {
         )}
       </div>
 
-      {canManage && effectiveCohortId && (participantsReadyForTeams > 0 || formationPreview) && (
+      {canManage && effectiveCohortId && (
           <Dialog open={showFormationWorkspace} onOpenChange={setShowFormationWorkspace}>
           <DialogContent
             className="max-w-5xl max-h-[85dvh] overflow-y-auto min-w-0 p-4 sm:p-6"
@@ -545,9 +551,9 @@ function TeamsContent() {
                 <DialogTitle className="flex flex-wrap items-center gap-2 text-lg font-semibold">
                   <UserPlus className="h-5 w-5" />
                   Team Formation
-                  {participantsReadyForTeams > 0 && (
+                  {(formationReport.data || participantsReadyForTeams > 0) && (
                     <span className="ml-2 inline-flex items-center rounded-full bg-blue-100 dark:bg-blue-900/50 px-2.5 py-0.5 text-xs font-medium text-blue-800 dark:text-blue-200">
-                      {participantsReadyForTeams} without team
+                      {formationReport.data ? `${formationReport.data.summary.readyWithoutMembership} without membership · ${formationReport.data.summary.readyAwaitingApproval} awaiting approval` : `${participantsReadyForTeams} marked Ready`}
                     </span>
                   )}
                 </DialogTitle>
@@ -556,7 +562,7 @@ function TeamsContent() {
                 </DialogDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {formationPreview && (
+                {formationPreview && formationTab === 'formation' && (
                   <>
                     <StaffOnly permission="manage"><Button
                       variant="outline"
@@ -580,6 +586,9 @@ function TeamsContent() {
               </div>
             </div>
 
+            <Tabs value={formationTab} onValueChange={setFormationTab} className="min-w-0"><TabsList className="grid h-auto w-full grid-cols-2 sm:inline-flex sm:w-auto"><TabsTrigger value="formation" className="whitespace-normal text-xs sm:whitespace-nowrap sm:text-sm">Formation preview</TabsTrigger><TabsTrigger value="report" className="whitespace-normal text-xs sm:whitespace-nowrap sm:text-sm">Participant breakdown</TabsTrigger></TabsList>
+            <TabsContent value="report"><FormationParticipantReport key={effectiveCohortId} cohortId={effectiveCohortId} /></TabsContent>
+            <TabsContent value="formation" forceMount hidden={formationTab !== 'formation'} className="min-w-0 space-y-4">
             {!formationPreview && effectiveCohortId && <FormationSettingsPanel key={effectiveCohortId} cohortId={effectiveCohortId} onRun={handleRunFormation} running={runFormationMutation.isPending || formationLoading} />}
 
             {/* Formation Preview */}
@@ -617,7 +626,7 @@ function TeamsContent() {
                   </div>
                 )}
 
-                {formationPreview.proposedTeams.length > 0 && <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[720px] text-sm"><thead><tr>{["Proposed team", "Competition country", "Members", "Builders / non-computing", "Role and mix guidance"].map(label => <th key={label} className="p-3 text-left">{label}</th>)}</tr></thead><tbody>{formationPreview.proposedTeams.map(team => <tr key={team.proposedTeamId} className="border-t"><td className="p-3">{team.suggestedName}<span className="mt-1 block text-xs">{team.registrationOutcome === "draft" ? "Draft — needs builders" : team.registrationOutcome === "exception" ? "Staff builder exception" : "Ready to register"}{team.eligibility?.builderCount === 0 && " · No builder"}</span></td><td className="p-3">{team.competitionCountry || "Choose at registration"}</td><td className="p-3">{team.participants.map(person => <span key={person.id} className="mb-2 block">{person.firstName} {person.lastName}<span className="ml-2 rounded bg-muted px-2 py-0.5 text-xs">{BUILDER_STATUS_LABELS[person.builderStatus || "non_builder"]}</span></span>)}</td><td className="p-3">{team.eligibility?.builderCount ?? "—"} / {team.eligibility?.nonComputingCount ?? "—"}</td><td className="p-3"><ul>{team.eligibility?.guidance.map(message => <li key={message}>{message}</li>)}</ul></td></tr>)}</tbody></table></div>}
+                {formationPreview.proposedTeams.length > 0 && <div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[720px] text-sm"><thead><tr>{["Proposed team", "Competition country", "Members", "Builders / non-computing", "Role and mix guidance"].map(label => <th key={label} className="p-3 text-left">{label}</th>)}</tr></thead><tbody>{formationPreview.proposedTeams.map(team => <tr key={team.proposedTeamId} className="border-t"><td className="p-3">{team.suggestedName}<span className="mt-1 block text-xs">{team.registrationOutcome === "draft" ? "Draft — needs builders" : team.registrationOutcome === "exception" ? "Staff builder exception" : "Ready to register"}{team.eligibility?.builderCount === 0 && " · No builder"}</span></td><td className="p-3">{team.competitionCountry || "Choose at registration"}</td><td className="p-3">{team.participants.map(person => <span key={person.id} className="mb-2 block"><Link href={`/staff/participants/${person.id}`} className="text-primary hover:underline">{person.firstName} {person.lastName}</Link><span className="ml-2 rounded bg-muted px-2 py-0.5 text-xs">{BUILDER_STATUS_LABELS[person.builderStatus || "non_builder"]}</span></span>)}</td><td className="p-3">{team.eligibility?.builderCount ?? "—"} / {team.eligibility?.nonComputingCount ?? "—"}</td><td className="p-3"><ul>{team.eligibility?.guidance.map(message => <li key={message}>{message}</li>)}</ul></td></tr>)}</tbody></table></div>}
 
                 {formationPreview.warnings.length > 0 && (
                   <div className="rounded-md bg-amber-50 dark:bg-amber-950/20 p-3">
@@ -627,6 +636,7 @@ function TeamsContent() {
                         <li key={i}>{warning}</li>
                       ))}
                     </ul>
+                    <Button className="mt-2" variant="outline" size="sm" onClick={() => setFormationTab('report')}>View participant reasons and exports</Button>
                   </div>
                 )}
 
@@ -642,6 +652,7 @@ function TeamsContent() {
                 skills, and interests. You can review before finalizing.
               </p>
             )}
+            </TabsContent></Tabs>
           </DialogContent>
           </Dialog>
       )}
