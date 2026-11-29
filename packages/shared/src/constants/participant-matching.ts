@@ -29,9 +29,12 @@ export interface ParticipantMatchingProfile {
   firstChoiceSector?: MatchingSector | null;
   backupSector?: MatchingSector | null;
   teamStatus?: MatchingTeamStatus | null;
+  /** @deprecated Historical answer; no longer controls profile visibility. */
   matchingProfileConsent?: boolean | null;
   matchingProfileConsentAt?: string | null;
   matchingProfileConsentVersion?: string | null;
   matchingProfileCompletedAt?: string | null;
 }
 export const matchingOptionLabel = (options: readonly { value: string; label: string }[], value?: string | null) => options.find(option => option.value === value)?.label || value || "Not provided";
+
+export const PARTICIPANT_PROFILE_VISIBILITY_NOTICE = "Your profile and contact details are visible to other active participants in your cohort to help with team formation. Learning certificate details are not shared.";

@@ -3,7 +3,7 @@ import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsOp
 import { BUILD_DEPLOY_OPTIONS, MATCHING_ROLE_OPTIONS, MATCHING_SECTOR_OPTIONS, MATCHING_TEAM_STATUS_OPTIONS, type BuildDeployAbility, type MatchingRole, type MatchingSector, type MatchingTeamStatus } from "@acmp/shared";
 import { StrictBoolean } from "@/common/decorators/query-value.decorator";
 
-export const PARTICIPANT_MATCHING_EDIT_FIELDS = ["buildDeployAbility", "preferredRole", "firstChoiceSector", "backupSector", "teamStatus", "crossCountryWilling", "matchingProfileConsent", "verticalId1", "verticalId2", "availabilityNotes", "briefRankings"] as const;
+export const PARTICIPANT_MATCHING_EDIT_FIELDS = ["buildDeployAbility", "preferredRole", "firstChoiceSector", "backupSector", "teamStatus", "crossCountryWilling", "verticalId1", "verticalId2", "availabilityNotes", "briefRankings"] as const;
 
 export class UpdateParticipantMatchingProfileDto {
   @IsDateString() expectedUpdatedAt: string;
@@ -13,6 +13,7 @@ export class UpdateParticipantMatchingProfileDto {
   @ValidateIf((_o, value) => value !== undefined) @IsIn(MATCHING_SECTOR_OPTIONS.map(option => option.value)) backupSector?: MatchingSector;
   @ValidateIf((_o, value) => value !== undefined) @IsIn(MATCHING_TEAM_STATUS_OPTIONS.map(option => option.value)) teamStatus?: MatchingTeamStatus;
   @ValidateIf((_o, value) => value !== undefined) @IsBoolean() @StrictBoolean() crossCountryWilling?: boolean;
+  /** @deprecated Accepted from older clients but never applied as an editable field. */
   @ValidateIf((_o, value) => value !== undefined) @IsBoolean() @StrictBoolean() matchingProfileConsent?: boolean;
   @IsOptional() @IsUUID() verticalId1?: string | null;
   @IsOptional() @IsUUID() verticalId2?: string | null;

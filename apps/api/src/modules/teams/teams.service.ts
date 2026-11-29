@@ -1498,10 +1498,10 @@ export class TeamsService {
     const viewer = await this.participantRepository.findOne({ where: { id: viewerId }, select: { id: true, cohortId: true, onboardingComplete: true, programmeOptedOut: true, status: true } });
     if (!viewer?.onboardingComplete || viewer.programmeOptedOut || viewer.status === ParticipantStatus.INACTIVE) throw new ForbiddenException("Complete onboarding and remain active in the programme to view matching profiles");
     const participant = await this.participantRepository.findOne({
-      where: { id: participantId, cohortId: viewer.cohortId, onboardingComplete: true, programmeOptedOut: false, status: Not(ParticipantStatus.INACTIVE), preference: { matchingProfileConsent: true } },
+      where: { id: participantId, cohortId: viewer.cohortId, onboardingComplete: true, programmeOptedOut: false, status: Not(ParticipantStatus.INACTIVE) },
       relations: ["preference"],
     });
-    if (!participant?.preference) throw new NotFoundException("This matching profile is not available. The participant may not have enabled profile sharing.");
+    if (!participant) throw new NotFoundException("This matching profile is not available.");
     const preference = participant.preference;
     const username = participant.githubUsername?.trim();
     // Explicit projection: never serialize credentials, LMS email, certificate or
@@ -1518,9 +1518,9 @@ export class TeamsService {
       preferredLanguage: participant.preferredLanguage, otherLanguage: participant.otherLanguage, languageProficiency: participant.languageProficiency, developmentExperience: participant.developmentExperience, testingExperience: participant.testingExperience, deploymentExperience: participant.deploymentExperience,
       qualifiedBuilder: isQualifiedBuilder(participant), nonComputingStudy: hasNonComputingStudy(participant),
       matching: {
-        preferredRole: preference.preferredRole, buildDeployAbility: preference.buildDeployAbility,
-        firstChoiceSector: preference.firstChoiceSector, backupSector: preference.backupSector,
-        teamStatus: preference.teamStatus, crossCountryWilling: preference.crossCountryWilling,
+        preferredRole: preference?.preferredRole ?? null, buildDeployAbility: preference?.buildDeployAbility ?? null,
+        firstChoiceSector: preference?.firstChoiceSector ?? null, backupSector: preference?.backupSector ?? null,
+        teamStatus: preference?.teamStatus ?? null, crossCountryWilling: preference?.crossCountryWilling ?? false,
       },
     };
   }
@@ -1530,7 +1530,7 @@ export class TeamsService {
     query: string,
     limit: number = 10,
     group?: string | null,
-    requireMatchingConsent = false
+    participantProjection = false
   ): Promise<Participant[]> {
     // Get participants who are not in any team
     const memberedParticipantIds = await this.memberRepository
@@ -1544,12 +1544,13 @@ export class TeamsService {
       .createQueryBuilder("p")
       .where("p.cohortId = :cohortId", { cohortId })
       .andWhere("p.onboardingComplete = true")
+      .andWhere("p.programmeOptedOut = false")
       .andWhere("p.status IN (:...statuses)", {
         statuses: [ParticipantStatus.READY, ParticipantStatus.ONBOARDING],
       });
 
-    if (requireMatchingConsent) {
-      qb.innerJoinAndSelect("p.preference", "matchingPreference", "matchingPreference.matchingProfileConsent = :consent", { consent: true })
+    if (participantProjection) {
+      qb.leftJoinAndSelect("p.preference", "matchingPreference")
         .select(["p.id", "p.firstName", "p.lastName", "p.country", "p.institution", "p.skills", "p.interests", "p.group", "p.cohortId", "matchingPreference.id", "matchingPreference.preferredRole", "matchingPreference.firstChoiceSector", "matchingPreference.backupSector"]);
     }
 
