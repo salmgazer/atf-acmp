@@ -9,7 +9,7 @@ import { Vertical } from "@/database/entities/vertical.entity";
 import { ParticipantsService } from "@/modules/participants/participants.service";
 import { TeamsService } from "@/modules/teams/teams.service";
 import { CompleteOnboardingDto } from "@/modules/participants/dto/participant.dto";
-import { canShareTeam, MATCHING_CONSENT_VERSION } from "@acmp/shared";
+import { canShareTeam } from "@acmp/shared";
 
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 (databaseUrl ? describe : describe.skip)("Participant matching onboarding", () => {
@@ -36,7 +36,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(completed).toMatchObject({ firstName: "Imported", country: "Ghana", githubUsername: "confirmed-user", githubAccountStatus: "has_account", profileConfirmedAt: expect.any(Date), learningCertificateIssued: true, learningCertificateId: p.learningCertificateId, email: p.email, group: "Batch 1", onboardingComplete: true, status: ParticipantStatus.READY });
     const credentials = await db.getRepository(Participant).findOneOrFail({ where: { id: p.id }, select: { passwordHash: true } });
     expect(credentials.passwordHash).toBe("preserved-hash");
-    expect(completed.preference).toMatchObject({ preferredRole: "sector_specialist", firstChoiceSector: "education", backupSector: "health", buildDeployAbility: "with_support", teamStatus: "need_team", crossCountryWilling: false, matchingProfileConsent: false, matchingProfileConsentAt: expect.any(Date), matchingProfileCompletedAt: expect.any(Date), matchingProfileConsentVersion: MATCHING_CONSENT_VERSION });
+    expect(completed.preference).toMatchObject({ preferredRole: "sector_specialist", firstChoiceSector: "education", backupSector: "health", buildDeployAbility: "with_support", teamStatus: "need_team", crossCountryWilling: false, matchingProfileConsent: null, matchingProfileConsentAt: null, matchingProfileCompletedAt: expect.any(Date), matchingProfileConsentVersion: null });
     expect(notifications.create).toHaveBeenCalledTimes(1); expect(forums.addParticipantToForumChannels).toHaveBeenCalledTimes(1);
   });
 
@@ -95,7 +95,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("preserves new matching answers when an older preferences client updates legacy fields", async () => {
     const p = await participant(); await service.completeOnboarding(p.id, input());
     await service.savePreferences(p.id, { crossCountryWilling: true, briefRankings: [] });
-    expect(await service.getPreferences(p.id)).toMatchObject({ firstChoiceSector: "education", preferredRole: "sector_specialist", matchingProfileConsent: false, teamStatus: "need_team", crossCountryWilling: true });
+    expect(await service.getPreferences(p.id)).toMatchObject({ firstChoiceSector: "education", preferredRole: "sector_specialist", matchingProfileConsent: null, teamStatus: "need_team", crossCountryWilling: true });
   });
 
   it("changes cross-country eligibility in both directions without changing other answers, membership or sending welcome messages", async () => {
@@ -124,18 +124,17 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(result).toMatchObject({ crossCountryWilling: true, briefRankings: [], matchingProfileCompletedAt: null, matchingProfileConsent: null });
   });
 
-  it("hides nonconsenting and legacy profiles from participant searches, keeps staff access and excludes private fields from consenting results", async () => {
+  it("includes formerly hidden and legacy profiles in participant searches without exposing private fields or rewriting old answers", async () => {
     const p = await participant(); await service.completeOnboarding(p.id, input());
-    await participant({ onboardingComplete: true, status: ParticipantStatus.READY });
+    await db.getRepository(ParticipantPreference).update({ participantId: p.id }, { matchingProfileConsent: false });
+    const legacy = await participant({ onboardingComplete: true, status: ParticipantStatus.READY });
+    await participant({ onboardingComplete: true, status: ParticipantStatus.READY, programmeOptedOut: true });
     const teams = Object.assign(Object.create(TeamsService.prototype), { memberRepository: db.getRepository(TeamMember), participantRepository: db.getRepository(Participant) }) as TeamsService;
-    expect(await teams.searchAvailableParticipants(cohort.id, "", 10, "Batch 1", true)).toEqual([]);
-    expect(await teams.searchAvailableParticipants(cohort.id, "", 10, "Batch 1", false)).toHaveLength(2);
-    const allowed = await service.updateMatchingConsent(p.id, true);
-    expect(allowed).toMatchObject({ matchingProfileConsent: true, matchingProfileConsentAt: expect.any(Date) });
     const visible = await teams.searchAvailableParticipants(cohort.id, "", 10, "Batch 1", true);
-    expect(visible).toHaveLength(1); expect(visible[0]).toMatchObject({ id: p.id, firstName: "Imported", preference: { preferredRole: "sector_specialist", firstChoiceSector: "education" } });
+    expect(visible.map(row => row.id).sort()).toEqual([p.id, legacy.id].sort());
+    expect(visible.find(row => row.id === p.id)).toMatchObject({ firstName: "Imported", preference: { preferredRole: "sector_specialist", firstChoiceSector: "education" } });
     expect(JSON.stringify(visible)).not.toMatch(/email|phone|certificate|password|lmsEmail|gender/i);
-    await service.updateMatchingConsent(p.id, false);
-    expect(await teams.searchAvailableParticipants(cohort.id, "", 10, "Batch 1", true)).toEqual([]);
-  });
-});
+    expect(await teams.searchAvailableParticipants(cohort.id, "", 10, "Batch 1", false)).toHaveLength(2);
+    for (const answer of [false, true]) await expect(service.updateMatchingConsent(p.id, answer)).rejects.toMatchObject({ status: 410 });
+    expect(await service.getPreferences(p.id)).toMatchObject({ matchingProfileConsent: false, matchingProfileConsentAt: null });
+  });});

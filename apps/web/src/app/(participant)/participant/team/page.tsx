@@ -682,8 +682,7 @@ function InviteDialog({
           <div className="flex items-start gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
             <Info className="h-4 w-4 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
             <p className="text-xs text-blue-700 dark:text-blue-300">
-              Only participants who have completed onboarding and chosen to show their matching profile are listed.
-              If you can&apos;t find someone, ask them to check their profile visibility.
+              Only active participants in your cohort who have completed onboarding and do not already have a team membership appear here.
             </p>
           </div>
 

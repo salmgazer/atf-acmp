@@ -364,6 +364,8 @@ export class ParticipantsController {
 
   @Patch(":id/matching-consent")
   @Roles(Role.PARTICIPANT)
+  @ApiOperation({ summary: "Retired profile visibility preference", deprecated: true })
+  @ApiResponse({ status: 410, description: "Participant profile visibility is required within the cohort" })
   updateMatchingConsent(@Param("id", ParseUUIDPipe) id: string, @Body() dto: UpdateMatchingConsentDto) {
     return this.participantsService.updateMatchingConsent(id, dto.consent);
   }

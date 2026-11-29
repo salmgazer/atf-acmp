@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { MATCHING_ROLE_OPTIONS, MATCHING_SECTOR_OPTIONS, MATCHING_TEAM_STATUS_OPTIONS } from "@acmp/shared";
+import { MATCHING_ROLE_OPTIONS, MATCHING_SECTOR_OPTIONS, MATCHING_TEAM_STATUS_OPTIONS, PARTICIPANT_PROFILE_VISIBILITY_NOTICE } from "@acmp/shared";
 import { useUpdateParticipantMatchingProfile, participantKeys, type ParticipantMatchingChanges, type ParticipantPreference } from "@/lib/api/hooks/use-participants";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import { useApprovedBriefs } from "@/lib/api/hooks/use-briefs";
@@ -19,14 +19,13 @@ const fields = [
   ["backupSector", "Backup sector", MATCHING_SECTOR_OPTIONS],
   ["teamStatus", "Team status", MATCHING_TEAM_STATUS_OPTIONS],
   ["crossCountryWilling", "Open to a cross-country team?", yesNo],
-  ["matchingProfileConsent", "Show your matching profile to other participants?", yesNo],
 ] as const;
 type Draft = Record<typeof fields[number][0] | "verticalId1" | "verticalId2" | "availabilityNotes", string> & { briefRankings: string[] };
 function initial(preference: ParticipantPreference): Draft {
-  return { preferredRole: preference.preferredRole || "", firstChoiceSector: preference.firstChoiceSector || "", backupSector: preference.backupSector || "", teamStatus: preference.teamStatus || "", crossCountryWilling: preference.crossCountryWilling ? "yes" : "no", matchingProfileConsent: preference.matchingProfileConsent == null ? "" : preference.matchingProfileConsent ? "yes" : "no", verticalId1: preference.verticalId1 || "", verticalId2: preference.verticalId2 || "", availabilityNotes: preference.availabilityNotes || "", briefRankings: [...(preference.briefRankings || []), "", "", "", "", ""].slice(0, 5) };
+  return { preferredRole: preference.preferredRole || "", firstChoiceSector: preference.firstChoiceSector || "", backupSector: preference.backupSector || "", teamStatus: preference.teamStatus || "", crossCountryWilling: preference.crossCountryWilling ? "yes" : "no", verticalId1: preference.verticalId1 || "", verticalId2: preference.verticalId2 || "", availabilityNotes: preference.availabilityNotes || "", briefRankings: [...(preference.briefRankings || []), "", "", "", "", ""].slice(0, 5) };
 }
 function normalized(draft: Draft): ParticipantMatchingChanges {
-  return { ...Object.fromEntries(fields.map(([field]) => [field, ["crossCountryWilling", "matchingProfileConsent"].includes(field) ? draft[field] === "yes" : draft[field]])), verticalId1: draft.verticalId1 || null, verticalId2: draft.verticalId2 || null, availabilityNotes: draft.availabilityNotes.trim() || null, briefRankings: draft.briefRankings.filter(Boolean) };
+  return { ...Object.fromEntries(fields.map(([field]) => [field, field === "crossCountryWilling" ? draft[field] === "yes" : draft[field]])), verticalId1: draft.verticalId1 || null, verticalId2: draft.verticalId2 || null, availabilityNotes: draft.availabilityNotes.trim() || null, briefRankings: draft.briefRankings.filter(Boolean) };
 }
 
 export function ParticipantMatchingEditor({ participantId, cohortId, preference }: { participantId: string; cohortId: string; preference: ParticipantPreference }) {
@@ -49,7 +48,7 @@ export function ParticipantMatchingEditor({ participantId, cohortId, preference 
     <Button variant="outline" onClick={() => { setBaseline(preference); setDraft(initial(preference)); setError(""); setOpen(true); }}>Edit matching profile</Button>
     <Dialog open={open} onOpenChange={value => { if (!update.isPending) setOpen(value); }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader><DialogTitle>Edit matching profile</DialogTitle><DialogDescription>Your answers inform team matching and eligibility. Sharing your profile includes your email, phone and WhatsApp numbers so potential teammates can contact you. Team status describes your preference; use the Team page to create, join or leave a team.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Edit matching profile</DialogTitle><DialogDescription>Your answers inform team matching and eligibility. {PARTICIPANT_PROFILE_VISIBILITY_NOTICE} Team status describes your preference; use the Team page to create, join or leave a team.</DialogDescription></DialogHeader>
         <form className="space-y-5" onSubmit={save}>
           {error && <div role="alert" className="rounded-lg border border-destructive p-3 text-sm text-destructive">{error}<Button className="mt-2" type="button" variant="outline" onClick={() => { setOpen(false); void cache.invalidateQueries({ queryKey: participantKeys.preferences(participantId) }); }}>Reload latest answers</Button></div>}
           <fieldset disabled={update.isPending} className="grid gap-4 sm:grid-cols-2">

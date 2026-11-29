@@ -69,7 +69,7 @@ test('saves all matching details, cohort verticals and ranked briefs without cha
   await dialog.getByLabel('Backup sector', { exact: true }).selectOption('legal');
   await dialog.getByLabel('Team status', { exact: true }).selectOption('need_team');
   await dialog.getByLabel('Open to a cross-country team?', { exact: true }).selectOption('yes');
-  await dialog.getByLabel('Show your matching profile to other participants?', { exact: true }).selectOption('yes');
+  await expect(dialog.getByLabel('Show your matching profile to other participants?', { exact: true })).toHaveCount(0);
   await dialog.getByLabel('Programme vertical 1', { exact: true }).selectOption(verticalA);
   await dialog.getByLabel('Programme vertical 2', { exact: true }).selectOption(verticalB);
   await dialog.getByLabel('Availability notes', { exact: true }).fill('Weekends');
@@ -77,7 +77,7 @@ test('saves all matching details, cohort verticals and ranked briefs without cha
   await dialog.getByLabel('Brief choice 2', { exact: true }).selectOption(briefB);
   await dialog.getByRole('button', { name: 'Save matching profile', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  expect(state.matchingWrites).toEqual([{ expectedUpdatedAt: '2026-11-14T08:00:01.000Z', preferredRole: 'business_impact_lead', firstChoiceSector: 'finance', backupSector: 'legal', teamStatus: 'need_team', crossCountryWilling: true, matchingProfileConsent: true, verticalId1: verticalA, verticalId2: verticalB, availabilityNotes: 'Weekends', briefRankings: [briefA, briefB] }]);
+  expect(state.matchingWrites).toEqual([{ expectedUpdatedAt: '2026-11-14T08:00:01.000Z', preferredRole: 'business_impact_lead', firstChoiceSector: 'finance', backupSector: 'legal', teamStatus: 'need_team', crossCountryWilling: true, verticalId1: verticalA, verticalId2: verticalB, availabilityNotes: 'Weekends', briefRankings: [briefA, briefB] }]);
   expect(state.profileWrites).toEqual([]);
   await page.reload();await page.getByRole('button', { name: 'Edit matching profile', exact: true }).click();
   await expect(dialog.getByLabel('Availability notes', { exact: true })).toHaveValue('Weekends');

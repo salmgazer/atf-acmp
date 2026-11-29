@@ -68,6 +68,7 @@ export class ParticipantPreference extends BaseEntity {
   @Column({ name: "first_choice_sector", type: "varchar", length: 50, nullable: true }) firstChoiceSector: MatchingSector | null;
   @Column({ name: "backup_sector", type: "varchar", length: 50, nullable: true }) backupSector: MatchingSector | null;
   @Column({ name: "team_status", type: "varchar", length: 30, nullable: true }) teamStatus: MatchingTeamStatus | null;
+  // Historical evidence only; profile access no longer depends on this answer.
   @Column({ name: "matching_profile_consent", type: "boolean", nullable: true }) matchingProfileConsent: boolean | null;
   @Column({ name: "matching_profile_consent_at", type: "timestamptz", nullable: true }) matchingProfileConsentAt: Date | null;
   @Column({ name: "matching_profile_consent_version", type: "varchar", length: 30, nullable: true }) matchingProfileConsentVersion: string | null;
