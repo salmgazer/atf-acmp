@@ -19,8 +19,14 @@ describe("Participant onboarding validation and privacy boundaries", () => {
     const dto = plainToInstance(CompleteOnboardingDto, { ...input(), preferences: { ...input().preferences, crossCountryWilling: "false", matchingProfileConsent: "false" } }, { enableImplicitConversion: true });
     expect(dto.preferences.crossCountryWilling).toBe(false); expect(dto.preferences.matchingProfileConsent).toBe(false);
   });
-  it.each(["buildDeployAbility", "preferredRole", "firstChoiceSector", "backupSector", "teamStatus", "crossCountryWilling", "matchingProfileConsent"])("requires the explicit %s answer", async field => {
+  it.each(["buildDeployAbility", "preferredRole", "firstChoiceSector", "backupSector", "teamStatus", "crossCountryWilling"])("requires the explicit %s answer", async field => {
     const dto: any = input(); delete dto.preferences[field]; expect(messages(await errorsFor(dto))).toContain(field);
+  });
+  it("does not require a profile-visibility choice and retires the old visibility update", async () => {
+    const dto: any = input(); delete dto.preferences.matchingProfileConsent;
+    expect(await errorsFor(dto)).toHaveLength(0);
+    const { ParticipantsService } = await import("./participants.service");
+    await expect(ParticipantsService.prototype.updateMatchingConsent.call({} as any, "self", false)).rejects.toMatchObject({ status: 410 });
   });
   it("rejects absent nested answers, unsupported roles/sectors and attempts to change authoritative learning or credentials", async () => {
     expect(await errorsFor({})).not.toHaveLength(0);
@@ -54,7 +60,7 @@ describe("Participant onboarding validation and privacy boundaries", () => {
       else await expect(authorize).rejects.toThrow(ForbiddenException);
     }
   });
-  it("requires participant-search consent in the public-facing controller while preserving staff search", async () => {
+  it("uses a limited matching projection in participant searches while preserving staff search", async () => {
     const service = { searchAvailableParticipants: jest.fn() };
     const controller = new TeamsController(service as any);
     const query = { cohortId: "cohort", query: "example", limit: 10 };

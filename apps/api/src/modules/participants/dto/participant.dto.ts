@@ -316,7 +316,8 @@ export class CompleteOnboardingPreferencesDto extends OmitType(OnboardingPrefere
   @IsIn(MATCHING_SECTOR_OPTIONS.map(option => option.value)) firstChoiceSector: MatchingSector;
   @IsIn(MATCHING_SECTOR_OPTIONS.map(option => option.value)) backupSector: MatchingSector;
   @IsIn(MATCHING_TEAM_STATUS_OPTIONS.map(option => option.value)) teamStatus: MatchingTeamStatus;
-  @IsBoolean() @StrictBoolean() matchingProfileConsent: boolean;
+  /** @deprecated Accepted from older clients, ignored; cohort profile visibility is required. */
+  @ValidateIf((_o, value) => value !== undefined) @IsBoolean() @StrictBoolean() matchingProfileConsent?: boolean;
 }
 
 export class UpdateParticipantProgrammeDto {

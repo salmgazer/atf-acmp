@@ -65,16 +65,15 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     expect((await service.findOne(participant.id)).status).toBe(ParticipantStatus.ASSIGNED);
     expect(await db.getRepository(AuditLog).findOneByOrFail({ entityId: preference.id })).toMatchObject({ before: { preferredRole: "builder" }, after: { preferredRole: "sector_specialist" } });
   });
-  it("updates consent evidence only for a visibility change and rejects edits made stale by a quick preference change", async () => {
-    const visible = await matching({ matchingProfileConsent: true });
-    expect(visible.matchingProfileConsentAt).not.toEqual(preference.matchingProfileConsentAt);
-    expect(visible.matchingProfileConsent).toBe(true);
+  it("ignores legacy visibility updates without changing historical evidence and still rejects stale matching edits", async () => {
+    const result = await matching({ matchingProfileConsent: true, availabilityNotes: "Updated hours" });
+    expect(result.matchingProfileConsentAt).toEqual(preference.matchingProfileConsentAt);
+    expect(result.matchingProfileConsent).toBe(false);
     await expect(matching({ preferredRole: "sector_specialist" })).rejects.toThrow("matching profile changed");
-    preference = visible;
+    preference = result;
     await service.updateCrossCountryPreference(participant.id, true);
     await expect(matching({ crossCountryWilling: false })).rejects.toThrow("matching profile changed");
-  });
-  it("rejects duplicate sectors, inactive/foreign or duplicate verticals and foreign brief rankings without partial writes", async () => {
+  });  it("rejects duplicate sectors, inactive/foreign or duplicate verticals and foreign brief rankings without partial writes", async () => {
     await expect(matching({ firstChoiceSector: "health", availabilityNotes: "Must not save" })).rejects.toThrow("different backup sector");
     const other = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
     const foreign = await db.getRepository(Vertical).save({ name: "Foreign", cohortId: other.id });

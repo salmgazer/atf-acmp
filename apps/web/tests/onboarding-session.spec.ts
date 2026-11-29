@@ -84,7 +84,7 @@ test("password change keeps participants signed in through complete onboarding",
   await page.getByRole("radio", { name: "Builder", exact: true }).check();
   await page.getByRole("radio", { name: "Need a team", exact: true }).check();
   await page.getByRole("radiogroup", { name: "Open to a cross-country team?", exact: true }).getByRole("radio", { name: "No", exact: true }).check();
-  await page.getByRole("radiogroup", { name: "Show your matching profile to other participants?", exact: true }).getByRole("radio", { name: "No", exact: true }).check();
+  await expect(page.getByRole("radiogroup", { name: "Show your matching profile to other participants?", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Review Your Profile" })).toBeVisible();
   await page.getByRole("button", { name: "Complete Setup", exact: true }).click();

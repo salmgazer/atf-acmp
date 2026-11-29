@@ -171,7 +171,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await db.getRepository(Team).findOneByOrFail({ id: team.id })).builderPolicy).toBeNull();
   });
 
-  it("shares only the consented matching projection and checks consent again on every request", async () => {
+  it("shares the limited matching projection regardless of legacy visibility answers", async () => {
     const viewer = await person();
     const target = await person({ firstName: "Potential", lastName: "Teammate", email: "teammate-" + randomUUID() + "@example.test", skills: ["Python"], interests: ["Health"], developmentExperience: true, testingExperience: true, deploymentExperience: true, pythonSkill: "Advanced", fieldOfStudy: "Medicine", githubUsername: "octocat", phoneNumber: "+233201234567", lmsEmail: "private-lms@example.test", whatsappNumber: "+233209876543", learningCertificateId: `private-certificate-${randomUUID()}`, gender: "private-gender" }, { preferredRole: "builder", buildDeployAbility: "confident", availabilityNotes: "private-notes" });
     const profile = await teams.getParticipantMatchingProfile(target.id, viewer.id);
@@ -181,17 +181,20 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(profile.matching).not.toHaveProperty("briefRankings");
     expect(JSON.stringify(profile)).not.toContain("private-");
     await db.getRepository(ParticipantPreference).update({ participantId: target.id }, { matchingProfileConsent: false });
-    await expect(teams.getParticipantMatchingProfile(target.id, viewer.id)).rejects.toThrow("not available");
-    await db.getRepository(ParticipantPreference).update({ participantId: target.id }, { matchingProfileConsent: true });
+    expect(await teams.getParticipantMatchingProfile(target.id, viewer.id)).toMatchObject({ id: target.id, email: target.email });
+    await db.getRepository(ParticipantPreference).update({ participantId: target.id }, { matchingProfileConsent: null });
+    expect(await teams.getParticipantMatchingProfile(target.id, viewer.id)).toMatchObject({ id: target.id });
+    await db.getRepository(ParticipantPreference).delete({ participantId: target.id });
+    expect(await teams.getParticipantMatchingProfile(target.id, viewer.id)).toMatchObject({ id: target.id, matching: { preferredRole: null, crossCountryWilling: false } });
     await db.getRepository(Participant).update(target.id, { githubUsername: "javascript:alert(1)", developmentExperience: false, pythonSkill: "Beginner", phoneNumber: null, whatsappNumber: null });
     expect(await teams.getParticipantMatchingProfile(target.id, viewer.id)).toMatchObject({ qualifiedBuilder: false, githubUsername: null, phoneNumber: null, whatsappNumber: null });
   });
 
-  it("hides private, inactive, opted-out, incomplete, deleted and cross-cohort matching profiles", async () => {
+  it("keeps inactive, opted-out, incomplete, deleted and cross-cohort matching profiles unavailable", async () => {
     const viewer = await person();
     const other = await db.getRepository(Cohort).save({ name: "Other cohort", status: CohortStatus.ACTIVE, groups: ["A"] });
     const hidden = await Promise.all([
-      person({}, { matchingProfileConsent: false }), person({ status: ParticipantStatus.INACTIVE }),
+      person({ status: ParticipantStatus.INACTIVE }),
       person({ programmeOptedOut: true }), person({ onboardingComplete: false }), person({ cohortId: other.id }),
     ]);
     const removed = await person(); await db.getRepository(Participant).softDelete(removed.id);

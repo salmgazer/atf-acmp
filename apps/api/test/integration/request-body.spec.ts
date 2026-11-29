@@ -36,6 +36,7 @@ describe("Organization HTTP request body parsing", () => {
   const participantImports = { preview: jest.fn(async () => ({ ready: true })), enqueue: jest.fn(async () => ({ id: "batch" })) };
   const builders = { list: jest.fn(async (_filters: unknown) => ({ data: [], total: 0 })), broadcast: jest.fn(async (_dto: unknown, _actor: string) => ({ id: partnerId, total: 1 })) };
   const participantProfiles = {
+    updateMatchingConsent: ParticipantsService.prototype.updateMatchingConsent,
     confirmBuilderProfile: jest.fn(async (id: string, dto: any) => ({ id, ...dto, builderConfirm: true })),
     updateStaffProfile: jest.fn(async (id: string, dto: any) => ({ id, city: dto.city })),
     updateCrossCountryPreference: jest.fn(async (participantId: string, crossCountryWilling: boolean) => ({ participantId, crossCountryWilling })),
@@ -105,6 +106,13 @@ describe("Organization HTTP request body parsing", () => {
     expect((await patchSelf("/builder-profile", { ...answers, builderConfirm: true }, "participant", "me")).status).toBe(400);
     expect((await patchSelf("/builder-profile", { ...answers, developmentExperience: null }, "participant", "me")).status).toBe(400);
     expect((await patchSelf("/builder-profile", answers, "program_manager", "me")).status).toBe(403);
+  });
+  it.each([true, false])("retires the legacy profile visibility endpoint for %s without changing participant data", async consent => {
+    const response = await patchSelf("/matching-consent", { consent });
+    expect(response.status).toBe(410);
+    expect((await response.json()).message).toContain("visibility can no longer be changed");
+    expect(participantProfiles.update).not.toHaveBeenCalled();
+    expect(participantProfiles.updateMatchingProfile).not.toHaveBeenCalled();
   });
   it("accepts only allowed profile fields with the profile version and explicit matching No answers", async () => {
     const expectedUpdatedAt = "2026-11-14T08:00:00.000Z";

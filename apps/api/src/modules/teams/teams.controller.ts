@@ -446,7 +446,7 @@ export class TeamsController {
   @Get("participants/:participantId/profile")
   @Roles(Role.PARTICIPANT)
   @Header("Cache-Control", "private, no-store")
-  @ApiOperation({ summary: "View a consented participant matching profile within your cohort" })
+  @ApiOperation({ summary: "View a participant matching profile within your cohort" })
   async getParticipantMatchingProfile(@Param("participantId", ParseUUIDPipe) participantId: string, @CurrentUser() user: { id: string }) {
     return this.teamsService.getParticipantMatchingProfile(participantId, user.id);
   }

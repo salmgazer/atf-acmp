@@ -16,6 +16,7 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  GoneException,
   Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -30,7 +31,7 @@ import {
 import { AuditLog, AuditAction } from "@/database/entities/audit-log.entity";
 import { Cohort } from "@/database/entities/cohort.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
-import { COUNTRY_NAMES, MATCHING_CONSENT_VERSION, PARTICIPANT_LEARNING_FIELDS, PARTICIPANT_SELF_PROFILE_FIELDS, isParticipantReadOnlyField, normalizeTeamCountry } from "@acmp/shared";
+import { COUNTRY_NAMES, PARTICIPANT_LEARNING_FIELDS, PARTICIPANT_SELF_PROFILE_FIELDS, isParticipantReadOnlyField, normalizeTeamCountry } from "@acmp/shared";
 import { STAFF_PARTICIPANT_PROFILE_FIELDS, StaffParticipantProfileDto } from "./dto/staff-participant-profile.dto";
 import { PARTICIPANT_MATCHING_EDIT_FIELDS, UpdateParticipantMatchingProfileDto } from "./dto/participant-matching-profile.dto";
 import { NotificationsService } from "@/modules/notifications/notifications.service";
@@ -738,9 +739,6 @@ export class ParticipantsService {
       preference.firstChoiceSector = matching.firstChoiceSector;
       preference.backupSector = matching.backupSector;
       preference.teamStatus = matching.teamStatus;
-      preference.matchingProfileConsent = matching.matchingProfileConsent;
-      preference.matchingProfileConsentAt = new Date();
-      preference.matchingProfileConsentVersion = MATCHING_CONSENT_VERSION;
       preference.matchingProfileCompletedAt = new Date();
     }
     preference.preferencesUpdatedAt = new Date();
@@ -772,15 +770,9 @@ export class ParticipantsService {
     return this.findOne(id);
   }
 
-  @Transactional("participant-onboarding")
-  async updateMatchingConsent(participantId: string, consent: boolean): Promise<ParticipantPreference> {
-    await this.findOne(participantId);
-    let preference = await this.preferenceRepository.findOneBy({ participantId });
-    if (!preference) preference = this.preferenceRepository.create({ participantId, briefRankings: [], crossCountryWilling: false });
-    preference.matchingProfileConsent = consent;
-    preference.matchingProfileConsentAt = new Date();
-    preference.matchingProfileConsentVersion = MATCHING_CONSENT_VERSION;
-    return this.preferenceRepository.save(preference);
+  // Retire the old endpoint without rewriting historical consent records.
+  async updateMatchingConsent(_participantId: string, _consent: boolean): Promise<ParticipantPreference> {
+    throw new GoneException("Profile visibility can no longer be changed. Profiles are visible to active participants in your cohort.");
   }
 
   @Transactional("participant-onboarding")
@@ -817,10 +809,6 @@ export class ParticipantsService {
     const changes = Object.entries(patch).filter(([field, value]) => JSON.stringify(value ?? null) !== JSON.stringify((preference as any)[field] ?? null));
     if (!changes.length) return (await this.getPreferences(participantId))!;
     const update: Record<string, any> = { ...Object.fromEntries(changes), preferencesUpdatedAt: new Date() };
-    if (changes.some(([field]) => field === "matchingProfileConsent")) {
-      update.matchingProfileConsentAt = new Date();
-      update.matchingProfileConsentVersion = MATCHING_CONSENT_VERSION;
-    }
     await this.preferenceRepository.update(preference.id, update);
     const manager = this.participantRepository.manager;
     await manager.save(AuditLog, manager.create(AuditLog, { actorEmail: participant.email, action: AuditAction.UPDATE, entityType: "ParticipantPreference", entityId: preference.id,
