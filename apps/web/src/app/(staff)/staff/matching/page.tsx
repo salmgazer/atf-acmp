@@ -6,7 +6,6 @@ import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import {
   Dialog,
   DialogContent,
@@ -173,17 +172,22 @@ function MatchingContent() {
   const { data: cohortsData } = useCohorts({ limit: 100 });
   const cohorts = cohortsData?.data || [];
 
-  const { data: preview, isLoading: previewLoading } =
-    useMatchingPreview(selectedCohortId);
-  const { data: briefCapacities } = useBriefCapacities(selectedCohortId);
-  const { data: teamStatus } = useTeamMatchStatus(selectedCohortId);
+  const previewQuery = useMatchingPreview(selectedCohortId);
+  const capacityQuery = useBriefCapacities(selectedCohortId);
+  const statusQuery = useTeamMatchStatus(selectedCohortId);
+  const { data: preview } = previewQuery;
+  const { data: briefCapacities } = capacityQuery;
+  const { data: teamStatus } = statusQuery;
+  const assignmentQueries = [previewQuery, capacityQuery, statusQuery];
+  const assignmentLoading = assignmentQueries.some(query => query.isFetching);
+  const assignmentError = assignmentQueries.find(query => query.isError)?.error;
 
   const runMatchingMutation = useRunMatching();
   const finalizeMutation = useFinalizeMatching();
   const clearPreviewMutation = useClearMatchingPreview();
 
   const handleRunMatching = async () => {
-    if (!selectedCohortId) return;
+    if (!selectedCohortId || assignmentLoading || assignmentError) return;
 
     try {
       await runMatchingMutation.mutateAsync({
@@ -197,7 +201,7 @@ function MatchingContent() {
   };
 
   const handleFinalize = async () => {
-    if (!selectedCohortId) return;
+    if (!selectedCohortId || !preview || assignmentLoading || assignmentError) return;
 
     try {
       const result = await finalizeMutation.mutateAsync({
@@ -272,6 +276,11 @@ function MatchingContent() {
           </div>
         ) : (
           <>
+            {assignmentError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive p-4 text-sm">
+              <p>Could not load brief assignment data. {assignmentError.message}</p>
+              <Button variant="outline" disabled={assignmentLoading} onClick={() => { void Promise.all(assignmentQueries.map(query => query.refetch())); }}><RefreshCw className="mr-2 h-4 w-4" />Retry assignment data</Button>
+            </div>}
+            {assignmentLoading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading brief assignment data…</p>}
             {/* Pre-run Stats */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
@@ -318,7 +327,8 @@ function MatchingContent() {
               <Button
                 onClick={handleRunMatching}
                 disabled={
-                  runMatchingMutation.isPending ||
+                  runMatchingMutation.isPending || finalizeMutation.isPending || clearPreviewMutation.isPending ||
+                  assignmentLoading || !!assignmentError ||
                   eligibleTeams === 0 ||
                   availableBriefs === 0
                 }
@@ -336,7 +346,7 @@ function MatchingContent() {
                     onClick={() => setShowFinalizeDialog(true)}
                     variant="default"
                     className="bg-green-600 hover:bg-green-700"
-                    disabled={finalizeMutation.isPending}
+                    disabled={finalizeMutation.isPending || runMatchingMutation.isPending || clearPreviewMutation.isPending || assignmentLoading || !!assignmentError || !preview}
                   >
                     {finalizeMutation.isPending ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -349,7 +359,7 @@ function MatchingContent() {
                     onClick={handleClearPreview}
                     variant="outline"
                     className="text-destructive"
-                    disabled={clearPreviewMutation.isPending}
+                    disabled={clearPreviewMutation.isPending || runMatchingMutation.isPending || finalizeMutation.isPending || assignmentLoading || !!assignmentError}
                   >
                     <Trash2 className="mr-2 h-4 w-4" />
                     Clear Preview
@@ -588,7 +598,7 @@ function MatchingContent() {
           <DialogHeader>
             <DialogTitle>Finalize Matching</DialogTitle>
             <DialogDescription>
-              This will assign briefs to {preview?.statistics.matchedTeams || 0}{" "}
+              This will assign briefs to {preview?.statistics?.matchedTeams || 0}{" "}
               teams. This action can be reversed by staff manually.
             </DialogDescription>
           </DialogHeader>
@@ -597,19 +607,19 @@ function MatchingContent() {
               <div className="flex justify-between text-sm">
                 <span>Teams to assign:</span>
                 <span className="font-medium">
-                  {preview?.statistics.matchedTeams}
+                  {preview?.statistics?.matchedTeams}
                 </span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>First choice matches:</span>
                 <span className="font-medium">
-                  {preview?.statistics.firstChoicePercentage}%
+                  {preview?.statistics?.firstChoicePercentage}%
                 </span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>Unmatched teams:</span>
                 <span className="font-medium">
-                  {preview?.statistics.unmatchedTeams}
+                  {preview?.statistics?.unmatchedTeams}
                 </span>
               </div>
             </div>
@@ -623,7 +633,7 @@ function MatchingContent() {
             </Button>
             <Button
               onClick={handleFinalize}
-              disabled={finalizeMutation.isPending}
+              disabled={finalizeMutation.isPending || runMatchingMutation.isPending || clearPreviewMutation.isPending || assignmentLoading || !!assignmentError || !preview}
               className="bg-green-600 hover:bg-green-700"
             >
               {finalizeMutation.isPending ? (

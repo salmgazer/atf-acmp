@@ -16,6 +16,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { OrganizationStatus } from "@/database/entities/organization.entity";
+import { PartnerOnboardingStatus } from "../partner-onboarding";
 
 export class CreateOrganizationDto {
   @IsString()
@@ -133,6 +134,10 @@ export class RejectOrganizationDto {
 
 export class OrganizationQueryDto {
   @IsOptional()
+  @IsEnum(PartnerOnboardingStatus)
+  onboarding?: PartnerOnboardingStatus;
+
+  @IsOptional()
   @IsEnum(OrganizationStatus)
   status?: OrganizationStatus;
 
@@ -162,6 +167,8 @@ export class OrganizationQueryDto {
 }
 
 export class OrganizationResponseDto {
+  onboardingStatus: PartnerOnboardingStatus;
+  lastLoginAt: Date | null;
   id: string;
   name: string;
   email: string;

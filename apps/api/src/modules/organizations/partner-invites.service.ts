@@ -7,6 +7,7 @@ import { randomUUID } from "crypto";
 import { Organization, OrganizationStatus } from "@/database/entities/organization.entity";
 import { EmailService } from "@/email/email.service";
 import { countryValues } from "@/common/services/brief-country-access";
+import { partnerOnboardingSql } from "./partner-onboarding";
 import { ResendEligiblePartnerInvitesDto, PartnerInviteBatch, PartnerInviteProgress } from "./dto/partner-invites.dto";
 
 export const PARTNER_INVITES_QUEUE = "partner-invites";
@@ -39,6 +40,7 @@ export class PartnerInvitesService implements OnModuleInit {
     const query = this.eligible().andWhere("organization.cohortId = :cohortId", { cohortId: filters.cohortId });
     if (filters.search) query.andWhere("organization.name ILIKE :search", { search: `%${filters.search}%` });
     if (filters.country?.trim()) query.andWhere("LOWER(BTRIM(organization.country)) IN (:...partnerCountryValues)", { partnerCountryValues: countryValues(filters.country) });
+    if (filters.onboarding) query.andWhere(partnerOnboardingSql("organization.id", filters.onboarding));
     const eligible = await query.select("organization.id", "id").orderBy("organization.id", "ASC").getRawMany<{ id: string }>();
     return this.enqueue(eligible.map(organization => organization.id), requestedBy);
   }

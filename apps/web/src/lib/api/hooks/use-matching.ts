@@ -98,6 +98,27 @@ export interface TeamMatchStatus {
   previewScore: number | null;
 }
 
+// NestJS serializes a missing nullable preview as an empty HTTP body.
+// Validate cached previews before rendering statistics or enabling finalization.
+function matchingPreviewResponse(result: MatchingPreview | null | undefined | "", cohortId: string): MatchingPreview | null {
+  if (result == null || result === "") return null;
+  const stats = result.statistics;
+  const counts: (keyof MatchingStats)[] = ["totalTeams", "matchedTeams", "unmatchedTeams", "averageScore", "firstChoicePercentage", "topThreePercentage", "matchedToRankedBrief"];
+  if (result.cohortId !== cohortId || !stats || counts.some(key => !Number.isFinite(stats[key])) ||
+      typeof result.generatedAt !== "string" || !Number.isFinite(Date.parse(result.generatedAt)) ||
+      !Array.isArray(result.matches) || result.matches.some(match => !match || !match.scoreBreakdown) ||
+      !Array.isArray(result.unmatchedTeamIds) || !Array.isArray(result.warnings)) {
+    throw new Error("The assignment preview response is invalid. Retry loading the assignment data.");
+  }
+  return result;
+}
+
+function matchingListResponse<T>(result: T[] | null | undefined | "", label: string): T[] {
+  if (result == null || result === "") return [];
+  if (!Array.isArray(result)) throw new Error(`The ${label} response is invalid. Retry loading the assignment data.`);
+  return result;
+}
+
 // Query keys
 const matchingKeys = {
   all: ["matching"] as const,
@@ -111,10 +132,10 @@ export function useMatchingPreview(cohortId: string) {
   return useQuery({
     queryKey: matchingKeys.preview(cohortId),
     queryFn: async (): Promise<MatchingPreview | null> => {
-      const result = await api.get<MatchingPreview | null>(
+      const result = await api.get<MatchingPreview | null | "">(
         `/admin/cohorts/${cohortId}/matching/preview`
       );
-      return result ?? null;
+      return matchingPreviewResponse(result, cohortId);
     },
     enabled: !!cohortId,
     staleTime: 0, // Always fetch fresh
@@ -125,10 +146,10 @@ export function useBriefCapacities(cohortId: string) {
   return useQuery({
     queryKey: matchingKeys.briefCapacities(cohortId),
     queryFn: async (): Promise<BriefCapacity[]> => {
-      const result = await api.get<BriefCapacity[]>(
+      const result = await api.get<BriefCapacity[] | null | "">(
         `/admin/cohorts/${cohortId}/matching/brief-capacities`
       );
-      return result ?? [];
+      return matchingListResponse(result, "brief capacity");
     },
     enabled: !!cohortId,
   });
@@ -138,10 +159,10 @@ export function useTeamMatchStatus(cohortId: string) {
   return useQuery({
     queryKey: matchingKeys.teamStatus(cohortId),
     queryFn: async (): Promise<TeamMatchStatus[]> => {
-      const result = await api.get<TeamMatchStatus[]>(
+      const result = await api.get<TeamMatchStatus[] | null | "">(
         `/admin/cohorts/${cohortId}/matching/team-status`
       );
-      return result ?? [];
+      return matchingListResponse(result, "team status");
     },
     enabled: !!cohortId,
   });
@@ -151,8 +172,12 @@ export function useRunMatching() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ cohortId, dto }: { cohortId: string; dto?: RunMatchingDto }) =>
-      api.post<MatchingPreview>(`/admin/cohorts/${cohortId}/matching/run`, dto || {}),
+    mutationFn: async ({ cohortId, dto }: { cohortId: string; dto?: RunMatchingDto }) => {
+      const result = await api.post<MatchingPreview | null | "">(`/admin/cohorts/${cohortId}/matching/run`, dto || {});
+      const preview = matchingPreviewResponse(result, cohortId);
+      if (!preview) throw new Error("Matching did not return a preview. Please retry.");
+      return preview;
+    },
     onSuccess: (data) => {
       queryClient.setQueryData(matchingKeys.preview(data.cohortId), data);
       queryClient.invalidateQueries({
@@ -320,10 +345,10 @@ export function useTeamFormationPreview(cohortId: string) {
   return useQuery({
     queryKey: teamFormationKeys.preview(cohortId),
     queryFn: async (): Promise<TeamFormationPreview | null> => {
-      const result = await api.get<TeamFormationPreview | null>(
+      const result = await api.get<TeamFormationPreview | null | "">(
         `/admin/cohorts/${cohortId}/matching/formation/preview`
       );
-      return result ?? null;
+      return result === "" ? null : result ?? null;
     },
     enabled: !!cohortId,
     staleTime: 0,
