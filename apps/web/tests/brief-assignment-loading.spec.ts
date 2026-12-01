@@ -4,6 +4,7 @@ const cohortId = '599653e3-5625-4d6b-b700-018259e3bb11';
 const otherId = '22222222-2222-4222-8222-222222222222';
 const cohorts = [{ id: cohortId, name: 'Requested cohort', status: 'active' }, { id: otherId, name: 'Other cohort', status: 'active' }];
 const preview = {
+  previewId: "d8483703-bdde-4ee7-8544-d71774f1d8da", policyVersion: "brief-assignment-v2",
   cohortId, cohortName: 'Requested cohort', generatedAt: '2026-12-01T12:00:00Z', configUsed: {}, warnings: [], unmatchedTeamIds: [],
   statistics: { totalTeams: 1, matchedTeams: 1, unmatchedTeams: 0, totalBriefs: 1, briefsWithTeams: 1, briefsAtCapacity: 0, averageScore: 80, firstChoicePercentage: 100, topThreePercentage: 100, matchedToRankedBrief: 1, matchedToUnrankedBrief: 0 },
   matches: [{ teamId: 'team', teamName: 'Eligible partner team', briefId: 'brief', briefTitle: 'Partner brief', organizationName: 'Example partner', score: 80, rankPosition: 1, verticalMatch: true, skillOverlap: 0, scoreBreakdown: { rankingScore: 80, verticalScore: 0, skillScore: 0 } }],
