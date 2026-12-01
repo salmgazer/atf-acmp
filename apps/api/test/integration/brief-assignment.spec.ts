@@ -70,6 +70,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await matching.finalizeMatching(cohort.id, { previewId: preview.previewId })).toEqual({ assignedCount: 3, errors: [] });
     expect(await db.getRepository(Team).countBy({ briefId: brief.id })).toBe(3);
     expect((await db.getRepository(Brief).findOneByOrFail({ id: brief.id })).teamsCount).toBe(3);
+    expect(await db.query("SELECT n.id FROM brief_assignment_notices n JOIN teams t ON t.id=n.team_id WHERE t.cohort_id=$1", [cohort.id])).toHaveLength(9);
   });
   it("returns current roster errors without assigning undersized teams", async () => {
     const item = await team(); await problem(); const preview = await matching.runMatching(cohort.id);

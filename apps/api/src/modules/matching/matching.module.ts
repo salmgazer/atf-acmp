@@ -1,3 +1,4 @@
+import { BriefAssignmentNotificationsModule } from "../brief-assignment-notifications/brief-assignment-notifications.module";
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { ConfigModule } from "@nestjs/config";
@@ -30,6 +31,7 @@ import { FormationReportService } from './formation-report.service';
       ParticipantPreference,
     ]),
     ConfigModule,
+    BriefAssignmentNotificationsModule,
     NotificationsModule,
     EmailModule,
   ],
