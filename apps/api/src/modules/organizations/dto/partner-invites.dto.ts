@@ -1,5 +1,6 @@
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsEnum, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
 import { OrganizationStatus } from "@/database/entities/organization.entity";
+import { PartnerOnboardingStatus } from "../partner-onboarding";
 
 export class ResendPartnerInvitesDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ArrayUnique()
@@ -8,6 +9,7 @@ export class ResendPartnerInvitesDto {
 }
 
 export class ResendEligiblePartnerInvitesDto {
+  @IsOptional() @IsEnum(PartnerOnboardingStatus) onboarding?: PartnerOnboardingStatus;
   @IsUUID() cohortId: string;
   @IsOptional() @IsString() @MaxLength(255) search?: string;
   @IsOptional() @IsEnum(OrganizationStatus) status?: OrganizationStatus;

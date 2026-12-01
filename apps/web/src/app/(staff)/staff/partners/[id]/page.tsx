@@ -23,6 +23,7 @@ import {
   type Partner,
 } from "@/lib/api/hooks/use-organizations";
 import { useBriefs } from "@/lib/api/hooks/use-briefs";
+import { PartnerOnboardingStatus } from "@/components/partners/partner-onboarding-status";
 import {
   Dialog,
   DialogContent,
@@ -311,6 +312,11 @@ function PartnerDetailContent({ id }: { id: string }) {
                       </div>
                     </div>
                   )}
+                  <div className="space-y-2">
+                    <dt className="text-sm text-muted-foreground">Onboarding</dt>
+                    <dd><PartnerOnboardingStatus partner={organization} /></dd>
+                    <p className="text-xs text-muted-foreground">Onboarded means a company contact has successfully signed in to the partner portal.</p>
+                  </div>
                   {organization.country && (
                     <div className="flex items-start gap-3">
                       <MapPin className="h-4 w-4 text-muted-foreground mt-1" />

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 // Types
 export type PartnerStatus = "pending" | "approved" | "rejected";
+export type PartnerOnboarding = "onboarded" | "not_onboarded";
 
 export interface PartnerCohort {
   id: string;
@@ -23,6 +24,8 @@ export interface PartnerCohort {
 }
 
 export interface Partner {
+  onboardingStatus?: PartnerOnboarding;
+  lastLoginAt?: string | null;
   canManage?: boolean;
   id: string;
   name: string;
@@ -112,6 +115,7 @@ export interface BulkInviteResult {
 }
 
 export interface PartnerQueryParams {
+  onboarding?: PartnerOnboarding;
   status?: PartnerStatus;
   search?: string;
   country?: string;
@@ -129,13 +133,15 @@ export interface PaginatedPartners {
 }
 
 export interface PartnerStatistics {
+  onboarded?: number;
+  notOnboarded?: number;
   total: number;
   pending: number;
   approved: number;
   rejected: number;
 }
 
-type PartnerStatisticsFilters = Pick<PartnerQueryParams, "cohortId" | "country" | "search">;
+type PartnerStatisticsFilters = Pick<PartnerQueryParams, "cohortId" | "country" | "search" | "onboarding">;
 
 // Query keys
 export const organizationKeys = {
@@ -155,6 +161,7 @@ export function usePartners(params?: PartnerQueryParams) {
     queryFn: async () => {
       const searchParams = new URLSearchParams();
       if (params?.status) searchParams.set("status", params.status);
+      if (params?.onboarding) searchParams.set("onboarding", params.onboarding);
       if (params?.search) searchParams.set("search", params.search);
       if (params?.country) searchParams.set("country", params.country);
       if (params?.cohortId) searchParams.set("cohortId", params.cohortId);
@@ -189,6 +196,7 @@ export function usePartnerStatistics(filters?: PartnerStatisticsFilters) {
       if (filters?.cohortId) params.set("cohortId", filters.cohortId);
       if (filters?.country) params.set("country", filters.country);
       if (filters?.search) params.set("search", filters.search);
+      if (filters?.onboarding) params.set("onboarding", filters.onboarding);
       const result = await api.get<PartnerStatistics>(`/organizations/statistics?${params.toString()}`);
       return result ?? { total: 0, pending: 0, approved: 0, rejected: 0 };
     },
@@ -392,7 +400,7 @@ export interface PartnerInviteBatch {
 }
 
 export type PartnerBulkInviteRequest = { mode: "selected"; organizationIds: string[] }
-  | { mode: "eligible"; filters: { cohortId: string; search?: string; status?: PartnerStatus; country?: string } };
+  | { mode: "eligible"; filters: { cohortId: string; search?: string; status?: PartnerStatus; country?: string; onboarding?: PartnerOnboarding } };
 
 export function useResendPartnerInvites() {
   const cache = useQueryClient();
