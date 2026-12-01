@@ -133,7 +133,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await delivery.processDue();
     const job = (await db.query("SELECT * FROM announcement_deliveries WHERE announcement_id=$1", [item.id]))[0];
     expect(job).toMatchObject({ status: "pending", attempts: 1 });
-    await db.query("UPDATE announcement_deliveries SET due_at=now() WHERE id=$1", [job.id]);
+    await db.query("UPDATE announcement_deliveries SET due_at=now()-interval '1 minute' WHERE id=$1", [job.id]);
     await new AnnouncementDeliveryService(db, service, notifications as any).processDue();
     expect(notifications.create).toHaveBeenNthCalledWith(2, expect.objectContaining({ recipientId: p.id, actionUrl: `https://build.atfchallenge.org/participant/announcements?id=${item.id}` }), { id: job.id, sendPush: false });
     expect((await db.query("SELECT status FROM announcement_deliveries WHERE id=$1", [job.id]))[0].status).toBe("sent");
