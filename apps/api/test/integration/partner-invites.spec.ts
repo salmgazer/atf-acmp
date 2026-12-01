@@ -9,6 +9,7 @@ import { Vertical } from "@/database/entities/vertical.entity";
 import { OrganizationsService } from "@/modules/organizations/organizations.service";
 import { PartnerInvitesService } from "@/modules/organizations/partner-invites.service";
 import { PartnerInvitesProcessor } from "@/modules/organizations/partner-invites.processor";
+import { PartnerOnboardingStatus } from "@/modules/organizations/partner-onboarding";
 
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 (databaseUrl ? describe : describe.skip)("Partner invitation eligibility and delivery", () => {
@@ -48,7 +49,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const filters = { cohortId: scoped.id, country: "GH", search: "Country" };
     expect(await service.findAll({ ...filters, page: 2, limit: 2 })).toMatchObject({ total: 5, totalPages: 3, data: expect.any(Array) });
     expect((await service.findAll({ ...filters, status: OrganizationStatus.PENDING })).data).toHaveLength(1);
-    for (const country of ["GH", "ghana", " Ghana "]) expect(await service.getStatistics({ ...filters, country })).toEqual({ total: 5, pending: 1, approved: 3, rejected: 1 });
+    for (const country of ["GH", "ghana", " Ghana "]) expect(await service.getStatistics({ ...filters, country })).toEqual({ total: 5, pending: 1, approved: 3, rejected: 1, onboarded: 0, notOnboarded: 5 });
     expect((await service.findAll({ ...filters, country: "Gha%" })).total).toBe(0);
     expect((await service.findAll({ ...filters, country: "Ghana' OR 1=1 --" })).total).toBe(0);
     const batches = queue();
@@ -56,6 +57,57 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await invites.resendEligible(filters, randomUUID())).toMatchObject({ total: 2 });
     expect(batches.add.mock.calls[0][1].organizationIds.sort()).toEqual([approved.id, code.id].sort());
     expect(email.sendOrganizationInvite).not.toHaveBeenCalled();
+  });
+
+  it("reports actual partner sign-ins for legacy main accounts and linked contacts without counting imports or approvals", async () => {
+    const scoped = await db.getRepository(Cohort).save({ name: "Portal access cohort", status: CohortStatus.ACTIVE });
+    const main = await fixture({ cohortId: scoped.id });
+    const linked = await fixture({ cohortId: scoped.id });
+    const untouched = await fixture({ cohortId: scoped.id });
+    const first = new Date("2026-11-20T10:00:00Z"), latest = new Date("2026-12-01T12:00:00Z");
+    const accounts = db.getRepository(User), links = db.getRepository(OrganizationUser);
+    await accounts.save({ email: main.email.toUpperCase(), role: Role.ORGANIZATION, isActive: true, lastLoginAt: first });
+    // An approved partner account that has never signed in remains not onboarded.
+    const untouchedAccount = await accounts.save({ email: untouched.email, role: Role.ORGANIZATION, isActive: true });
+    for (const lastLoginAt of [first, latest]) {
+      const contact = await accounts.save({ email: `${randomUUID()}@example.test`, role: Role.ORGANIZATION, isActive: true, lastLoginAt });
+      await links.save({ organizationId: linked.id, userId: contact.id });
+    }
+    const filters = { cohortId: scoped.id };
+    const rows = (await service.findAll(filters)).data;
+    expect(rows.find(row => row.id === main.id)).toMatchObject({ onboardingStatus: "onboarded", lastLoginAt: first });
+    expect(rows.find(row => row.id === linked.id)).toMatchObject({ onboardingStatus: "onboarded", lastLoginAt: latest });
+    expect(await service.findOneForStaff(untouched.id)).toMatchObject({ onboardingStatus: "not_onboarded", lastLoginAt: null });
+    expect(await service.getStatistics(filters)).toMatchObject({ total: 3, onboarded: 2, notOnboarded: 1 });
+    expect((await service.findAll({ ...filters, onboarding: PartnerOnboardingStatus.ONBOARDED, limit: 1, page: 2 }))).toMatchObject({ total: 2, totalPages: 2, data: [expect.objectContaining({ onboardingStatus: "onboarded" })] });
+    expect(await service.getStatistics({ ...filters, onboarding: PartnerOnboardingStatus.NOT_ONBOARDED })).toMatchObject({ total: 1, onboarded: 0, notOnboarded: 1 });
+    expect(await service.getStatistics({ ...filters, onboarding: PartnerOnboardingStatus.ONBOARDED })).toMatchObject({ total: 2, onboarded: 2, notOnboarded: 0 });
+    const jobs = queue(), invites = new PartnerInvitesService(db.getRepository(Organization), jobs as any, email as any);
+    await invites.resendEligible({ ...filters, onboarding: PartnerOnboardingStatus.NOT_ONBOARDED }, randomUUID());
+    expect(jobs.add.mock.calls[0][1].organizationIds).toEqual([untouched.id]);
+    expect(email.sendOrganizationInvite).not.toHaveBeenCalled();
+    await accounts.update(untouchedAccount.id, { lastLoginAt: latest });
+    expect(await service.findOneForStaff(untouched.id)).toMatchObject({ onboardingStatus: "onboarded", lastLoginAt: latest });
+    expect((await service.findAll({ ...filters, onboarding: PartnerOnboardingStatus.NOT_ONBOARDED })).total).toBe(0);
+  });
+
+  it("excludes unrelated roles, deleted accounts and removed contact links, and keeps prior access after deactivation", async () => {
+    const scoped = await db.getRepository(Cohort).save({ name: "Portal relationship boundaries", status: CohortStatus.ACTIVE });
+    const wrongRole = await fixture({ cohortId: scoped.id });
+    const deletedAccount = await fixture({ cohortId: scoped.id });
+    const removedLink = await fixture({ cohortId: scoped.id });
+    const deactivated = await fixture({ cohortId: scoped.id, isActive: false });
+    const accounts = db.getRepository(User), links = db.getRepository(OrganizationUser), lastLoginAt = new Date();
+    await accounts.save({ email: wrongRole.email, role: Role.PROGRAM_MANAGER, lastLoginAt });
+    const deleted = await accounts.save({ email: deletedAccount.email, role: Role.ORGANIZATION, lastLoginAt });
+    await accounts.softDelete(deleted.id);
+    const contact = await accounts.save({ email: `${randomUUID()}@example.test`, role: Role.ORGANIZATION, lastLoginAt });
+    const link = await links.save({ organizationId: removedLink.id, userId: contact.id });
+    await links.softDelete(link.id);
+    await accounts.save({ email: deactivated.email, role: Role.ORGANIZATION, isActive: false, lastLoginAt });
+    const filters = { cohortId: scoped.id, onboarding: PartnerOnboardingStatus.ONBOARDED };
+    expect((await service.findAll(filters)).data.map(row => row.id)).toEqual([deactivated.id]);
+    expect(await service.getStatistics(filters)).toMatchObject({ total: 1, onboarded: 1 });
   });
 
   it("bulk approves pending partners with staff attribution, owner access and unchanged existing credentials", async () => {

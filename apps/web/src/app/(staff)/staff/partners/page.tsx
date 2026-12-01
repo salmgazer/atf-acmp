@@ -22,6 +22,7 @@ import {
   type PartnerBulkInviteRequest,
   type Partner,
   type PartnerStatus,
+  type PartnerOnboarding,
   type PaginatedPartners,
 } from "@/lib/api/hooks/use-organizations";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -29,6 +30,7 @@ import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
 import { PartnerEventsCalendar } from "@/components/partners/partner-events-calendar";
 import { PartnerFormDialog } from "@/components/partners/partner-form-dialog";
+import { PartnerOnboardingStatus } from "@/components/partners/partner-onboarding-status";
 import {
   Dialog,
   DialogContent,
@@ -157,6 +159,7 @@ function PartnerRow({
       <td className="p-4 text-sm text-muted-foreground">
         {format(new Date(organization.createdAt), "MMM d, yyyy")}
       </td>
+      <td className="p-4"><PartnerOnboardingStatus partner={organization} /></td>
       <td className="p-4">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -230,6 +233,7 @@ function PartnersContent() {
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<PartnerStatus | "all">("all");
   const [countryFilter, setCountryFilter] = useState("all");
+  const [onboardingFilter, setOnboardingFilter] = useState<PartnerOnboarding | "all">("all");
   const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
   const [search, setSearch] = useState("");
@@ -264,10 +268,11 @@ function PartnersContent() {
     cohortId: effectiveCohortId,
     search: search || undefined,
     country: countryFilter === "all" ? undefined : countryFilter,
+    onboarding: onboardingFilter === "all" ? undefined : onboardingFilter,
     page,
     limit: 20,
   });
-  const { data: stats } = usePartnerStatistics({ cohortId: effectiveCohortId, country: view === "list" && countryFilter !== "all" ? countryFilter : undefined, search: view === "list" ? search || undefined : undefined });
+  const { data: stats } = usePartnerStatistics({ cohortId: effectiveCohortId, country: view === "list" && countryFilter !== "all" ? countryFilter : undefined, search: view === "list" ? search || undefined : undefined, onboarding: view === "list" && onboardingFilter !== "all" ? onboardingFilter : undefined });
   const approveMutation = useApprovePartner();
   const rejectMutation = useRejectPartner();
   const sendInviteMutation = useSendPartnerInvite();
@@ -281,7 +286,7 @@ function PartnersContent() {
   const someSelected = selectable.some(org => selectedIds.includes(org.id));
   const cohortName = cohorts.find(cohort => cohort.id === effectiveCohortId)?.name;
 
-  useEffect(() => { setSelectedIds([]); setConfirmation(null); setApproveConfirmation(false); }, [page, effectiveCohortId, statusFilter, countryFilter, search, canManage, view]);
+  useEffect(() => { setSelectedIds([]); setConfirmation(null); setApproveConfirmation(false); }, [page, effectiveCohortId, statusFilter, countryFilter, onboardingFilter, search, canManage, view]);
   useEffect(() => { setPage(1); }, [effectiveCohortId]);
 
   const queueInvites = async (request: PartnerBulkInviteRequest) => {
@@ -298,6 +303,7 @@ function PartnersContent() {
     if (confirmation === "eligible" && effectiveCohortId && (statusFilter === "all" || statusFilter === "approved")) return queueInvites({ mode: "eligible", filters: {
       cohortId: effectiveCohortId, search: search || undefined, status: statusFilter === "all" ? undefined : statusFilter,
       country: countryFilter === "all" ? undefined : countryFilter,
+      onboarding: onboardingFilter === "all" ? undefined : onboardingFilter,
     } });
   };
 
@@ -309,7 +315,7 @@ function PartnersContent() {
     } catch { /* Keep the selection and confirmation available after an error. */ }
   };
 
-  const activeFilterCount = Number(statusFilter !== "all") + Number(countryFilter !== "all") + Number(selectedCohortId !== null && selectedCohortId !== globalCohortId);
+  const activeFilterCount = Number(statusFilter !== "all") + Number(countryFilter !== "all") + Number(onboardingFilter !== "all") + Number(selectedCohortId !== null && selectedCohortId !== globalCohortId);
   const hasActiveFilters = activeFilterCount > 0;
 
   const handleApprove = async (org: Partner) => {
@@ -358,6 +364,7 @@ function PartnersContent() {
       if (search) params.set("search", search);
       if (effectiveCohortId) params.set("cohortId", effectiveCohortId);
       if (countryFilter !== "all") params.set("country", countryFilter);
+      if (onboardingFilter !== "all") params.set("onboarding", onboardingFilter);
       params.set("limit", "500");
       const allOrgs: Partner[] = [];
       let exportPage = 1, exportPages = 1;
@@ -384,6 +391,8 @@ function PartnersContent() {
         "Contact Phone",
         "Description",
         "Status",
+        "Onboarding",
+        "Last Sign-in (UTC)",
         "Created At",
       ];
 
@@ -397,6 +406,8 @@ function PartnersContent() {
         o.contactPhone || "",
         o.description || "",
         o.status,
+        o.onboardingStatus === "onboarded" ? "Onboarded" : o.onboardingStatus === "not_onboarded" ? "Not yet onboarded" : "Not available",
+        o.lastLoginAt || "",
         format(new Date(o.createdAt), "yyyy-MM-dd HH:mm:ss"),
       ]);
 
@@ -454,7 +465,7 @@ function PartnersContent() {
         </div>
 
         {/* Stats */}
-        <div className="grid gap-4 sm:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6">
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="text-sm text-muted-foreground">Total</div>
             <div className="mt-1 text-2xl font-semibold text-foreground">{stats?.total || 0}</div>
@@ -476,6 +487,14 @@ function PartnersContent() {
             <div className="mt-1 text-2xl font-semibold text-red-600">
               {stats?.rejected || 0}
             </div>
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="text-sm text-muted-foreground">Onboarded</div>
+            <div className="mt-1 text-2xl font-semibold text-emerald-600">{stats?.onboarded ?? "—"}</div>
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="text-sm text-muted-foreground">Not yet onboarded</div>
+            <div className="mt-1 text-2xl font-semibold text-foreground">{stats?.notOnboarded ?? "—"}</div>
           </div>
         </div>
 
@@ -563,6 +582,18 @@ function PartnersContent() {
         {/* Collapsible Filter Row */}
         {showFilters && (
           <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-muted border border-border/50">
+            <div className="space-y-1">
+              <Label htmlFor="partner-onboarding-filter">Onboarding</Label>
+              <Select value={onboardingFilter} onValueChange={value => { setOnboardingFilter(value as PartnerOnboarding | "all"); setPage(1); }}>
+                <SelectTrigger id="partner-onboarding-filter" aria-label="Filter partners by onboarding" className="w-52"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All onboarding statuses</SelectItem>
+                  <SelectItem value="onboarded">Onboarded</SelectItem>
+                  <SelectItem value="not_onboarded">Not yet onboarded</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">A company contact has signed in to the partner portal.</p>
+            </div>
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium text-muted-foreground">Status:</span>
               <div className="flex flex-wrap gap-2">
@@ -615,6 +646,7 @@ function PartnersContent() {
                   setPage(1);
                   setStatusFilter("all");
                   setCountryFilter("all");
+                  setOnboardingFilter("all");
                   setSelectedCohortId(null);
                 }}
                 className="ml-auto inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -657,6 +689,7 @@ function PartnersContent() {
                   <th className="text-left p-4 text-sm font-medium text-muted-foreground">Industry</th>
                   <th className="text-left p-4 text-sm font-medium text-muted-foreground">Status</th>
                   <th className="text-left p-4 text-sm font-medium text-muted-foreground">Registered</th>
+                  <th className="text-left p-4 text-sm font-medium text-muted-foreground">Onboarding</th>
                   <th className="text-left p-4 text-sm font-medium text-muted-foreground">Actions</th>
                 </tr>
               </thead>

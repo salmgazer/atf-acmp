@@ -31,6 +31,7 @@ import {
   InviteResultDto,
 } from "./dto/organization.dto";
 import { EmailService } from "@/email/email.service";
+import { PartnerOnboardingStatus, partnerLastSignInSql, partnerOnboardingSql } from "./partner-onboarding";
 
 @Injectable()
 export class OrganizationsService {
@@ -85,7 +86,7 @@ export class OrganizationsService {
     });
 
     return {
-      data,
+      data: await this.withPortalActivity(data),
       total,
       page,
       limit,
@@ -104,6 +105,28 @@ export class OrganizationsService {
     }
 
     return organization;
+  }
+
+  async findOneForStaff(id: string) {
+    const organization = await this.findOne(id);
+    return (await this.withPortalActivity([organization]))[0];
+  }
+
+  private async withPortalActivity(organizations: Organization[]) {
+    if (!organizations.length) return [];
+    const activity = await this.organizationRepository.createQueryBuilder("organization")
+      .select("organization.id", "id")
+      .addSelect(partnerLastSignInSql("organization.id"), "lastLoginAt")
+      .where("organization.id IN (:...ids)", { ids: organizations.map(organization => organization.id) })
+      .getRawMany<{ id: string; lastLoginAt: Date | null }>();
+    const lastLogins = new Map(activity.map(row => [row.id, row.lastLoginAt]));
+    return organizations.map(organization => {
+      const lastLoginAt = lastLogins.get(organization.id) ?? null;
+      return Object.assign(organization, {
+        onboardingStatus: lastLoginAt ? PartnerOnboardingStatus.ONBOARDED : PartnerOnboardingStatus.NOT_ONBOARDED,
+        lastLoginAt,
+      });
+    });
   }
 
   async findByEmail(email: string): Promise<Organization | null> {
@@ -300,11 +323,12 @@ export class OrganizationsService {
     return orgUsers.map((ou) => ou.organization);
   }
 
-  private filterWhere(query: Pick<OrganizationQueryDto, "cohortId" | "country" | "search">): FindOptionsWhere<Organization> {
+  private filterWhere(query: Pick<OrganizationQueryDto, "cohortId" | "country" | "search" | "onboarding">): FindOptionsWhere<Organization> {
     const where: FindOptionsWhere<Organization> = {};
     if (query.cohortId) where.cohortId = query.cohortId;
     if (query.search) where.name = ILike(`%${query.search}%`);
     if (query.country?.trim()) where.country = Raw(alias => `LOWER(BTRIM(${alias})) IN (:...partnerCountryValues)`, { partnerCountryValues: countryValues(query.country) });
+    if (query.onboarding) where.id = Raw(alias => partnerOnboardingSql(alias, query.onboarding!));
     return where;
   }
 
@@ -313,16 +337,20 @@ export class OrganizationsService {
     pending: number;
     approved: number;
     rejected: number;
+    onboarded: number;
+    notOnboarded: number;
   }> {
     const where = this.filterWhere(query);
-    const [total, pending, approved, rejected] = await Promise.all([
+    const [total, pending, approved, rejected, onboarded] = await Promise.all([
       this.organizationRepository.count({ where }),
       this.organizationRepository.count({ where: { ...where, status: OrganizationStatus.PENDING } }),
       this.organizationRepository.count({ where: { ...where, status: OrganizationStatus.APPROVED } }),
       this.organizationRepository.count({ where: { ...where, status: OrganizationStatus.REJECTED } }),
+      query.onboarding === PartnerOnboardingStatus.NOT_ONBOARDED ? Promise.resolve(0)
+        : this.organizationRepository.count({ where: { ...where, id: Raw(alias => partnerOnboardingSql(alias, PartnerOnboardingStatus.ONBOARDED)) } }),
     ]);
 
-    return { total, pending, approved, rejected };
+    return { total, pending, approved, rejected, onboarded, notOnboarded: total - onboarded };
   }
 
   // ============ Bulk Import ============
