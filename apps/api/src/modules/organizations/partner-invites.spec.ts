@@ -10,7 +10,8 @@ import { validate } from "class-validator";
 import { PartnerInvitesService } from "./partner-invites.service";
 import { PartnerInvitesProcessor } from "./partner-invites.processor";
 import { ResendPartnerInvitesDto, ResendEligiblePartnerInvitesDto } from "./dto/partner-invites.dto";
-import { BulkApproveOrganizationsDto } from "./dto/organization.dto";
+import { BulkApproveOrganizationsDto, OrganizationQueryDto } from "./dto/organization.dto";
+import { PartnerOnboardingStatus, partnerOnboardingSql } from "./partner-onboarding";
 
 const first = "928a4553-643f-4f48-99bb-470744e99d77", second = "e0df3577-87a6-41e2-926b-e41929ee20ca";
 function fixture(ids = [first]) {
@@ -51,6 +52,18 @@ describe("Partner bulk invitation batches", () => {
       await expect(service.resendEligible(filters as any, "manager")).rejects.toThrow("No approved, active partners");
     }
     expect(queue.add).not.toHaveBeenCalled();
+  });
+  it("validates onboarding filters and keeps invitation recipients within the requested access status", async () => {
+    for (const onboarding of Object.values(PartnerOnboardingStatus)) {
+      expect(await validate(plainToInstance(OrganizationQueryDto, { onboarding }))).toHaveLength(0);
+      expect(await validate(plainToInstance(ResendEligiblePartnerInvitesDto, { cohortId: first, onboarding }))).toHaveLength(0);
+      const { service, query } = fixture();
+      await service.resendEligible({ cohortId: first, onboarding }, "manager");
+      expect(query.andWhere).toHaveBeenCalledWith(partnerOnboardingSql("organization.id", onboarding));
+    }
+    for (const dto of [OrganizationQueryDto, ResendEligiblePartnerInvitesDto]) {
+      expect((await validate(plainToInstance(dto, { cohortId: first, onboarding: "invalid" }))).length).toBeGreaterThan(0);
+    }
   });
   it("requires email delivery configuration and limits concurrent batches across replicas", async () => {
     const { service, queue, email } = fixture();

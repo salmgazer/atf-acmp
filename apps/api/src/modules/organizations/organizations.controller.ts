@@ -161,7 +161,7 @@ export class OrganizationsController {
   @ApiResponse({ status: 200, description: "Organization details" })
   @ApiResponse({ status: 404, description: "Organization not found" })
   findOne(@Param("id") id: string) {
-    return this.organizationsService.findOne(id);
+    return this.organizationsService.findOneForStaff(id);
   }
 
   @Patch(":id")

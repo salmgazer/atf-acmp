@@ -1,7 +1,7 @@
 import { DEFAULT_FORMATION_SETTINGS } from '@acmp/shared';
 import { test, expect, type Page, type BrowserContext } from '@playwright/test';
 const id = 'brief-plan-lead', cohortId = 'brief-plan-cohort', teamId = 'brief-plan-team', date = '2026-11-18T08:00:00Z';
-async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; role?: string; assigned?: boolean; failSave?: boolean; ready?: number; combined?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; role?: string; assigned?: boolean; failSave?: boolean; ready?: number; combined?: boolean; emptyFormationPreview?: boolean } = {}) {
   const portal = options.staff ? 'staff' : 'participant', user = { id, role: options.staff ? 'program_manager' : 'participant', email: 'synthetic@example.test', firstName: 'Example', lastName: 'Lead', participantId: 'SYNTHETIC-LEAD', cohortId, country: 'Ghana', status: 'assigned', onboardingComplete: true, mustChangePassword: false, skills: [], interests: [] };
   const cohort = { id: cohortId, name: 'Brief plan cohort', countries: ['GH'], status: 'active', teamSizeMin: 3, teamSizeMax: 5 };
   const team = { id: teamId, name: 'Brief plan team', cohortId, cohort, briefPreference: 'partner', briefId: options.assigned ? 'assigned-brief' : null, brief: options.assigned ? { id: 'assigned-brief', title: 'Existing brief' } : null, status: 'forming', inviteCode: 'PLAN1234', createdAt: date, members: [id, 'specialist', 'impact'].map((pid, i) => ({ id: 'membership-' + i, teamId, participantId: pid, role: i ? 'member' : options.role || 'lead', status: 'confirmed', joinedAt: date, participant: { ...user, id: pid, firstName: i ? 'Teammate' : 'Example', lastName: String(i) } })) };
@@ -21,7 +21,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
     else if (path.endsWith('/cohorts')) data = { data: [cohort], total: 1 };
     else if (path.endsWith('/cohorts/' + cohortId)) data = cohort;
     else if (path.endsWith('/formation/defaults')) data = { settings: DEFAULT_FORMATION_SETTINGS, updatedAt: '2026-11-01T00:00:00Z' };
-    else if (path.endsWith('/formation/preview')) { if (method === 'DELETE') formation = null; data = formation; }
+    else if (path.endsWith('/formation/preview')) { if (method === 'DELETE') formation = null; if (formation === null && options.emptyFormationPreview) { await route.fulfill({ status: 200, body: "" }); return; } data = formation; }
     else if (path.endsWith('/formation/run')) data = formation = { cohortId, generatedAt: date, configUsed: { useBriefCentricAssignment: false }, statistics: { proposedTeamCount: 1, totalEligibleParticipants: 3, averageTeamSize: 3, averageCompatibilityScore: 80, backfillStats: {} }, proposedTeams: [{ proposedTeamId: 'new-team', suggestedName: 'New formed team', participants: [], eligibility: { guidance: [], builderCount: 1, nonComputingCount: 1 } }], warnings: [] };
     else if (path.endsWith('/formation/finalize')) { formation = null; data = { createdTeamCount: 1, backfilledTeamCount: 0, briefsAssigned: 0, errors: [] }; }
     else if (path.endsWith('/matching/team-status')) data = [{ teamId, teamName: team.name, memberCount: 3, currentBriefId: assigned ? 'partner-brief' : null, hasPreferences: true, briefPreference: 'partner' }, { teamId: 'own-team', teamName: 'Own brief team', memberCount: 3, currentBriefId: null, hasPreferences: true, briefPreference: 'own' }, { teamId: 'already-assigned', memberCount: 3, currentBriefId: 'existing', briefPreference: 'partner' }];
@@ -40,7 +40,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
 }
 
 test('formation explicitly excludes assignment and provides an independent assignment action even with no unassigned participants', async ({ page, context }) => {
-  const state = await setup(page, context, { staff: true }); await page.goto('/staff/teams');
+  const state = await setup(page, context, { staff: true, emptyFormationPreview: true }); await page.goto('/staff/teams');
   await expect(page.getByRole('link', { name: 'Assign briefs', exact: true })).toHaveAttribute('href', `/staff/matching?cohortId=${cohortId}`);
   await page.getByRole('button', { name: 'Team formation', exact: true }).click();
   await page.getByRole('button', { name: 'Run Team Formation', exact: true }).click();
