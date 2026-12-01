@@ -1,6 +1,7 @@
 "use client";
 
 import { SafeHtml } from "@/components/ui/safe-html";
+import { AssignedBriefCard } from "@/components/briefs/assigned-brief-card";
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
@@ -158,6 +159,7 @@ function BriefsContent() {
 
   // Check if team already has a brief assigned
   const hasBrief = !!team?.briefId;
+  const otherBriefs = briefs?.filter(brief => brief.id !== team?.briefId);
 
   // Get active verticals for the filter
   const activeVerticals = useMemo(() => 
@@ -186,6 +188,8 @@ function BriefsContent() {
             Explore challenges from the countries of your confirmed team members. Before joining a team, browse briefs from your own country.
           </p>
         </div>
+
+        {team?.briefId && <AssignedBriefCard key={team.briefId} briefId={team.briefId} title={team.brief?.title} />}
 
         {/* Search and Filter */}
         <div className="flex gap-2">
@@ -220,15 +224,15 @@ function BriefsContent() {
         {/* Briefs Count */}
         <div className="flex items-center gap-2">
           <p className="text-sm text-muted-foreground">
-            {briefs?.length || 0} briefs available
+            {otherBriefs?.length || 0} {hasBrief ? "other briefs" : "briefs"} available
           </p>
           {briefsLoading && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
         </div>
 
         {/* Briefs Grid */}
-        {briefs && briefs.length > 0 ? (
+        {otherBriefs && otherBriefs.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {briefs.map((brief) => (
+            {otherBriefs.map((brief) => (
               <BriefCard
                 key={brief.id}
                 brief={brief}
@@ -239,11 +243,11 @@ function BriefsContent() {
         ) : (
           <div className="rounded-lg border bg-card p-8 text-center">
             <FileText className="mx-auto h-12 w-12 text-muted-foreground/50" />
-            <h3 className="mt-4 text-lg font-medium">No briefs found</h3>
+            <h3 className="mt-4 text-lg font-medium">{hasBrief ? "No other briefs found" : "No briefs found"}</h3>
             <p className="mt-2 text-sm text-muted-foreground">
               {search || selectedVerticalId
                 ? "Try adjusting your search or filters"
-                : "No approved briefs are available yet"}
+                : hasBrief ? "Your team's assigned brief is shown above." : "No approved briefs are available yet"}
             </p>
           </div>
         )}
