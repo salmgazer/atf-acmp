@@ -43,6 +43,17 @@ export class NotificationsService {
 
   // ============ Notification CRUD ============
 
+  /** Retryable delivery for durable announcement jobs; the caller owns its retry cursor. */
+  async deliverQueuedPush(id: string, fallback?: CreateNotificationDto): Promise<"sent" | "skipped" | "deferred"> {
+    const notification = await this.notificationRepository.findOneBy({ id }) || (fallback ? this.notificationRepository.create({ ...fallback, id, expiresAt: undefined }) : null);
+    if (!notification) return "skipped";
+    if (notification.pushSent) return "sent";
+    const preferences = await this.getOrCreatePreferences(notification.recipientId, notification.recipientType);
+    if (!preferences.pushEnabled || preferences.typeSettings?.[notification.type]?.push === false || !this.oneSignalService.isConfigured()) return "skipped";
+    if (this.isInQuietHours(preferences)) return "deferred";
+    return this.sendPushNotification(notification, preferences);
+  }
+
   async create(dto: CreateNotificationDto, options: { sendPush?: boolean; id?: string } = {}): Promise<Notification> {
     if (options.id) {
       const existing = await this.notificationRepository.findOne({ where: { id: options.id } });
@@ -399,7 +410,7 @@ export class NotificationsService {
   private async sendPushNotification(
     notification: Notification,
     preferences: NotificationPreference
-  ): Promise<void> {
+  ): Promise<"sent" | "skipped" | "deferred"> {
     // Check if push is enabled globally and for this type
     const typeSettings = preferences.typeSettings?.[notification.type];
     const shouldSendPush = preferences.pushEnabled && (typeSettings?.push !== false);
@@ -408,7 +419,7 @@ export class NotificationsService {
       this.logger.debug(
         `Push notification disabled for ${notification.recipientId}:${notification.type}`
       );
-      return;
+      return "skipped";
     }
 
     // Check quiet hours
@@ -416,7 +427,7 @@ export class NotificationsService {
       this.logger.debug(
         `Skipping push for ${notification.recipientId} - quiet hours active`
       );
-      return;
+      return "deferred";
     }
 
     // Build external user ID (format: recipientType:recipientId)
@@ -434,6 +445,7 @@ export class NotificationsService {
         url: notification.actionUrl,
         priority: notification.priority,
         type: notification.type,
+        ...(notification.type === NotificationType.ANNOUNCEMENT ? { idempotencyKey: notification.id } : {}),
       }
     );
 
@@ -446,10 +458,12 @@ export class NotificationsService {
       this.logger.debug(
         `Push sent for notification ${notification.id}, recipients: ${result.recipients}`
       );
+      return "sent";
     } else {
       this.logger.warn(
         `Failed to send push for notification ${notification.id}: ${result.errors?.join(", ")}`
       );
+      return "deferred";
     }
   }
 

@@ -17,7 +17,7 @@ import { RolesGuard } from "@/auth/guards/roles.guard";
 import { Roles } from "@/common/decorators/roles.decorator";
 import { CurrentUser } from "@/common/decorators/current-user.decorator";
 import { Role } from "@/database/entities/user.entity";
-import { AnnouncementsService } from "./announcements.service";
+import { AnnouncementsService, AnnouncementRecipient } from "./announcements.service";
 import {
   CreateAnnouncementDto,
   UpdateAnnouncementDto,
@@ -51,6 +51,17 @@ export class AdminAnnouncementsController {
   @ApiOperation({ summary: "Create a new announcement" })
   async create(@Body() dto: CreateAnnouncementDto, @CurrentUser() user: any) {
     return this.announcementsService.create(dto, user.id);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("audience-options")
+  async audienceOptions(@Query() query: AnnouncementQueryDto) {
+    return this.announcementsService.audienceOptions(query.cohortId);
+  }
+
+  @Post("preview")
+  async preview(@Body() dto: CreateAnnouncementDto) {
+    return this.announcementsService.preview(dto);
   }
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
@@ -123,74 +134,45 @@ export class AdminAnnouncementsController {
   }
 }
 
-/**
- * Participant announcements controller
- */
+/** Official announcement feeds are scoped using the authenticated account. */
 @ApiTags("Announcements")
 @ApiBearerAuth()
 @Controller("announcements")
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.PARTICIPANT, Role.MENTOR, Role.ORGANIZATION)
 export class AnnouncementsController {
   constructor(private readonly announcementsService: AnnouncementsService) {}
 
+  private recipient(user: any): AnnouncementRecipient {
+    return { id: user.role === Role.PARTICIPANT ? user.id : user.role === Role.MENTOR ? user.mentorId : user.organizationId, type: user.role };
+  }
+
   @Get("participant")
-  @ApiOperation({ summary: "Get announcements for participant" })
-  async getParticipantAnnouncements(
-    @Query() query: ParticipantAnnouncementQueryDto,
-    @CurrentUser() user: any,
-  ) {
-    const participantId = user.participantId;
-    if (!participantId) {
-      return { data: [], meta: { total: 0, limit: 20, offset: 0 } };
-    }
-    return this.announcementsService.findForParticipant(
-      participantId,
-      query.cohortId,
-      query.limit,
-      query.offset,
-    );
+  @Roles(Role.PARTICIPANT)
+  async getParticipantAnnouncements(@Query() query: ParticipantAnnouncementQueryDto, @CurrentUser() user: any) {
+    return this.announcementsService.feed(this.recipient(user), query.limit, query.offset);
   }
 
   @Get("organization")
-  @ApiOperation({ summary: "Get announcements for organization" })
-  async getOrganizationAnnouncements(
-    @Query() query: ParticipantAnnouncementQueryDto,
-    @CurrentUser() user: any,
-  ) {
-    const organizationId = user.organizationId;
-    if (!organizationId) {
-      return { data: [], meta: { total: 0, limit: 20, offset: 0 } };
-    }
-    return this.announcementsService.findForOrganization(
-      organizationId,
-      query.cohortId,
-      query.limit,
-      query.offset,
-    );
+  @Roles(Role.ORGANIZATION)
+  async getOrganizationAnnouncements(@Query() query: ParticipantAnnouncementQueryDto, @CurrentUser() user: any) {
+    return this.announcementsService.feed(this.recipient(user), query.limit, query.offset);
   }
 
   @Get("mentor")
-  @ApiOperation({ summary: "Get announcements for mentor" })
-  async getMentorAnnouncements(
-    @Query() query: ParticipantAnnouncementQueryDto,
-    @CurrentUser() user: any,
-  ) {
-    const mentorId = user.mentorId;
-    if (!mentorId) {
-      return { data: [], meta: { total: 0, limit: 20, offset: 0 } };
-    }
-    return this.announcementsService.findForMentor(
-      mentorId,
-      query.cohortId,
-      query.limit,
-      query.offset,
-    );
+  @Roles(Role.MENTOR)
+  async getMentorAnnouncements(@Query() query: ParticipantAnnouncementQueryDto, @CurrentUser() user: any) {
+    return this.announcementsService.feed(this.recipient(user), query.limit, query.offset);
+  }
+
+  @Get(":id")
+  async detail(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.announcementsService.visibleOne(id, this.recipient(user));
   }
 
   @Post(":id/read")
-  @ApiOperation({ summary: "Mark announcement as read" })
-  async markAsRead(@Param("id", ParseUUIDPipe) id: string) {
-    await this.announcementsService.incrementReadCount(id);
+  async markAsRead(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    await this.announcementsService.markRead(id, this.recipient(user));
     return { success: true };
   }
 }

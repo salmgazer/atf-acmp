@@ -1,622 +1,127 @@
 "use client";
 
+import { useState } from "react";
+import { format } from "date-fns";
+import { Megaphone, Plus, Edit, Send, Archive, Trash2, Pin } from "lucide-react";
+import { StaffLayout } from "@/components/layouts";
 import { StaffOnly } from "@/components/auth/staff-only";
-import { useState, useEffect } from "react";
-import { formatDistanceToNow, format } from "date-fns";
-import {
-  Megaphone,
-  Plus,
-  MoreHorizontal,
-  Send,
-  Archive,
-  Trash2,
-  Edit,
-  Pin,
-  Clock,
-  Users,
-  Building2,
-  UserCog,
-} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
+import { SafeHtml } from "@/components/ui/safe-html";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AnnouncementStatusBadge } from "@/components/announcements";
-import {
-  useAdminAnnouncements,
-  useCreateAnnouncement,
-  useUpdateAnnouncement,
-  usePublishAnnouncement,
-  useArchiveAnnouncement,
-  useDeleteAnnouncement,
-  type Announcement,
-  type AnnouncementAudience,
-  type AnnouncementStatus,
-  type CreateAnnouncementDto,
-} from "@/lib/api/hooks/use-announcements";
-import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
+import { useCohorts } from "@/lib/api/hooks/use-cohorts";
+import { useAdminAnnouncements, useAnnouncementAudienceOptions, useCreateAnnouncement, useUpdateAnnouncement, usePublishAnnouncement, useArchiveAnnouncement, useDeleteAnnouncement, usePreviewAnnouncement, type Announcement, type AnnouncementAudience, type AnnouncementStatus, type CreateAnnouncementDto, type AnnouncementAudiencePreview } from "@/lib/api/hooks/use-announcements";
 
-const audienceOptions: { value: AnnouncementAudience; label: string; icon: typeof Users }[] = [
-  { value: "all", label: "All Participants", icon: Users },
-  { value: "vertical", label: "Specific Vertical", icon: Users },
-  { value: "team", label: "Specific Teams", icon: Users },
-  { value: "organization", label: "Partners", icon: Building2 },
-  { value: "mentor", label: "Mentors", icon: UserCog },
-];
+const audienceLabels: Record<AnnouncementAudience, string> = { participant: "All participants", team: "Selected teams", vertical: "Selected sectors", mentor: "Mentors", organization: "Approved partners", all: "Everyone in the cohort" };
+const empty = { title: "", content: "", audience: "participant" as AnnouncementAudience, audienceValue: [] as string[], isPinned: false, schedule: "" };
+const selectClass = "h-10 rounded-md border bg-background px-3 text-sm";
+
+function AnnouncementsContent() {
+  const globalCohortId = useStaffCohortStore(s => s.globalCohortId);
+  const [localCohortId, setLocalCohortId] = useState("");
+  const cohortId = localCohortId || globalCohortId || "";
+  const { data: cohorts } = useCohorts({ limit: 100 });
+  const [status, setStatus] = useState<AnnouncementStatus | "all">("all");
+  const [page, setPage] = useState(0);
+  const list = useAdminAnnouncements({ cohortId, status: status === "all" ? undefined : status, limit: 20, offset: page * 20 });
+  const options = useAnnouncementAudienceOptions(cohortId);
+  const create = useCreateAnnouncement(), update = useUpdateAnnouncement(), publish = usePublishAnnouncement(), archive = useArchiveAnnouncement(), remove = useDeleteAnnouncement(), preview = usePreviewAnnouncement();
+  const [editing, setEditing] = useState<Announcement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(empty);
+  const [targetSearch, setTargetSearch] = useState("");
+  const [review, setReview] = useState<AnnouncementAudiencePreview | null>(null);
+  const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState<Announcement | null>(null);
+  const [viewing, setViewing] = useState<Announcement | null>(null);
+  const locked = !!editing?.publishedAt || editing?.status === "archived";
+  const busy = create.isPending || update.isPending || publish.isPending || preview.isPending;
+  const targetOptions = form.audience === "team" ? options.data?.teams : options.data?.verticals;
+  const needsTargets = ["team", "vertical"].includes(form.audience);
+  const canSave = !!form.title.trim() && !!form.content.trim() && (!needsTargets || form.audienceValue.length > 0);
+  const cohortName = cohorts?.data.find(c => c.id === cohortId)?.name;
+
+  function edit(item: Announcement | null) {
+    setEditing(item); setReview(null); setError(""); setTargetSearch("");
+    setForm(item ? { title: item.title, content: item.content, audience: item.audience, audienceValue: item.audienceValue || [], isPinned: item.isPinned, schedule: item.scheduledAt ? format(new Date(item.scheduledAt), "yyyy-MM-dd'T'HH:mm") : "" } : { ...empty, audienceValue: [] });
+    setOpen(true);
+  }
+  function dto(includeSchedule = true): CreateAnnouncementDto {
+    const scheduledAt = includeSchedule && form.schedule ? new Date(form.schedule) : null;
+    if (scheduledAt && (!Number.isFinite(scheduledAt.getTime()) || scheduledAt <= new Date())) throw new Error("Choose a future scheduled time");
+    return { title: form.title.trim(), content: form.content, cohortId, audience: form.audience, audienceValue: needsTargets ? form.audienceValue : [], isPinned: form.isPinned, scheduledAt: scheduledAt?.toISOString() };
+  }
+  async function save(mode: "draft" | "publish" | "edit") {
+    setError("");
+    try {
+      const value = dto(mode !== "draft" && !locked);
+      if (editing) {
+        await update.mutateAsync({ id: editing.id, dto: locked ? { title: value.title, content: value.content, isPinned: value.isPinned } : { title: value.title, content: value.content, audience: value.audience, audienceValue: value.audienceValue, isPinned: value.isPinned, scheduledAt: mode === "draft" ? null : value.scheduledAt || null } });
+        if (mode === "publish" && !value.scheduledAt) await publish.mutateAsync(editing.id);
+      } else await create.mutateAsync({ ...value, scheduledAt: mode === "draft" ? undefined : value.scheduledAt, publishImmediately: mode === "publish" && !value.scheduledAt });
+      setOpen(false); setReview(null);
+    } catch (e) { setError(e instanceof Error ? e.message : "Announcement could not be saved"); }
+  }
+  async function reviewAudience() {
+    setError("");
+    try { setReview(await preview.mutateAsync(dto())); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not load the audience preview"); }
+  }
+
+  return <div className="space-y-5">
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div><h1 className="text-2xl font-bold">Announcements</h1><p className="text-muted-foreground mt-1">Official ATF updates. Published announcements appear on the Announcements page and notify the selected audience.</p></div>
+      <StaffOnly permission="manage"><Button disabled={!cohortId} onClick={() => edit(null)}><Plus className="mr-2 h-4 w-4" />New announcement</Button></StaffOnly>
+    </div>
+    <p className="text-sm text-muted-foreground">The Announcements chat channel remains open for community conversations.</p>
+    <div className="flex flex-wrap gap-3">
+      <select aria-label="Announcement cohort" className={selectClass} value={cohortId} onChange={e => { setLocalCohortId(e.target.value); setPage(0); setOpen(false); }}><option value="" disabled>Select cohort</option>{cohorts?.data.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      <select aria-label="Announcement status" className={selectClass} value={status} onChange={e => { setStatus(e.target.value as typeof status); setPage(0); }}><option value="all">All statuses</option>{["draft", "scheduled", "published", "archived"].map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
+    </div>
+    {list.isError ? <div role="alert" className="rounded-xl border p-6"><p>Announcements could not be loaded. Please try again.</p><Button className="mt-3" variant="outline" onClick={() => list.refetch()}>Try again</Button></div> : <div className="rounded-xl border overflow-x-auto"><Table>
+      <TableHeader><TableRow><TableHead>Announcement</TableHead><TableHead>Audience</TableHead><TableHead>Status</TableHead><TableHead>Published / scheduled</TableHead><TableHead>Unique readers</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
+      <TableBody>{list.isLoading ? <TableRow><TableCell colSpan={6}>Loading announcements…</TableCell></TableRow> : !list.data?.data.length ? <TableRow><TableCell colSpan={6} className="py-12 text-center text-muted-foreground"><Megaphone className="mx-auto mb-3 h-8 w-8" />{cohortId ? "No announcements yet. Create an official update to get started." : "Select a cohort to manage announcements."}</TableCell></TableRow> : list.data.data.map(item => <TableRow key={item.id}>
+        <TableCell><button className="font-medium text-left hover:underline" onClick={() => setViewing(item)}>{item.isPinned && <Pin className="inline h-4 w-4 mr-2" />}{item.title}</button></TableCell>
+        <TableCell>{audienceLabels[item.audience]}{item.audienceValue?.length ? ` (${item.audienceValue.length})` : ""}</TableCell><TableCell><AnnouncementStatusBadge status={item.status} /></TableCell>
+        <TableCell>{item.publishedAt || item.scheduledAt ? format(new Date(item.publishedAt || item.scheduledAt!), "d MMM yyyy, HH:mm") : "—"}</TableCell><TableCell>{item.readCount}</TableCell>
+        <TableCell><StaffOnly permission="manage"><div className="flex gap-1"><Button size="icon" variant="ghost" aria-label={`Edit ${item.title}`} onClick={() => edit(item)}><Edit className="h-4 w-4" /></Button>
+          {["draft", "scheduled"].includes(item.status) && <Button size="icon" variant="ghost" aria-label={`Review and publish ${item.title}`} onClick={() => edit(item)}><Send className="h-4 w-4" /></Button>}
+          {item.status !== "archived" && <Button size="icon" variant="ghost" aria-label={`Archive ${item.title}`} disabled={archive.isPending} onClick={() => archive.mutate(item.id)}><Archive className="h-4 w-4" /></Button>}
+          <Button size="icon" variant="ghost" aria-label={`Delete ${item.title}`} onClick={() => setDeleting(item)}><Trash2 className="h-4 w-4" /></Button></div></StaffOnly></TableCell>
+      </TableRow>)}</TableBody>
+    </Table></div>}
+    {list.data && list.data.meta.total > 20 && <div className="flex items-center justify-between"><p className="text-sm text-muted-foreground">{page * 20 + 1}–{Math.min((page + 1) * 20, list.data.meta.total)} of {list.data.meta.total}</p><div className="flex gap-2"><Button variant="outline" disabled={!page} onClick={() => setPage(p => p - 1)}>Previous</Button><Button variant="outline" disabled={(page + 1) * 20 >= list.data.meta.total} onClick={() => setPage(p => p + 1)}>Next</Button></div></div>}
+    <Dialog open={open} onOpenChange={value => { if (!busy) { setOpen(value); setReview(null); } }}><DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{review ? "Review announcement" : editing ? "Edit announcement" : "New announcement"}</DialogTitle><DialogDescription>{cohortName || "Selected cohort"} · Official ATF announcement</DialogDescription></DialogHeader>
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {review ? <div className="space-y-4"><h3 className="font-semibold text-xl">{form.title}</h3><SafeHtml html={form.content.replace(/\n/g, "<br />")} className="prose dark:prose-invert max-w-none" />
+        <div className="rounded-lg bg-muted p-4 space-y-2"><p className="font-semibold">{review.total} recipients · {audienceLabels[form.audience]}</p><p className="text-sm">{review.participants} participants · {review.mentors} mentors · {review.organizations} partners</p><p className="text-sm">{form.schedule ? `Scheduled for ${new Date(form.schedule).toLocaleString()}.` : "Publish immediately."} In-app and push notifications respect each recipient’s settings.</p></div>
+        {!review.total && <p role="status" className="text-sm text-muted-foreground">No eligible recipients currently match. Check your audience selections.</p>}
+        <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setReview(null)}>Back to edit</Button><Button disabled={busy || !review.total} onClick={() => save("publish")}>{busy ? "Saving…" : form.schedule ? "Confirm schedule" : "Publish announcement"}</Button></DialogFooter>
+      </div> : <div className="space-y-4">
+        <div className="space-y-2"><Label htmlFor="announcement-title">Title</Label><Input id="announcement-title" maxLength={200} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></div>
+        <div className="space-y-2"><Label htmlFor="announcement-content">Message</Label><Textarea id="announcement-content" rows={7} maxLength={30000} value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} /></div>
+        <div className="space-y-2"><Label htmlFor="announcement-audience">Audience</Label><select id="announcement-audience" disabled={locked} className={`${selectClass} w-full`} value={form.audience} onChange={e => { setForm({ ...form, audience: e.target.value as AnnouncementAudience, audienceValue: [] }); setTargetSearch(""); }}>{Object.entries(audienceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+        {needsTargets && <div className="space-y-2"><Label htmlFor="target-search">{form.audience === "team" ? "Choose teams" : "Choose sectors"}</Label><Input id="target-search" disabled={locked} placeholder="Search audience…" value={targetSearch} onChange={e => setTargetSearch(e.target.value)} />
+          <p className="text-sm text-muted-foreground">{form.audience === "vertical" ? "Participants in confirmed teams whose assigned brief belongs to a selected sector." : "Confirmed team members only; pending join requests are excluded."}</p>
+          {options.isError ? <p role="alert">Audience choices could not be loaded. <button className="underline" onClick={() => options.refetch()}>Retry</button></p> : <div className="max-h-40 overflow-y-auto rounded-md border p-3 space-y-3">{options.isLoading ? "Loading choices…" : targetOptions?.filter(t => t.name.toLowerCase().includes(targetSearch.toLowerCase())).map(target => <label className="flex items-center gap-2 text-sm" key={target.id}><Checkbox disabled={locked} checked={form.audienceValue.includes(target.id)} onCheckedChange={checked => setForm({ ...form, audienceValue: checked ? [...form.audienceValue, target.id] : form.audienceValue.filter(id => id !== target.id) })} />{target.name}</label>)}{!options.isLoading && !targetOptions?.length && <p className="text-sm text-muted-foreground">No choices available in this cohort.</p>}</div>}
+        </div>}
+        {!locked && <div className="space-y-2"><Label htmlFor="announcement-schedule">Schedule (optional, your local time)</Label><Input id="announcement-schedule" type="datetime-local" value={form.schedule} onChange={e => setForm({ ...form, schedule: e.target.value })} /><p className="text-sm text-muted-foreground">Leave blank to publish immediately after review. Saving a draft never publishes it.</p></div>}
+        {locked && <p className="text-sm text-muted-foreground">You can correct the message or pin it. Publishing again to a different audience requires a new announcement.</p>}
+        <label className="flex items-center gap-2 text-sm"><Checkbox checked={form.isPinned} onCheckedChange={checked => setForm({ ...form, isPinned: checked === true })} />Pin announcement</label>
+        <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>{locked ? <Button disabled={busy || !canSave} onClick={() => save("edit")}>Save changes</Button> : <><Button variant="outline" disabled={busy || !canSave} onClick={() => save("draft")}>Save draft</Button><Button disabled={busy || !canSave} onClick={reviewAudience}>{preview.isPending ? "Loading preview…" : "Review announcement"}</Button></>}</DialogFooter>
+      </div>}
+    </DialogContent></Dialog>
+    <Dialog open={!!viewing} onOpenChange={value => !value && setViewing(null)}><DialogContent className="max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{viewing?.title}</DialogTitle><DialogDescription>{viewing && audienceLabels[viewing.audience]} · Official ATF announcement</DialogDescription></DialogHeader><SafeHtml className="prose dark:prose-invert" html={viewing?.content.replace(/\n/g, "<br />") || ""} /></DialogContent></Dialog>
+    <Dialog open={!!deleting} onOpenChange={value => !value && setDeleting(null)}><DialogContent><DialogHeader><DialogTitle>Delete announcement?</DialogTitle><DialogDescription>This permanently deletes “{deleting?.title}”. Archive it instead to preserve its history.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setDeleting(null)}>Cancel</Button><Button variant="destructive" disabled={remove.isPending} onClick={async () => { if (deleting) { try { await remove.mutateAsync(deleting.id); setDeleting(null); } catch { /* Mutation displays its error. */ } } }}>Delete announcement</Button></DialogFooter></DialogContent></Dialog>
+  </div>;
+}
 
 export default function AdminAnnouncementsPage() {
-  // Get global cohort from store (set by sidebar)
-  const globalCohortId = useStaffCohortStore((state) => state.globalCohortId);
-
-  // Local cohort filter - initialized from global but can be overridden
-  const [localCohortId, setLocalCohortId] = useState<string | null>(null);
-  const [hasInitialized, setHasInitialized] = useState(false);
-
-  // Initialize local cohort from global when component mounts or global changes (if not yet set locally)
-  useEffect(() => {
-    if (globalCohortId && !hasInitialized) {
-      setLocalCohortId(globalCohortId);
-      setHasInitialized(true);
-    }
-  }, [globalCohortId, hasInitialized]);
-
-  // Use local cohort if set, otherwise fall back to global
-  const selectedCohortId = localCohortId || globalCohortId || "";
-
-  const [statusFilter, setStatusFilter] = useState<AnnouncementStatus | "all">("all");
-  const [page, setPage] = useState(0);
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
-
-  // Form state
-  const [formData, setFormData] = useState<CreateAnnouncementDto>({
-    title: "",
-    content: "",
-    audience: "all",
-    cohortId: "",
-    isPinned: false,
-    publishImmediately: false,
-  });
-
-  const { data: cohortsData } = useCohorts();
-
-  // Handle local cohort change (doesn't affect global sidebar)
-  const handleCohortChange = (cohortId: string) => {
-    setLocalCohortId(cohortId);
-    setHasInitialized(true);
-  };
-  const { data: announcementsData, isLoading } = useAdminAnnouncements({
-    cohortId: selectedCohortId,
-    status: statusFilter === "all" ? undefined : statusFilter,
-    limit: 20,
-    offset: page * 20,
-  });
-
-  const createMutation = useCreateAnnouncement();
-  const updateMutation = useUpdateAnnouncement();
-  const publishMutation = usePublishAnnouncement();
-  const archiveMutation = useArchiveAnnouncement();
-  const deleteMutation = useDeleteAnnouncement();
-
-  const resetForm = () => {
-    setFormData({
-      title: "",
-      content: "",
-      audience: "all",
-      cohortId: selectedCohortId,
-      isPinned: false,
-      publishImmediately: false,
-    });
-  };
-
-  const handleCreate = async () => {
-    await createMutation.mutateAsync({
-      ...formData,
-      cohortId: selectedCohortId,
-    });
-    setCreateDialogOpen(false);
-    resetForm();
-  };
-
-  const handleUpdate = async () => {
-    if (!selectedAnnouncement) return;
-    await updateMutation.mutateAsync({
-      id: selectedAnnouncement.id,
-      dto: {
-        title: formData.title,
-        content: formData.content,
-        audience: formData.audience,
-        isPinned: formData.isPinned,
-      },
-    });
-    setEditDialogOpen(false);
-    setSelectedAnnouncement(null);
-  };
-
-  const handlePublish = async (id: string) => {
-    await publishMutation.mutateAsync(id);
-  };
-
-  const handleArchive = async (id: string) => {
-    await archiveMutation.mutateAsync(id);
-  };
-
-  const handleDelete = async () => {
-    if (!selectedAnnouncement) return;
-    await deleteMutation.mutateAsync(selectedAnnouncement.id);
-    setDeleteDialogOpen(false);
-    setSelectedAnnouncement(null);
-  };
-
-  const openEditDialog = (announcement: Announcement) => {
-    setSelectedAnnouncement(announcement);
-    setFormData({
-      title: announcement.title,
-      content: announcement.content,
-      audience: announcement.audience,
-      cohortId: announcement.cohortId,
-      isPinned: announcement.isPinned,
-      publishImmediately: false,
-    });
-    setEditDialogOpen(true);
-  };
-
-  return (
-    <div className="container mx-auto py-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Announcements</h1>
-          <p className="text-muted-foreground">
-            Create and manage announcements for participants
-          </p>
-        </div>
-        <StaffOnly permission="manage"><Button
-          onClick={() => {
-            resetForm();
-            setCreateDialogOpen(true);
-          }}
-          disabled={!selectedCohortId}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          New Announcement
-        </Button></StaffOnly>
-      </div>
-
-      {/* Cohort Selection */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Select Cohort</CardTitle>
-          <CardDescription>
-            Choose a cohort to view and manage announcements
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex gap-4">
-          <Select value={selectedCohortId} onValueChange={handleCohortChange}>
-            <SelectTrigger className="w-full max-w-md">
-              <SelectValue placeholder="Select a cohort" />
-            </SelectTrigger>
-            <SelectContent>
-              {cohortsData?.data?.map((cohort) => (
-                <SelectItem key={cohort.id} value={cohort.id}>
-                  {cohort.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={statusFilter}
-            onValueChange={(v) => setStatusFilter(v as AnnouncementStatus | "all")}
-          >
-            <SelectTrigger className="w-48">
-              <SelectValue placeholder="Filter by status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="draft">Draft</SelectItem>
-              <SelectItem value="scheduled">Scheduled</SelectItem>
-              <SelectItem value="published">Published</SelectItem>
-              <SelectItem value="archived">Archived</SelectItem>
-            </SelectContent>
-          </Select>
-        </CardContent>
-      </Card>
-
-      {selectedCohortId && (
-        <Card>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Title</TableHead>
-                  <TableHead>Audience</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Published</TableHead>
-                  <TableHead>Reads</TableHead>
-                  <TableHead className="w-12"></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isLoading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
-                    <TableRow key={i}>
-                      {Array.from({ length: 6 }).map((_, j) => (
-                        <TableCell key={j}>
-                          <Skeleton className="h-4 w-20" />
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))
-                ) : announcementsData?.data?.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-center py-8">
-                      <Megaphone className="mx-auto h-8 w-8 text-muted-foreground" />
-                      <p className="mt-2 text-muted-foreground">
-                        No announcements yet. Create one to get started.
-                      </p>
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  announcementsData?.data?.map((announcement) => (
-                    <TableRow key={announcement.id}>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          {announcement.isPinned && (
-                            <Pin className="h-4 w-4 text-primary" />
-                          )}
-                          <span className="font-medium">{announcement.title}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {audienceOptions.find((a) => a.value === announcement.audience)?.label}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <AnnouncementStatusBadge status={announcement.status} />
-                      </TableCell>
-                      <TableCell>
-                        {announcement.publishedAt
-                          ? formatDistanceToNow(new Date(announcement.publishedAt), {
-                              addSuffix: true,
-                            })
-                          : "-"}
-                      </TableCell>
-                      <TableCell>{announcement.readCount}</TableCell>
-                      <TableCell>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon">
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <StaffOnly permission="manage"><DropdownMenuItem onClick={() => openEditDialog(announcement)}>
-                              <Edit className="mr-2 h-4 w-4" />
-                              Edit
-                            </DropdownMenuItem></StaffOnly>
-                            {announcement.status === "draft" && (
-                              <StaffOnly permission="manage"><DropdownMenuItem
-                                onClick={() => handlePublish(announcement.id)}
-                              >
-                                <Send className="mr-2 h-4 w-4" />
-                                Publish Now
-                              </DropdownMenuItem></StaffOnly>
-                            )}
-                            {announcement.status === "published" && (
-                              <StaffOnly permission="manage"><DropdownMenuItem
-                                onClick={() => handleArchive(announcement.id)}
-                              >
-                                <Archive className="mr-2 h-4 w-4" />
-                                Archive
-                              </DropdownMenuItem></StaffOnly>
-                            )}
-                            <DropdownMenuSeparator />
-                            <StaffOnly permission="manage"><DropdownMenuItem
-                              className="text-destructive"
-                              onClick={() => {
-                                setSelectedAnnouncement(announcement);
-                                setDeleteDialogOpen(true);
-                              }}
-                            >
-                              <Trash2 className="mr-2 h-4 w-4" />
-                              Delete
-                            </DropdownMenuItem></StaffOnly>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Pagination */}
-      {announcementsData && announcementsData.meta.total > 20 && (
-        <div className="flex items-center justify-between">
-          <p className="text-sm text-muted-foreground">
-            Showing {page * 20 + 1} to{" "}
-            {Math.min((page + 1) * 20, announcementsData.meta.total)} of{" "}
-            {announcementsData.meta.total}
-          </p>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              disabled={page === 0}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => p + 1)}
-              disabled={(page + 1) * 20 >= announcementsData.meta.total}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Create Dialog */}
-      <StaffOnly permission="manage"><Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Create Announcement</DialogTitle>
-            <DialogDescription>
-              Create a new announcement for participants
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="title">Title</Label>
-              <Input
-                id="title"
-                value={formData.title}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, title: e.target.value }))
-                }
-                placeholder="Announcement title"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="content">Content</Label>
-              <Textarea
-                id="content"
-                value={formData.content}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, content: e.target.value }))
-                }
-                placeholder="Write your announcement..."
-                rows={6}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Audience</Label>
-                <Select
-                  value={formData.audience}
-                  onValueChange={(v) =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      audience: v as AnnouncementAudience,
-                    }))
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {audienceOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="scheduledAt">Schedule (Optional)</Label>
-                <Input
-                  id="scheduledAt"
-                  type="datetime-local"
-                  value={formData.scheduledAt || ""}
-                  onChange={(e) =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      scheduledAt: e.target.value || undefined,
-                    }))
-                  }
-                />
-              </div>
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="isPinned"
-                  checked={formData.isPinned}
-                  onCheckedChange={(checked: boolean) =>
-                    setFormData((prev) => ({ ...prev, isPinned: checked }))
-                  }
-                />
-                <Label htmlFor="isPinned">Pin announcement</Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="publishImmediately"
-                  checked={formData.publishImmediately}
-                  onCheckedChange={(checked: boolean) =>
-                    setFormData((prev) => ({ ...prev, publishImmediately: checked }))
-                  }
-                />
-                <Label htmlFor="publishImmediately">Publish immediately</Label>
-              </div>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleCreate}
-              disabled={createMutation.isPending || !formData.title || !formData.content}
-            >
-              {createMutation.isPending ? "Creating..." : "Create"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog></StaffOnly>
-
-      {/* Edit Dialog */}
-      <StaffOnly permission="manage"><Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Edit Announcement</DialogTitle>
-            <DialogDescription>
-              Update the announcement details
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-title">Title</Label>
-              <Input
-                id="edit-title"
-                value={formData.title}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, title: e.target.value }))
-                }
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-content">Content</Label>
-              <Textarea
-                id="edit-content"
-                value={formData.content}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, content: e.target.value }))
-                }
-                rows={6}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Audience</Label>
-              <Select
-                value={formData.audience}
-                onValueChange={(v) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    audience: v as AnnouncementAudience,
-                  }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {audienceOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Switch
-                id="edit-isPinned"
-                checked={formData.isPinned}
-                onCheckedChange={(checked: boolean) =>
-                  setFormData((prev) => ({ ...prev, isPinned: checked }))
-                }
-              />
-              <Label htmlFor="edit-isPinned">Pin announcement</Label>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleUpdate}
-              disabled={updateMutation.isPending || !formData.title || !formData.content}
-            >
-              {updateMutation.isPending ? "Saving..." : "Save Changes"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog></StaffOnly>
-
-      {/* Delete Confirmation Dialog */}
-      <StaffOnly permission="manage"><Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Announcement</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete this announcement? This action cannot
-              be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteMutation.isPending}
-            >
-              {deleteMutation.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog></StaffOnly>
-    </div>
-  );
+  return <StaffLayout><AnnouncementsContent /></StaffLayout>;
 }

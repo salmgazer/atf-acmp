@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Megaphone,
   LayoutDashboard,
   Users,
   FileText,
@@ -66,6 +67,7 @@ const overviewItems = [
   { icon: Bot, label: "Evaluations", href: "/staff/evaluations" },
   { icon: FileText, label: "Briefs", href: "/staff/briefs" },
   { icon: MessageSquare, label: "Chat", href: "/staff/chat" },
+  { icon: Megaphone, label: "Announcements", href: "/staff/announcements" },
 ];
 
 const managementItems = [

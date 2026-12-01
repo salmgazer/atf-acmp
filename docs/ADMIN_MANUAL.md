@@ -595,27 +595,22 @@ Reviews can be flagged for:
 
 ## Announcements
 
-### Creating Announcements
+### Publishing official ATF announcements
 
-1. Go to **Announcements** → **Create**
-2. Fill in:
-   - **Title**: Clear, concise title
-   - **Content**: Announcement body (supports markdown)
-   - **Priority**: Normal, Important, Urgent
-   - **Target Audience**: All, Participants, Mentors, Organizations
-   - **Cohort**: Specific cohort or all
-3. Options:
-   - **Pin**: Keep at top
-   - **Send Email**: Also send via email
-   - **Schedule**: Publish later
-4. Click **Publish** or **Schedule**
+1. Open **Announcements** in the staff sidebar and select a cohort.
+2. Choose **New announcement**, then enter the title and message.
+3. Choose an audience: all participants, selected teams, selected sectors, mentors, approved partners or everyone in the cohort. Team and sector audiences include confirmed members only; sector audiences use the team's assigned brief.
+4. Optionally pin the announcement or choose a future time in your local time zone.
+5. Choose **Review announcement** to check the message and recipient counts.
+6. Choose **Publish announcement**, or **Confirm schedule** for a scheduled message. **Save draft** does not publish or schedule.
 
-### Managing Announcements
+Published messages appear on each recipient's Announcements page. In-app and push notifications follow their preferences and quiet hours. Scheduling and delivery continue after API restarts. No announcement email broadcast is sent.
 
-- **Edit**: Update content
-- **Pin/Unpin**: Control visibility
-- **Archive**: Hide but keep record
-- **Delete**: Permanently remove
+Super Admins and Program Managers can publish and manage announcements. Evaluators and Viewers can read the staff list. Editing a published message or pinning it does not send another notification; its audience cannot be changed. Create a new announcement to send a new notice. Archive hides an announcement while retaining its record; Delete permanently removes it.
+
+**Unique readers** counts each recipient once, regardless of how many times they open the announcement. Counts start from the official-announcements release because previous counters measured opens.
+
+The chat channel named **Announcements** remains available for participant conversations, including team recruitment. Chat messages are separate from official announcements.
 
 ---
 
