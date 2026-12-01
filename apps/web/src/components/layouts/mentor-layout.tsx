@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Megaphone,
   Home,
   Users,
   MessageSquare,
@@ -48,6 +49,7 @@ interface MentorLayoutProps {
 // Main navigation items
 const mainNavItems = [
   { icon: Home, label: "Dashboard", href: "/mentor/dashboard" },
+  { icon: Megaphone, label: "Announcements", href: "/mentor/announcements" },
   { icon: Users, label: "Teams", href: "/mentor/teams" },
   { icon: Calendar, label: "Calendar", href: "/mentor/calendar" },
   { icon: Clock, label: "Availability", href: "/mentor/availability" },
