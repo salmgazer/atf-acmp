@@ -944,9 +944,12 @@ export class TeamsService {
   async assignBrief(id: string, briefId: string): Promise<Team> {
     await this.teamRepository.findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
     const team = await this.findOne(id);
+    if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot receive a brief");
     if (team.briefPreference === TeamBriefPreference.OWN) throw new BadRequestException("This team plans to create its own brief and is excluded from partner brief assignment");
-    await this.briefRepository.findOne({ where: { id: briefId }, lock: { mode: "pessimistic_write" } });
     const previousBriefId = team.briefId;
+    for (const lockedId of [...new Set([previousBriefId, briefId].filter((value): value is string => !!value))].sort()) {
+      await this.briefRepository.findOne({ where: { id: lockedId }, lock: { mode: "pessimistic_write" } });
+    }
 
     const brief = await this.briefRepository.findOne({
       where: { id: briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED },
@@ -988,6 +991,7 @@ export class TeamsService {
 
   @Transactional()
   async unassignBrief(id: string): Promise<Team> {
+    await this.teamRepository.findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
     const team = await this.findOne(id);
 
     if (!team.briefId) {
@@ -995,6 +999,7 @@ export class TeamsService {
     }
 
     const previousBriefId = team.briefId;
+    await this.briefRepository.findOne({ where: { id: previousBriefId }, lock: { mode: "pessimistic_write" } });
 
     // Update the team to remove the brief assignment
     await this.teamRepository.update(id, { briefId: null as any, challengeStartedAt: null, status: TeamStatus.FORMING });

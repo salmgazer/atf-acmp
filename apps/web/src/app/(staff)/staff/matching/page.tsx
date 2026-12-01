@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
 import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
@@ -21,9 +21,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Label } from "@/components/ui/label";
-import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import Link from "next/link";
+import { BriefAssignmentConfiguration, DEFAULT_BRIEF_ASSIGNMENT_CONFIG, sameBriefAssignmentConfig } from "@/components/teams/brief-assignment-configuration";
 import {
   useMatchingPreview,
   useBriefCapacities,
@@ -89,7 +89,7 @@ function StatCard({
   );
 }
 
-function MatchRow({ match, index }: { match: MatchResult; index: number }) {
+function MatchRow({ match, index, included, onInclude, disabled }: { match: MatchResult; index: number; included: boolean; onInclude: (included: boolean) => void; disabled: boolean }) {
   const getRankBadge = (rank: number | null) => {
     if (rank === null) {
       return (
@@ -111,14 +111,15 @@ function MatchRow({ match, index }: { match: MatchResult; index: number }) {
   };
 
   return (
-    <tr className="border-b hover:bg-muted/50">
+    <tr className={cn("border-b hover:bg-muted/50", !included && "opacity-50")}>
+      <td className="p-3"><Checkbox aria-label={`Include ${match.teamName}`} checked={included} disabled={disabled} onCheckedChange={value => onInclude(value === true)} /></td>
       <td className="p-3 text-sm text-muted-foreground">{index + 1}</td>
       <td className="p-3">
-        <div className="font-medium">{match.teamName}</div>
+        <Link className="font-medium hover:underline" href={`/staff/teams/${match.teamId}`}>{match.teamName}</Link>
       </td>
       <td className="p-3">
         <div>
-          <div className="font-medium">{match.briefTitle}</div>
+          <Link className="font-medium hover:underline" href={`/staff/briefs/${match.briefId}`}>{match.briefTitle}</Link>
           <div className="text-xs text-muted-foreground">
             {match.organizationName}
           </div>
@@ -130,15 +131,17 @@ function MatchRow({ match, index }: { match: MatchResult; index: number }) {
           <span className="font-bold">{match.score}</span>
           <div className="text-xs text-muted-foreground">
             R:{match.scoreBreakdown.rankingScore} V:
-            {match.scoreBreakdown.verticalScore} S:{match.scoreBreakdown.skillScore}
+            {match.scoreBreakdown.verticalScore} S:{match.scoreBreakdown.skillScore} I:{match.scoreBreakdown.interestScore ?? 0}
           </div>
         </div>
       </td>
       <td className="p-3">
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
+          {(match.interestOverlap || 0) > 0 && <Badge variant="outline" className="text-xs">{match.interestOverlap} interests</Badge>}
+          {match.score === 0 && <Badge variant="outline" className="text-xs text-amber-600">No recorded fit</Badge>}
           {match.verticalMatch && (
             <Badge variant="outline" className="text-xs bg-purple-50">
-              Vertical
+              Sector
             </Badge>
           )}
           {match.skillOverlap > 0 && (
@@ -158,16 +161,10 @@ function MatchingContent() {
   useEffect(() => { const requested = new URLSearchParams(window.location.search).get("cohortId"); if (!selectedCohortId && (requested || globalCohortId)) setSelectedCohortId(requested || globalCohortId || ""); }, [globalCohortId, selectedCohortId]);
   const [showConfigDialog, setShowConfigDialog] = useState(false);
   const [showFinalizeDialog, setShowFinalizeDialog] = useState(false);
-  const [config, setConfig] = useState<MatchingConfig>({
-    firstChoiceWeight: 1.0,
-    secondChoiceWeight: 0.8,
-    thirdChoiceWeight: 0.6,
-    fourthChoiceWeight: 0.4,
-    fifthChoiceWeight: 0.2,
-    verticalWeight: 0.5,
-    skillOverlapWeight: 0.3,
-    balanceDistribution: true,
-  });
+  const [finalization, setFinalization] = useState<{ assignedCount: number; errors: string[] } | null>(null);
+  useEffect(() => { setFinalization(null); setShowFinalizeDialog(false); }, [selectedCohortId]);
+  const [config, setConfig] = useState<MatchingConfig>({ ...DEFAULT_BRIEF_ASSIGNMENT_CONFIG });
+  const [excludedTeamIds, setExcludedTeamIds] = useState<string[]>([]);
 
   const { data: cohortsData } = useCohorts({ limit: 100 });
   const cohorts = cohortsData?.data || [];
@@ -176,6 +173,18 @@ function MatchingContent() {
   const capacityQuery = useBriefCapacities(selectedCohortId);
   const statusQuery = useTeamMatchStatus(selectedCohortId);
   const { data: preview } = previewQuery;
+  const restoredPreviewId = useRef<string | null>(null);
+  useEffect(() => {
+    if (restoredPreviewId.current !== (preview?.previewId || null)) {
+      setExcludedTeamIds([]);
+      setShowFinalizeDialog(false);
+      if (preview) setConfig({ ...DEFAULT_BRIEF_ASSIGNMENT_CONFIG, ...preview.configUsed });
+    }
+    restoredPreviewId.current = preview?.previewId || null;
+  }, [preview]);
+  const settingsChanged = !!preview && !sameBriefAssignmentConfig(config, { ...DEFAULT_BRIEF_ASSIGNMENT_CONFIG, ...preview.configUsed });
+  const selectedMatchCount = preview?.matches.filter(match => !excludedTeamIds.includes(match.teamId)).length || 0;
+  const selectedFirstChoices = preview?.matches.filter(match => !excludedTeamIds.includes(match.teamId) && match.rankPosition === 1).length || 0;
   const { data: briefCapacities } = capacityQuery;
   const { data: teamStatus } = statusQuery;
   const assignmentQueries = [previewQuery, capacityQuery, statusQuery];
@@ -190,6 +199,7 @@ function MatchingContent() {
     if (!selectedCohortId || assignmentLoading || assignmentError) return;
 
     try {
+      setFinalization(null);
       await runMatchingMutation.mutateAsync({
         cohortId: selectedCohortId,
         dto: { config },
@@ -201,13 +211,14 @@ function MatchingContent() {
   };
 
   const handleFinalize = async () => {
-    if (!selectedCohortId || !preview || assignmentLoading || assignmentError) return;
+    if (!selectedCohortId || !preview || !selectedMatchCount || settingsChanged || assignmentLoading || assignmentError) return;
 
     try {
       const result = await finalizeMutation.mutateAsync({
         cohortId: selectedCohortId,
-        dto: {},
+        dto: { previewId: preview.previewId, excludeTeamIds: excludedTeamIds },
       });
+      setFinalization(result);
 
       if (result.errors.length > 0) {
         toast.warning(
@@ -229,9 +240,9 @@ function MatchingContent() {
   };
 
   const eligibleTeams =
-    teamStatus?.filter((t) => !t.currentBriefId && t.briefPreference !== "own" && t.memberCount >= 3 && t.memberCount <= 5).length || 0;
+    teamStatus?.filter((t) => t.eligibleForAssignment ?? (!t.currentBriefId && t.briefPreference !== "own" && t.memberCount >= 3 && t.memberCount <= 5)).length || 0;
   const teamsWithPrefs =
-    teamStatus?.filter((t) => t.hasPreferences && !t.currentBriefId && t.briefPreference !== "own" && t.memberCount >= 3 && t.memberCount <= 5).length || 0;
+    teamStatus?.filter((t) => t.hasPreferences && (t.eligibleForAssignment ?? (!t.currentBriefId && t.briefPreference !== "own" && t.memberCount >= 3 && t.memberCount <= 5))).length || 0;
   const availableBriefs =
     briefCapacities?.filter((b) => b.availableSlots > 0).length || 0;
 
@@ -266,6 +277,12 @@ function MatchingContent() {
           </Select>
         </div>
 
+        {finalization && <div role={finalization.errors.length ? "alert" : "status"} className="space-y-2 rounded-lg border bg-card p-4 text-sm">
+          <p className="font-medium">Assigned {finalization.assignedCount} team{finalization.assignedCount === 1 ? "" : "s"}{finalization.errors.length ? `; ${finalization.errors.length} assignment(s) need attention` : " successfully"}.</p>
+          {finalization.errors.length > 0 && <><p>Review the details below, correct the affected records and run a fresh preview.</p>
+            <ul className="max-h-60 list-disc space-y-1 overflow-y-auto pl-5">{finalization.errors.map((error, index) => <li key={index}>{error}</li>)}</ul></>}
+        </div>}
+
         {!selectedCohortId ? (
           <div className="rounded-lg border bg-card p-12 text-center">
             <Shuffle className="mx-auto h-12 w-12 text-muted-foreground/50" />
@@ -281,6 +298,10 @@ function MatchingContent() {
               <Button variant="outline" disabled={assignmentLoading} onClick={() => { void Promise.all(assignmentQueries.map(query => query.refetch())); }}><RefreshCw className="mr-2 h-4 w-4" />Retry assignment data</Button>
             </div>}
             {assignmentLoading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading brief assignment data…</p>}
+            <p className="text-sm text-muted-foreground">Builder confirmation does not block assignment. Preview and review matches based on rankings, sectors, interests and skills.</p>
+            {settingsChanged && <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Assignment settings changed. Run a new preview before finalizing.</div>}
+            {!!preview?.unmatchedReasons?.length && <details className="rounded-lg border bg-card p-4 text-sm"><summary className="cursor-pointer font-medium">Why {preview.unmatchedReasons.length} team(s) remain unassigned</summary><ul className="mt-3 max-h-60 list-disc space-y-2 overflow-y-auto pl-5">{preview.unmatchedReasons.map(item => <li key={item.teamId}><Link href={`/staff/teams/${item.teamId}`} className="font-medium hover:underline">{item.teamName}</Link>: {item.reason}</li>)}</ul></details>}
+            <p className="text-xs text-muted-foreground">Current settings: {config.allowUnrankedAssignments ? "unranked alternatives allowed" : "ranked briefs only"} · {config.requireSectorMatch ? "sector alignment required" : "sector alignment weighted"} · minimum fit {config.minimumMatchScore || 0}/100 · {config.balanceDistribution ? "distribution balanced on equal fit" : "distribution balancing off"}.</p>
             {/* Pre-run Stats */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
@@ -346,7 +367,7 @@ function MatchingContent() {
                     onClick={() => setShowFinalizeDialog(true)}
                     variant="default"
                     className="bg-green-600 hover:bg-green-700"
-                    disabled={finalizeMutation.isPending || runMatchingMutation.isPending || clearPreviewMutation.isPending || assignmentLoading || !!assignmentError || !preview}
+                    disabled={!selectedMatchCount || settingsChanged || finalizeMutation.isPending || runMatchingMutation.isPending || clearPreviewMutation.isPending || assignmentLoading || !!assignmentError || !preview}
                   >
                     {finalizeMutation.isPending ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -444,13 +465,14 @@ function MatchingContent() {
                 <div className="rounded-lg border bg-card overflow-hidden">
                   <div className="p-4 border-b">
                     <h3 className="font-semibold">
-                      Match Preview ({preview.matches.length} assignments)
+                      Match Preview ({selectedMatchCount} selected of {preview.matches.length} assignments)
                     </h3>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full">
                       <thead className="bg-muted/50">
                         <tr>
+                          <th className="p-3 w-12"><Checkbox aria-label="Include all proposed assignments" checked={selectedMatchCount === preview.matches.length ? true : selectedMatchCount > 0 ? "indeterminate" : false} disabled={finalizeMutation.isPending} onCheckedChange={checked => setExcludedTeamIds(checked === true ? [] : preview.matches.map(match => match.teamId))} /></th>
                           <th className="text-left p-3 text-sm font-medium w-12">
                             #
                           </th>
@@ -477,6 +499,8 @@ function MatchingContent() {
                             key={match.teamId}
                             match={match}
                             index={index}
+                            included={!excludedTeamIds.includes(match.teamId)} disabled={finalizeMutation.isPending}
+                            onInclude={included => setExcludedTeamIds(ids => included ? ids.filter(id => id !== match.teamId) : [...new Set([...ids, match.teamId])])}
                           />
                         ))}
                       </tbody>
@@ -489,108 +513,7 @@ function MatchingContent() {
         )}
       </div>
 
-      {/* Config Dialog */}
-      <Dialog open={showConfigDialog} onOpenChange={setShowConfigDialog}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Matching Configuration</DialogTitle>
-            <DialogDescription>
-              Adjust weights for the matching algorithm
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-6 py-4">
-            <div className="space-y-4">
-              <h4 className="font-medium text-sm">Ranking Weights</h4>
-              {[
-                { key: "firstChoiceWeight", label: "1st Choice" },
-                { key: "secondChoiceWeight", label: "2nd Choice" },
-                { key: "thirdChoiceWeight", label: "3rd Choice" },
-                { key: "fourthChoiceWeight", label: "4th Choice" },
-                { key: "fifthChoiceWeight", label: "5th Choice" },
-              ].map(({ key, label }) => (
-                <div key={key} className="flex items-center justify-between">
-                  <Label className="text-sm">{label}</Label>
-                  <div className="flex items-center gap-2 w-48">
-                    <Slider
-                      value={[config[key as keyof MatchingConfig] as number]}
-                      onValueChange={([value]) =>
-                        setConfig((c) => ({ ...c, [key]: value }))
-                      }
-                      max={1}
-                      step={0.1}
-                      className="flex-1"
-                    />
-                    <span className="text-sm w-8 text-right">
-                      {config[key as keyof MatchingConfig]}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="space-y-4">
-              <h4 className="font-medium text-sm">Other Factors</h4>
-              <div className="flex items-center justify-between">
-                <Label className="text-sm">Vertical Match</Label>
-                <div className="flex items-center gap-2 w-48">
-                  <Slider
-                    value={[config.verticalWeight || 0.5]}
-                    onValueChange={([value]) =>
-                      setConfig((c) => ({ ...c, verticalWeight: value }))
-                    }
-                    max={1}
-                    step={0.1}
-                    className="flex-1"
-                  />
-                  <span className="text-sm w-8 text-right">
-                    {config.verticalWeight}
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center justify-between">
-                <Label className="text-sm">Skill Overlap</Label>
-                <div className="flex items-center gap-2 w-48">
-                  <Slider
-                    value={[config.skillOverlapWeight || 0.3]}
-                    onValueChange={([value]) =>
-                      setConfig((c) => ({ ...c, skillOverlapWeight: value }))
-                    }
-                    max={1}
-                    step={0.1}
-                    className="flex-1"
-                  />
-                  <span className="text-sm w-8 text-right">
-                    {config.skillOverlapWeight}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <div>
-                <Label className="text-sm">Balance Distribution</Label>
-                <p className="text-xs text-muted-foreground">
-                  Spread teams across briefs evenly
-                </p>
-              </div>
-              <Switch
-                checked={config.balanceDistribution}
-                onCheckedChange={(checked) =>
-                  setConfig((c) => ({ ...c, balanceDistribution: checked }))
-                }
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowConfigDialog(false)}>
-              Cancel
-            </Button>
-            <Button onClick={() => setShowConfigDialog(false)}>
-              Save Configuration
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BriefAssignmentConfiguration open={showConfigDialog} onOpenChange={setShowConfigDialog} config={config} onSave={setConfig} />
 
       {/* Finalize Dialog */}
       <Dialog open={showFinalizeDialog} onOpenChange={setShowFinalizeDialog}>
@@ -598,7 +521,7 @@ function MatchingContent() {
           <DialogHeader>
             <DialogTitle>Finalize Matching</DialogTitle>
             <DialogDescription>
-              This will assign briefs to {preview?.statistics?.matchedTeams || 0}{" "}
+              This will assign briefs to {selectedMatchCount}{" "}
               teams. This action can be reversed by staff manually.
             </DialogDescription>
           </DialogHeader>
@@ -607,19 +530,19 @@ function MatchingContent() {
               <div className="flex justify-between text-sm">
                 <span>Teams to assign:</span>
                 <span className="font-medium">
-                  {preview?.statistics?.matchedTeams}
+                  {selectedMatchCount}
                 </span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>First choice matches:</span>
                 <span className="font-medium">
-                  {preview?.statistics?.firstChoicePercentage}%
+                  {selectedMatchCount ? Math.round(selectedFirstChoices / selectedMatchCount * 100) : 0}%
                 </span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>Unmatched teams:</span>
                 <span className="font-medium">
-                  {preview?.statistics?.unmatchedTeams}
+                  {(preview?.statistics?.unmatchedTeams || 0) + excludedTeamIds.length}
                 </span>
               </div>
             </div>
@@ -633,7 +556,7 @@ function MatchingContent() {
             </Button>
             <Button
               onClick={handleFinalize}
-              disabled={finalizeMutation.isPending || runMatchingMutation.isPending || clearPreviewMutation.isPending || assignmentLoading || !!assignmentError || !preview}
+              disabled={!selectedMatchCount || settingsChanged || finalizeMutation.isPending || runMatchingMutation.isPending || clearPreviewMutation.isPending || assignmentLoading || !!assignmentError || !preview}
               className="bg-green-600 hover:bg-green-700"
             >
               {finalizeMutation.isPending ? (
