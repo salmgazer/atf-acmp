@@ -73,6 +73,24 @@ test("six steps use completion events, with no evaluation-stage participant subm
   expect(state.writes).toEqual([]);
 });
 
+test("the dashboard roadmap and completed problem stage link directly to the assigned brief", async ({ page, context }) => {
+  const state = await setup(page, context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/participant/dashboard');
+  const roadmap = page.getByRole('region', { name: 'Programme roadmap', exact: true });
+  const problem = roadmap.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Choose a problem', exact: true }) });
+  await expect(problem).toHaveAttribute('data-state', 'completed');
+  await expect(problem.getByRole('link', { name: 'Community clinic problem' })).toHaveAttribute('href', `/participant/briefs/${briefId}`);
+  await problem.getByRole('link', { name: 'Community clinic problem' }).click();
+  await expect(page.getByRole('heading', { name: 'Community clinic problem', exact: true })).toBeVisible();
+  await page.goto('/participant/submissions');
+  const stage = page.locator('section').filter({ has: page.getByRole('heading', { name: '2. Choose a problem', exact: true }) });
+  await expect(stage.getByRole('link', { name: 'Community clinic problem' })).toHaveAttribute('href', `/participant/briefs/${briefId}`);
+  await stage.getByRole('link', { name: 'Community clinic problem' }).click();
+  await expect(page.getByRole('heading', { name: 'Community clinic problem', exact: true })).toBeVisible();
+  expect(state.writes).toEqual([]);
+});
+
 test("membership is required and a non-submission step has no form even at a direct URL", async ({ page, context }) => {
   await setup(page, context, { noTeam: true }); await page.goto("/participant/submissions");
   await expect(page.getByRole("link", { name: "Go to teams" })).toBeVisible();

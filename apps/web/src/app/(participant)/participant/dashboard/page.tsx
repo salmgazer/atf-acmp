@@ -323,7 +323,7 @@ function DashboardContent() {
                 <FileText className="h-5 w-5 text-green-600 dark:text-green-400" />
               </div>
               <div className="mt-3 font-medium">Our Brief</div>
-              <div className="text-xs text-muted-foreground line-clamp-1">{team.brief.title}</div>
+              <div className="break-words text-xs text-muted-foreground">{team.brief.title}</div>
               {team.brief.organization?.name && (
                 <div className="text-xs text-muted-foreground/70 line-clamp-1">{team.brief.organization.name}</div>
               )}

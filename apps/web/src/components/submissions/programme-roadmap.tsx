@@ -6,6 +6,7 @@ import { CheckCircle, ChevronRight, Clock, Lock } from "lucide-react";
 import type { TeamWorkflowProgress } from "@/lib/api/hooks/use-team-workflow";
 import { formatUtcDeadline } from "@/lib/utc-deadline";
 import { cn } from "@/lib/utils";
+import { AssignedBriefLink } from "@/components/briefs/assigned-brief-card";
 
 type WorkflowStep = TeamWorkflowProgress["steps"][number];
 
@@ -30,7 +31,7 @@ export function workflowStepState(step: WorkflowStep) {
 
 function stepHref(step: WorkflowStep, progress: TeamWorkflowProgress) {
   if (step.key === "team") return "/participant/team";
-  if (step.key === "problem") return progress.team?.briefPreference === "own" ? "/participant/briefs/own" : "/participant/briefs";
+  if (step.key === "problem") return progress.team?.briefId ? `/participant/briefs/${progress.team.briefId}` : progress.team?.briefPreference === "own" ? "/participant/briefs/own" : "/participant/briefs";
   if ((step.key === "proposal" || step.key === "warmup" || step.key === "build") && step.stageId) return `/participant/submissions/${step.stageId}`;
   return "/participant/submissions";
 }
@@ -56,7 +57,8 @@ export function ProgrammeRoadmap({ progress }: { progress: TeamWorkflowProgress 
           <h3 className="text-sm font-semibold">{step.name}</h3>
           <span className="text-xs font-medium">{state.label}</span>
           <StageCountdown timing={step.timing} deadline={step.deadline} completed={step.completed} />
-          {state.locked ? <p className="text-xs leading-relaxed">{state.explanation}</p> : <Link href={stepHref(step, progress)} className="mt-auto inline-flex items-center gap-1 pt-1 text-sm font-medium text-primary hover:underline">{step.completed || step.key === "evaluation" ? "View stage" : "Continue"}<ChevronRight aria-hidden="true" className="h-4 w-4" /></Link>}
+          {state.locked && <p className="text-xs leading-relaxed">{state.explanation}</p>}
+          {step.key === "problem" && progress.team?.briefId ? <div className="mt-auto space-y-1 pt-1"><p className="text-xs">Assigned brief</p><AssignedBriefLink briefId={progress.team.briefId} title={progress.team.briefTitle} /></div> : !state.locked && <Link href={stepHref(step, progress)} className="mt-auto inline-flex items-center gap-1 pt-1 text-sm font-medium text-primary hover:underline">{step.completed || step.key === "evaluation" ? "View stage" : "Continue"}<ChevronRight aria-hidden="true" className="h-4 w-4" /></Link>}
         </li>;
       })}
     </ol>
