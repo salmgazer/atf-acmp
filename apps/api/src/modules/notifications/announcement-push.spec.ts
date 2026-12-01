@@ -14,9 +14,9 @@ describe("Durable announcement push delivery", () => {
     push = { isConfigured: () => true, sendToExternalUserIds: jest.fn().mockResolvedValue({ success: true, recipients: 1 }) };
     service = new NotificationsService(repo, prefs, {} as any, {} as any, push);
   });
-  it("pushes independently when in-app messages are disabled and uses a stable provider idempotency key", async () => {
+  it.each([NotificationType.ANNOUNCEMENT, NotificationType.BRIEF_SELECTED])("pushes %s independently when in-app messages are disabled with a stable provider key", async type => {
     prefs.findOne.mockResolvedValue({ inAppEnabled: false, pushEnabled: true });
-    expect(await service.deliverQueuedPush(id, dto)).toBe("sent");
+    expect(await service.deliverQueuedPush(id, { ...dto, type })).toBe("sent");
     expect(push.sendToExternalUserIds).toHaveBeenCalledWith([`participant:${dto.recipientId}`], expect.objectContaining({ idempotencyKey: id, url: dto.actionUrl }));
   });
   it("does not resend successful notifications and respects disabled push", async () => {

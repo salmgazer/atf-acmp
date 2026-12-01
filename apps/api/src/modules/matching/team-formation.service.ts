@@ -1,3 +1,4 @@
+import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
 import { AuditLog, AuditAction } from "@/database/entities/audit-log.entity";
 import { availableTeamName, teamNameKey, validateTeamName, saveAutomaticallyNamedTeam } from "@/common/services/team-names";
 import { DEFAULT_FORMATION_SETTINGS, builderCoverage, countsAsFormationBuilder, formationBuilderStatus, type FormationSettings, type TeamBuilderPolicy } from "@acmp/shared";
@@ -273,6 +274,7 @@ export class TeamFormationService {
       const country = briefCountry(brief);
       if (!isBriefCountryAllowed(brief, members.map(member => member.country))) throw new BadRequestException("The problem country must match a country where a team member lives");
       await this.teamRepository.update(team.id, { briefId: brief.id, problemChosenAt: new Date(), competitionCountry: country, challengeStartedAt: null, status: TeamStatus.FORMING });
+      await enqueueBriefAssignmentNotices(this.teamRepository.manager, [team.id]);
       briefsAssigned++;
     }
     const plans = preview.proposedTeams.map(team => ({ ids: team.participantIds.filter(id => !excluded.has(id) && !manualIds.has(id)), name: team.suggestedName, generatedName: true, lead: team.leadParticipantId, coLead: team.coLeadParticipantId, briefId: team.assignedBriefId }));
@@ -813,6 +815,7 @@ export class TeamFormationService {
       { status: ParticipantStatus.ASSIGNED },
     );
 
+    if (briefId) await enqueueBriefAssignmentNotices(this.teamRepository.manager, [savedTeam.id]);
     return savedTeam;
   }
 

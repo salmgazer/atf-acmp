@@ -1,3 +1,4 @@
+import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
 import { isPoolBrief } from "@/common/services/team-workflow";
 import { briefCountry, confirmedTeamCountries, isBriefCountryAllowed } from "@/common/services/brief-country-access";
 import { TeamBriefPreference } from "@acmp/shared";
@@ -822,5 +823,6 @@ export class MatchingService {
 
     // Update brief teams count
     await this.briefRepository.update(briefId, { teamsCount: currentCount + 1 });
+    await enqueueBriefAssignmentNotices(this.teamRepository.manager, [teamId]);
   }
 }

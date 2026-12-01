@@ -1,3 +1,4 @@
+import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
 import { builderRequirementForTeam } from "@acmp/shared";
 import { validateTeamName } from "@/common/services/team-names";
 import { assertProposalPassed, isPoolBrief } from "@/common/services/team-workflow";
@@ -986,6 +987,7 @@ export class TeamsService {
       await this.updateBriefTeamsCount(briefId);
     }
 
+    await enqueueBriefAssignmentNotices(this.teamRepository.manager, [id]);
     return this.findOne(id);
   }
 

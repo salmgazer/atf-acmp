@@ -445,7 +445,7 @@ export class NotificationsService {
         url: notification.actionUrl,
         priority: notification.priority,
         type: notification.type,
-        ...(notification.type === NotificationType.ANNOUNCEMENT ? { idempotencyKey: notification.id } : {}),
+        ...([NotificationType.ANNOUNCEMENT, NotificationType.BRIEF_SELECTED].includes(notification.type) ? { idempotencyKey: notification.id } : {}),
       }
     );
 

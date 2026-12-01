@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
+import { BriefAssignmentNotifications } from "@/components/teams/brief-assignment-notifications";
 import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
@@ -302,6 +303,7 @@ function MatchingContent() {
             {settingsChanged && <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Assignment settings changed. Run a new preview before finalizing.</div>}
             {!!preview?.unmatchedReasons?.length && <details className="rounded-lg border bg-card p-4 text-sm"><summary className="cursor-pointer font-medium">Why {preview.unmatchedReasons.length} team(s) remain unassigned</summary><ul className="mt-3 max-h-60 list-disc space-y-2 overflow-y-auto pl-5">{preview.unmatchedReasons.map(item => <li key={item.teamId}><Link href={`/staff/teams/${item.teamId}`} className="font-medium hover:underline">{item.teamName}</Link>: {item.reason}</li>)}</ul></details>}
             <p className="text-xs text-muted-foreground">Current settings: {config.allowUnrankedAssignments ? "unranked alternatives allowed" : "ranked briefs only"} · {config.requireSectorMatch ? "sector alignment required" : "sector alignment weighted"} · minimum fit {config.minimumMatchScore || 0}/100 · {config.balanceDistribution ? "distribution balanced on equal fit" : "distribution balancing off"}.</p>
+            <BriefAssignmentNotifications key={selectedCohortId} cohortId={selectedCohortId} />
             {/* Pre-run Stats */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
