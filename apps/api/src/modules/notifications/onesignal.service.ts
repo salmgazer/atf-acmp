@@ -6,6 +6,7 @@ import {
 } from "@/database/entities/notification.entity";
 
 export interface OneSignalNotificationPayload {
+  idempotencyKey?: string;
   title: string;
   body: string;
   data?: Record<string, any>;
@@ -142,6 +143,7 @@ export class OneSignalService {
       const requestBody = {
         app_id: this.appId,
         include_external_user_ids: externalUserIds,
+        ...(payload.idempotencyKey ? { idempotency_key: payload.idempotencyKey } : {}),
         headings: { en: payload.title },
         contents: { en: payload.body },
         data: {
