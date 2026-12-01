@@ -1,5 +1,5 @@
 import { StrictBoolean } from "@/common/decorators/query-value.decorator";
-import { IsUUID, IsOptional, IsNumber, Min, Max, IsBoolean, IsArray, ValidateNested } from "class-validator";
+import { IsUUID, IsOptional, IsNumber, IsInt, IsIn, Min, Max, IsBoolean, IsArray, ArrayUnique, ArrayMaxSize, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
@@ -7,6 +7,20 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
  * Configuration options for the matching algorithm
  */
 export class MatchingConfigDto {
+  @IsOptional() @IsNumber() @Min(0) @Max(1)
+  interestOverlapWeight?: number = 0.15;
+
+  @IsOptional() @IsBoolean() @StrictBoolean()
+  allowUnrankedAssignments?: boolean = true;
+
+  @IsOptional() @IsBoolean() @StrictBoolean()
+  requireSectorMatch?: boolean = false;
+
+  @IsOptional() @IsInt() @Min(0) @Max(100)
+  minimumMatchScore?: number = 0;
+
+  @IsOptional() @IsIn(["all", "ranked", "unranked"])
+  teamSelection?: "all" | "ranked" | "unranked" = "all";
   @ApiPropertyOptional({
     description: "Weight for first choice brief ranking (0-1)",
     default: 1.0,
@@ -87,11 +101,12 @@ export class MatchingConfigDto {
   balanceDistribution?: boolean = true;
 
   @ApiPropertyOptional({
-    description: "Maximum teams per brief (override brief.maxTeams)",
+    description: "Optional teams-per-brief ceiling; cannot increase a brief's configured capacity",
   })
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(10000)
   maxTeamsPerBrief?: number;
 }
 
@@ -132,12 +147,17 @@ export class ManualAssignmentDto {
 }
 
 export class FinalizeMatchingDto {
+  @ApiProperty({ description: "The exact preview reviewed by staff" })
+  @IsUUID("4")
+  previewId: string;
   @ApiPropertyOptional({
     description: "Override with manual assignments",
     type: [ManualAssignmentDto],
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(5000)
+  @ArrayUnique((assignment: ManualAssignmentDto) => assignment.teamId)
   @ValidateNested({ each: true })
   @Type(() => ManualAssignmentDto)
   overrides?: ManualAssignmentDto[];
@@ -148,6 +168,8 @@ export class FinalizeMatchingDto {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(5000)
+  @ArrayUnique()
   @IsUUID("4", { each: true })
   excludeTeamIds?: string[];
 }
@@ -260,6 +282,13 @@ export class MatchingStatsDto {
  */
 export class MatchingPreviewDto {
   @ApiProperty()
+  unmatchedReasons: { teamId: string; teamName: string; reason: string }[];
+  @ApiProperty()
+  previewId: string;
+
+  @ApiProperty()
+  policyVersion: string;
+  @ApiProperty()
   cohortId: string;
 
   @ApiProperty()
@@ -319,6 +348,10 @@ export class BriefCapacityDto {
  * Team matching status
  */
 export class TeamMatchStatusDto {
+  @ApiProperty()
+  eligibleForAssignment: boolean;
+  @ApiPropertyOptional()
+  exclusionReason?: string;
   @ApiProperty({ enum: ["partner", "own"] })
   briefPreference: string;
   @ApiProperty()

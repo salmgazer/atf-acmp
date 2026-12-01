@@ -6,6 +6,11 @@ import { api } from "@/lib/api/client";
 
 // Types
 export interface MatchingConfig {
+  interestOverlapWeight?: number;
+  allowUnrankedAssignments?: boolean;
+  requireSectorMatch?: boolean;
+  minimumMatchScore?: number;
+  teamSelection?: "all" | "ranked" | "unranked";
   firstChoiceWeight?: number;
   secondChoiceWeight?: number;
   thirdChoiceWeight?: number;
@@ -29,6 +34,7 @@ export interface ManualAssignment {
 }
 
 export interface FinalizeMatchingDto {
+  previewId: string;
   overrides?: ManualAssignment[];
   excludeTeamIds?: string[];
 }
@@ -44,10 +50,12 @@ export interface MatchResult {
     rankingScore: number;
     verticalScore: number;
     skillScore: number;
+    interestScore?: number;
   };
   rankPosition: number | null;
   verticalMatch: boolean;
   skillOverlap: number;
+  interestOverlap?: number;
 }
 
 export interface MatchingStats {
@@ -65,6 +73,9 @@ export interface MatchingStats {
 }
 
 export interface MatchingPreview {
+  unmatchedReasons?: { teamId: string; teamName: string; reason: string }[];
+  previewId: string;
+  policyVersion: string;
   cohortId: string;
   cohortName: string;
   generatedAt: string;
@@ -87,6 +98,8 @@ export interface BriefCapacity {
 }
 
 export interface TeamMatchStatus {
+  eligibleForAssignment?: boolean;
+  exclusionReason?: string;
   briefPreference?: "partner" | "own";
   teamId: string;
   teamName: string;
@@ -104,7 +117,7 @@ function matchingPreviewResponse(result: MatchingPreview | null | undefined | ""
   if (result == null || result === "") return null;
   const stats = result.statistics;
   const counts: (keyof MatchingStats)[] = ["totalTeams", "matchedTeams", "unmatchedTeams", "averageScore", "firstChoicePercentage", "topThreePercentage", "matchedToRankedBrief"];
-  if (result.cohortId !== cohortId || !stats || counts.some(key => !Number.isFinite(stats[key])) ||
+  if (result.cohortId !== cohortId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.previewId) || result.policyVersion !== "brief-assignment-v2" || !stats || counts.some(key => !Number.isFinite(stats[key])) ||
       typeof result.generatedAt !== "string" || !Number.isFinite(Date.parse(result.generatedAt)) ||
       !Array.isArray(result.matches) || result.matches.some(match => !match || !match.scoreBreakdown) ||
       !Array.isArray(result.unmatchedTeamIds) || !Array.isArray(result.warnings)) {
@@ -194,10 +207,10 @@ export function useFinalizeMatching() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ cohortId, dto }: { cohortId: string; dto?: FinalizeMatchingDto }) => {
+    mutationFn: async ({ cohortId, dto }: { cohortId: string; dto: FinalizeMatchingDto }) => {
       const result = await api.post<{ assignedCount: number; errors: string[] }>(
         `/admin/cohorts/${cohortId}/matching/finalize`,
-        dto || {}
+        dto
       );
       return { ...result, cohortId };
     },
@@ -210,6 +223,11 @@ export function useFinalizeMatching() {
         queryKey: matchingKeys.teamStatus(data.cohortId),
       });
       queryClient.invalidateQueries({ queryKey: ["teams"] });
+    },
+    onError: (_error, variables) => {
+      queryClient.invalidateQueries({ queryKey: matchingKeys.preview(variables.cohortId) });
+      queryClient.invalidateQueries({ queryKey: matchingKeys.briefCapacities(variables.cohortId) });
+      queryClient.invalidateQueries({ queryKey: matchingKeys.teamStatus(variables.cohortId) });
     },
   });
 }
