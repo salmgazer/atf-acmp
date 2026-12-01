@@ -6,12 +6,14 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from "typeorm";
 import { Cohort } from "./cohort.entity";
 import { User } from "./user.entity";
 
 export enum AnnouncementAudience {
   ALL = "all",
+  PARTICIPANT = "participant",
   VERTICAL = "vertical",
   TEAM = "team",
   ORGANIZATION = "organization",
@@ -26,6 +28,7 @@ export enum AnnouncementStatus {
 }
 
 @Entity("announcements")
+@Index("announcement_schedule_due", { synchronize: false })
 export class Announcement {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -72,8 +75,8 @@ export class Announcement {
   @JoinColumn({ name: "cohortId" })
   cohort: Cohort;
 
-  @Column("uuid")
-  createdById: string;
+  @Column("uuid", { nullable: true })
+  createdById: string | null;
 
   @ManyToOne(() => User, { onDelete: "SET NULL" })
   @JoinColumn({ name: "createdById" })

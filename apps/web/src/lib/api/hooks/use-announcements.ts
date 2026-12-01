@@ -6,10 +6,11 @@ import { toast } from "sonner";
 
 // ============ Types ============
 
-export type AnnouncementAudience = "all" | "vertical" | "team" | "organization" | "mentor";
+export type AnnouncementAudience = "all" | "participant" | "vertical" | "team" | "organization" | "mentor";
 export type AnnouncementStatus = "draft" | "scheduled" | "published" | "archived";
 
 export interface Announcement {
+  isRead?: boolean;
   id: string;
   title: string;
   content: string;
@@ -21,10 +22,10 @@ export interface Announcement {
   isPinned: boolean;
   readCount: number;
   cohortId: string;
-  createdById: string;
+  createdById: string | null;
   createdBy?: {
     id: string;
-    email: string;
+    email?: string;
     firstName?: string;
     lastName?: string;
   };
@@ -38,7 +39,7 @@ export interface CreateAnnouncementDto {
   audience?: AnnouncementAudience;
   audienceValue?: string[];
   cohortId: string;
-  scheduledAt?: string;
+  scheduledAt?: string | null;
   isPinned?: boolean;
   publishImmediately?: boolean;
 }
@@ -48,7 +49,7 @@ export interface UpdateAnnouncementDto {
   content?: string;
   audience?: AnnouncementAudience;
   audienceValue?: string[];
-  scheduledAt?: string;
+  scheduledAt?: string | null;
   isPinned?: boolean;
   status?: AnnouncementStatus;
 }
@@ -178,61 +179,39 @@ export function useDeleteAnnouncement() {
   });
 }
 
-// ============ Participant/Org/Mentor Hooks ============
+export interface AnnouncementAudiencePreview { total: number; participants: number; mentors: number; organizations: number }
 
-export function useParticipantAnnouncements(cohortId?: string, limit = 20, offset = 0) {
-  return useQuery({
-    queryKey: announcementKeys.participant(cohortId),
-    queryFn: async () => {
-      const searchParams = new URLSearchParams();
-      if (cohortId) searchParams.set("cohortId", cohortId);
-      searchParams.set("limit", limit.toString());
-      searchParams.set("offset", offset.toString());
-
-      return api.get<{
-        data: Announcement[];
-        meta: { total: number; limit: number; offset: number };
-      }>(`/announcements/participant?${searchParams.toString()}`);
-    },
-  });
+export function useAnnouncementAudienceOptions(cohortId: string) {
+  return useQuery({ queryKey: [...announcementKeys.all, "audience-options", cohortId], enabled: !!cohortId,
+    queryFn: () => api.get<{ teams: { id: string; name: string }[]; verticals: { id: string; name: string }[] }>(`/admin/announcements/audience-options?cohortId=${cohortId}`) });
 }
 
-export function usePartnerAnnouncements(cohortId?: string, limit = 20, offset = 0) {
-  return useQuery({
-    queryKey: announcementKeys.organization(cohortId),
-    queryFn: async () => {
-      const searchParams = new URLSearchParams();
-      if (cohortId) searchParams.set("cohortId", cohortId);
-      searchParams.set("limit", limit.toString());
-      searchParams.set("offset", offset.toString());
-
-      return api.get<{
-        data: Announcement[];
-        meta: { total: number; limit: number; offset: number };
-      }>(`/announcements/organization?${searchParams.toString()}`);
-    },
-  });
+export function usePreviewAnnouncement() {
+  return useMutation({ mutationFn: (dto: CreateAnnouncementDto) => api.post<AnnouncementAudiencePreview>("/admin/announcements/preview", dto) });
 }
 
-export function useMentorAnnouncements(cohortId?: string, limit = 20, offset = 0) {
-  return useQuery({
-    queryKey: announcementKeys.mentor(cohortId),
-    queryFn: async () => {
-      const searchParams = new URLSearchParams();
-      if (cohortId) searchParams.set("cohortId", cohortId);
-      searchParams.set("limit", limit.toString());
-      searchParams.set("offset", offset.toString());
-
-      return api.get<{
-        data: Announcement[];
-        meta: { total: number; limit: number; offset: number };
-      }>(`/announcements/mentor?${searchParams.toString()}`);
-    },
-  });
+export function useOfficialAnnouncements(portal: "participant" | "mentor" | "organization", limit = 20, offset = 0) {
+  return useQuery({ queryKey: [...announcementKeys.all, "feed", portal, limit, offset],
+    queryFn: () => api.get<{ data: Announcement[]; meta: { total: number; limit: number; offset: number } }>(`/announcements/${portal}?limit=${limit}&offset=${offset}`),
+    refetchInterval: 30000 });
 }
 
+export function useOfficialAnnouncement(id: string | null) {
+  return useQuery({ queryKey: [...announcementKeys.all, "published", id], enabled: !!id,
+    queryFn: () => api.get<Announcement>(`/announcements/${id}`), retry: false, refetchInterval: 30000 });
+}
+
+export function useParticipantAnnouncements(_cohortId?: string, limit = 20, offset = 0) {
+  return useOfficialAnnouncements("participant", limit, offset);
+}
+export function usePartnerAnnouncements(_cohortId?: string, limit = 20, offset = 0) {
+  return useOfficialAnnouncements("organization", limit, offset);
+}
+export function useMentorAnnouncements(_cohortId?: string, limit = 20, offset = 0) {
+  return useOfficialAnnouncements("mentor", limit, offset);
+}
 export function useMarkAnnouncementRead() {
-  return useMutation({
-    mutationFn: (id: string) => api.post(`/announcements/${id}/read`),
-  });
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (id: string) => api.post(`/announcements/${id}/read`),
+    onSuccess: () => client.invalidateQueries({ queryKey: announcementKeys.all }) });
 }

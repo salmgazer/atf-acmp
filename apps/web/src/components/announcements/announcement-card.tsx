@@ -17,6 +17,7 @@ const audienceConfig: Record<
   AnnouncementAudience,
   { label: string; icon: typeof Users }
 > = {
+  participant: { label: "Participants", icon: Users },
   all: { label: "Everyone", icon: Users },
   vertical: { label: "Vertical", icon: Users },
   team: { label: "Team", icon: Users },

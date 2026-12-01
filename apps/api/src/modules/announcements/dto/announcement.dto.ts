@@ -9,6 +9,9 @@ import {
   IsBoolean,
   IsDateString,
   MinLength,
+  MaxLength,
+  ArrayMaxSize,
+  ArrayUnique,
 } from "class-validator";
 import { Type } from "class-transformer";
 import {
@@ -19,10 +22,12 @@ import {
 export class CreateAnnouncementDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(200)
   title: string;
 
   @IsString()
   @MinLength(1)
+  @MaxLength(30000)
   content: string;
 
   @IsEnum(AnnouncementAudience)
@@ -30,6 +35,8 @@ export class CreateAnnouncementDto {
   audience?: AnnouncementAudience;
 
   @IsArray()
+  @ArrayMaxSize(500)
+  @ArrayUnique()
   @IsUUID("4", { each: true })
   @IsOptional()
   audienceValue?: string[];
@@ -55,11 +62,13 @@ export class CreateAnnouncementDto {
 export class UpdateAnnouncementDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(200)
   @IsOptional()
   title?: string;
 
   @IsString()
   @MinLength(1)
+  @MaxLength(30000)
   @IsOptional()
   content?: string;
 
@@ -68,13 +77,15 @@ export class UpdateAnnouncementDto {
   audience?: AnnouncementAudience;
 
   @IsArray()
+  @ArrayMaxSize(500)
+  @ArrayUnique()
   @IsUUID("4", { each: true })
   @IsOptional()
   audienceValue?: string[];
 
   @IsDateString()
   @IsOptional()
-  scheduledAt?: string;
+  scheduledAt?: string | null;
 
   @IsBoolean()
   @StrictBoolean()
