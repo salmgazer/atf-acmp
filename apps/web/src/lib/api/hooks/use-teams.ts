@@ -417,6 +417,7 @@ export function useUpdateTeamBriefPreference() {
       cache.invalidateQueries({ queryKey: teamKeys.all });
       cache.invalidateQueries({ queryKey: ["matching"] });
       cache.invalidateQueries({ queryKey: ["team-formation"] });
+      cache.invalidateQueries({ queryKey: ["team-workflow"] });
       toast.success("Team brief preference updated");
     },
   });
@@ -453,6 +454,29 @@ export function useUnassignBrief() {
     onError: (error: Error) => {
       toast.error(error.message || "Failed to unassign brief");
     },
+  });
+}
+
+export interface TeamBriefRejections {
+  assignedBriefId: string | null;
+  isTeamLead: boolean;
+  canReject: boolean;
+  unavailableReason: string | null;
+  items: Array<{ id: string; briefId: string; briefTitle: string; rejectedBy: string | null; rejectedByName: string; reason: string; createdAt: string }>;
+}
+
+export function useTeamBriefRejections(teamId?: string) {
+  return useQuery({ queryKey: [...teamKeys.all, 'brief-rejections', teamId], enabled: !!teamId,
+    queryFn: () => api.get<TeamBriefRejections>(`/teams/${teamId}/brief-rejections`) });
+}
+
+export function useRejectAssignedBrief() {
+  const cache = useQueryClient();
+  const refresh = () => Promise.all([teamKeys.all, ['briefs'], ['team-workflow'], ['submissions'], ['stages'], ['matching'], ['team-formation']].map(queryKey => cache.invalidateQueries({ queryKey })));
+  return useMutation({
+    mutationFn: ({ teamId, briefId, reason }: { teamId: string; briefId: string; reason: string }) => api.post<Team>(`/teams/${teamId}/reject-brief`, { briefId, reason }),
+    onSuccess: async () => { await refresh(); toast.success('Brief rejected. Your team can rank alternatives or choose to create its own brief.'); },
+    onError: async () => { await refresh(); },
   });
 }
 

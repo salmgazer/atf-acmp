@@ -50,7 +50,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     cache.get.mockResolvedValue([briefs[4]]);
     for (const member of members) {
       expect(ids(await service.findApproved(cohort.id, undefined, undefined, member.id))).toEqual(ids(briefs.slice(0, 4)));
-      expect(await participantBriefScope(db.manager, member.id)).toEqual({ cohortId: cohort.id, countries: expect.arrayContaining(["Ghana", "Nigeria", "Kenya", "South Africa"]) });
+      expect(await participantBriefScope(db.manager, member.id)).toEqual({ cohortId: cohort.id, teamId: team.id, countries: expect.arrayContaining(["Ghana", "Nigeria", "Kenya", "South Africa"]) });
     }
     expect(cache.get).not.toHaveBeenCalled(); expect(cache.set).not.toHaveBeenCalled();
   });

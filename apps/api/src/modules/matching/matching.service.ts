@@ -1,4 +1,5 @@
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
+import { assertBriefNotRejected, rejectedBriefsForTeams } from "@/common/services/brief-rejections";
 import { isPoolBrief } from "@/common/services/team-workflow";
 import { briefCountry, confirmedTeamCountries, isBriefCountryAllowed } from "@/common/services/brief-country-access";
 import { TeamBriefPreference } from "@acmp/shared";
@@ -36,6 +37,7 @@ import {
 
 interface TeamWithPreferences {
   team: Team;
+  rejectedBriefIds?: string[];
   briefRankings: string[];
   verticalPreferences: string[];
   sectorPreferences: string[];
@@ -175,10 +177,12 @@ export class MatchingService {
         ...teamsWithPrefs.filter(data => unmatchedTeamIds.includes(data.team.id)).map(data => {
           const countries = confirmedTeamCountries(data.team.members, cohortId);
           const countryBriefs = briefsWithCapacity.filter(item => isBriefCountryAllowed(item.brief, countries));
-          const available = countryBriefs.filter(item => item.availableSlots > 0);
+          const notRejected = countryBriefs.filter(item => !data.rejectedBriefIds?.includes(item.brief.id));
+          const available = notRejected.filter(item => item.availableSlots > 0);
           const ranked = available.filter(item => config.allowUnrankedAssignments || data.briefRankings.includes(item.brief.id));
           const sector = ranked.filter(item => !config.requireSectorMatch || this.calculateMatchScore(data, item.brief, config).verticalMatch);
           const reason = !countryBriefs.length ? "No approved brief matches a confirmed member's country"
+            : !notRejected.length ? "The team has rejected all available briefs in its countries; review alternatives or choose the own-brief route"
             : !available.length ? "All briefs in the team's countries are at capacity"
             : !ranked.length ? "No available brief is ranked by the team; unranked alternatives are disabled"
             : !sector.length ? "No available brief matches the required sector alignment"
@@ -192,7 +196,7 @@ export class MatchingService {
     };
 
     const stored: StoredMatchingPreview = { ...preview,
-      teamSignatures: Object.fromEntries(teamsWithPrefs.map(data => [data.team.id, this.teamSignature(data.team, data.preferenceRows || [])])),
+      teamSignatures: Object.fromEntries(teamsWithPrefs.map(data => [data.team.id, this.teamSignature(data.team, data.preferenceRows || [], data.rejectedBriefIds)])),
       briefSignatures: Object.fromEntries(briefs.map(brief => [brief.id, this.briefSignature(brief)])),
     };
     await this.previewStore.set("matching:" + cohortId, stored, 30 * 60 * 1000);
@@ -433,14 +437,16 @@ export class MatchingService {
   }
 
   private async prepareTeamsWithPreferences(teams: Team[], briefs: Brief[]): Promise<TeamWithPreferences[]> {
+    const rejections = await rejectedBriefsForTeams(this.teamRepository.manager, teams.map(team => team.id));
     const ids = teams.flatMap(team => team.members.filter(member => member.status === "confirmed" && member.participant).map(member => member.participantId));
     const rows = ids.length ? await this.preferenceRepository.find({ where: { participantId: In(ids) } }) : [];
     return Promise.all(teams.map(async team => {
       const members = new Set(team.members.filter(member => member.status === "confirmed").map(member => member.participantId));
       const preferenceRows = rows.filter(row => members.has(row.participantId));
       const countries = confirmedTeamCountries(team.members, team.cohortId);
-      const allowed = new Set(briefs.filter(brief => isBriefCountryAllowed(brief, countries)).map(brief => brief.id));
-      return { team, preferenceRows, ...await this.getTeamAggregatedPreferences(team, preferenceRows, allowed) };
+      const rejectedBriefIds = rejections.get(team.id) || [];
+      const allowed = new Set(briefs.filter(brief => !rejectedBriefIds.includes(brief.id) && isBriefCountryAllowed(brief, countries)).map(brief => brief.id));
+      return { team, preferenceRows, rejectedBriefIds, ...await this.getTeamAggregatedPreferences(team, preferenceRows, allowed) };
     }));
   }
 
@@ -564,6 +570,7 @@ export class MatchingService {
     for (const teamData of teams) {
       for (const briefData of briefs) {
         if (briefData.availableSlots > 0) {
+          if (teamData.rejectedBriefIds?.includes(briefData.brief.id)) continue;
           if (!isBriefCountryAllowed(briefData.brief, confirmedTeamCountries(teamData.team.members, teamData.team.cohortId))) continue;
           const candidate = this.calculateMatchScore(
             teamData,
@@ -731,7 +738,7 @@ export class MatchingService {
     });
   }
 
-  private teamSignature(team: Team, preferences: ParticipantPreference[]): string {
+  private teamSignature(team: Team, preferences: ParticipantPreference[], rejectedBriefIds: string[] = []): string {
     const members = team.members.filter(member => member.status === "confirmed").map(member => ({
       id: member.participantId, country: member.participant?.country, cohortId: member.participant?.cohortId,
       status: member.participant?.status, optedOut: !!member.participant?.programmeOptedOut,
@@ -741,7 +748,7 @@ export class MatchingService {
       first: preference.firstChoiceSector, backup: preference.backupSector,
       vertical1: preference.verticalId1, vertical2: preference.verticalId2,
     })).sort((a, b) => a.id.localeCompare(b.id));
-    return createHash("sha256").update(JSON.stringify({ cohort: team.cohortId, status: team.status, preference: team.briefPreference, brief: team.briefId || null, members, answers })).digest("hex");
+    return createHash("sha256").update(JSON.stringify({ cohort: team.cohortId, status: team.status, preference: team.briefPreference, brief: team.briefId || null, members, answers, rejectedBriefIds: [...rejectedBriefIds].sort() })).digest("hex");
   }
 
   private briefSignature(brief: Brief): string {
@@ -771,13 +778,16 @@ export class MatchingService {
       throw new NotFoundException(`Team ${teamId} not found`);
     }
 
+    await assertBriefNotRejected(this.teamRepository.manager, teamId, briefId);
+
     const cohort = team.cohort || await this.cohortRepository.findOne({ where: { id: team.cohortId } });
     if (!cohort || cohort.status !== "active") throw new BadRequestException("Brief assignment requires an active cohort");
     const issue = assignmentTeamIssue(team, cohort);
     if (issue) throw new BadRequestException(issue);
     if (expectedSignature) {
       const rows = await this.preferenceRepository.find({ where: { participantId: In(team.members.filter(member => member.status === "confirmed").map(member => member.participantId)) } });
-      if (this.teamSignature(team, rows) !== expectedSignature) throw new BadRequestException("Team membership or matching answers changed after preview; run a fresh preview");
+      const rejected = (await rejectedBriefsForTeams(this.teamRepository.manager, [teamId])).get(teamId) || [];
+      if (this.teamSignature(team, rows, rejected) !== expectedSignature) throw new BadRequestException("Team membership, matching answers or rejected briefs changed after preview; run a fresh preview");
     }
     if (cohortId && team.cohortId !== cohortId) throw new BadRequestException("Team does not belong to the selected cohort");
     if (![TeamStatus.FORMING, TeamStatus.ACTIVE].includes(team.status)) throw new BadRequestException("Team is no longer eligible for brief assignment");

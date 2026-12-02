@@ -40,7 +40,7 @@ export async function participantBriefScope(manager: EntityManager, participantI
   }) : [];
   const countries = membership ? confirmedTeamCountries(members, participant.cohortId)
     : [normalizeTeamCountry(participant.country)].filter(Boolean);
-  return { cohortId: participant.cohortId, countries };
+  return { cohortId: participant.cohortId, countries, teamId: membership?.teamId || null };
 }
 
 export const BRIEF_COUNTRY_SQL = "LOWER(BTRIM(COALESCE(NULLIF(BTRIM(brief.problem_country), ''), organization.country)))";

@@ -1,6 +1,9 @@
 "use client";
 
 import { BriefEvents } from "@/components/briefs/brief-events";
+import { RejectAssignedBrief } from "@/components/briefs/reject-assigned-brief";
+import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
+import { useMyTeam } from "@/lib/api/hooks/use-teams";
 
 import { SafeHtml } from "@/components/ui/safe-html";
 
@@ -23,6 +26,8 @@ import {
 } from "lucide-react";
 
 function BriefDetailContent({ id }: { id: string }) {
+  const { data: participant } = useCurrentParticipant();
+  const { data: team } = useMyTeam(participant?.id || "");
   const router = useRouter();
   const { data: brief, isLoading, error } = useBrief(id);
 
@@ -149,6 +154,7 @@ function BriefDetailContent({ id }: { id: string }) {
           )}
         </div>
 
+        {team?.briefId === id && <RejectAssignedBrief key={id} teamId={team.id} briefId={id} title={brief.title} />}
         <BriefEvents briefId={id} />
 
         {/* Description */}
