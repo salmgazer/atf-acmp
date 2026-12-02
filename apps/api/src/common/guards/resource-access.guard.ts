@@ -143,6 +143,7 @@ export class ResourceAccessGuard implements CanActivate {
         return true;
       }
       if (route === ":id/brief-preference" && user.role !== "participant") return this.deny();
+      if (route === ":id/reject-brief" && user.role !== "participant") return this.deny();
       if (route === ":id/join-request" && user.role !== "participant") return this.deny();
       if (staff) staffOnly();
       else if (user.role === "participant") {
@@ -162,7 +163,7 @@ export class ResourceAccessGuard implements CanActivate {
           const member = await teamId();
           if (!params.id || member.teamId !== params.id || route.startsWith("admin/")) return this.deny();
           if (!read) {
-            if (route === ":id/brief-preference" && member.role !== "lead") return this.deny();
+            if ([":id/brief-preference", ":id/reject-brief"].includes(route) && member.role !== "lead") return this.deny();
             // Participant departures must use the member route, which enforces
             // the sole-lead rule and cleans up roster/chat access atomically.
             if (req.method === "DELETE" && route === ":id") return this.deny();

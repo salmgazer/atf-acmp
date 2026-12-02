@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useBrief } from "@/lib/api/hooks/use-briefs";
 import { normalizeTeamCountry } from "@acmp/shared";
+import { RejectAssignedBrief } from "./reject-assigned-brief";
 
 export function AssignedBriefLink({ briefId, title }: { briefId: string; title?: string }) {
   return <Link href={`/participant/briefs/${briefId}`} className="inline-flex items-start gap-2 break-words text-sm font-medium text-primary underline underline-offset-4">
@@ -13,7 +14,7 @@ export function AssignedBriefLink({ briefId, title }: { briefId: string; title?:
   </Link>;
 }
 
-export function AssignedBriefCard({ briefId, title }: { briefId: string; title?: string }) {
+export function AssignedBriefCard({ teamId, briefId, title }: { teamId: string; briefId: string; title?: string }) {
   const { data: brief, isLoading, isError, refetch } = useBrief(briefId);
   const country = normalizeTeamCountry(brief?.problemCountry?.trim() || brief?.organization?.country);
 
@@ -30,6 +31,6 @@ export function AssignedBriefCard({ briefId, title }: { briefId: string; title?:
     </div>
     {isLoading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Loading brief details…</p>}
     {isError && <p role="alert" className="text-sm">Could not load the brief summary. <button type="button" onClick={() => refetch()} className="underline underline-offset-4">Retry</button> or open the brief below.</p>}
-    <Button asChild><Link href={`/participant/briefs/${briefId}`}>View assigned brief<ArrowRight aria-hidden="true" className="ml-2 h-4 w-4" /></Link></Button>
+    <div className="flex flex-wrap items-center gap-3"><Button asChild><Link href={`/participant/briefs/${briefId}`}>View assigned brief<ArrowRight aria-hidden="true" className="ml-2 h-4 w-4" /></Link></Button><RejectAssignedBrief key={briefId} teamId={teamId} briefId={briefId} title={brief?.title || title} /></div>
   </section>;
 }
