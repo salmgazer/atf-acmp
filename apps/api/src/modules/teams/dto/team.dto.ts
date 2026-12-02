@@ -29,6 +29,12 @@ import {
 
 // ============ Query DTOs ============
 
+export class RejectAssignedBriefDto {
+  @IsUUID() briefId: string;
+  @Transform(({ value }) => typeof value === "string" ? value.trim() : value)
+  @IsString() @MinLength(10) @MaxLength(2000) reason: string;
+}
+
 export class TeamQueryDto {
   @IsOptional() @IsString() group?: string;
   @IsOptional() @IsBoolean() @StrictBoolean() ungrouped?: boolean;
