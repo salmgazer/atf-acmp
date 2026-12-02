@@ -101,6 +101,7 @@ export class BriefsService {
     const skip = (page - 1) * limit;
 
     const where: any = {};
+    if (scope?.teamId) where.id = Raw(alias => `NOT EXISTS (SELECT 1 FROM team_brief_rejections r WHERE r.team_id=:rejectionTeamId AND r.brief_id=${alias})`, { rejectionTeamId: scope.teamId });
 
 
     if (query.cohortId) {
@@ -200,6 +201,7 @@ export class BriefsService {
       .andWhere("(brief.source = 'partner' OR brief.share_with_teams = true)");
 
     if (scope) {
+      if (scope.teamId) queryBuilder.andWhere("NOT EXISTS (SELECT 1 FROM team_brief_rejections r WHERE r.team_id=:rejectionTeamId AND r.brief_id=brief.id)", { rejectionTeamId: scope.teamId });
       const values = [...new Set(scope.countries.flatMap(countryValues))];
       queryBuilder.andWhere(values.length ? `${BRIEF_COUNTRY_SQL} IN (:...memberCountryValues)` : "1=0", { memberCountryValues: values });
     }
@@ -625,6 +627,7 @@ export class BriefsService {
     if (source) countsQuery.andWhere("brief.source = :source", { source });
     if (poolOnly) countsQuery.andWhere("brief.status = 'approved' AND (brief.source = 'partner' OR brief.share_with_teams = true)");
     if (scope) {
+      if (scope.teamId) countsQuery.andWhere("NOT EXISTS (SELECT 1 FROM team_brief_rejections r WHERE r.team_id=:rejectionTeamId AND r.brief_id=brief.id)", { rejectionTeamId: scope.teamId });
       const values = [...new Set(scope.countries.flatMap(countryValues))];
       countsQuery.leftJoin("brief.organization", "organization")
         .andWhere("brief.status = :visibleStatus", { visibleStatus: BriefStatus.APPROVED })

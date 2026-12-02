@@ -1,4 +1,5 @@
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
+import { assertBriefNotRejected, rejectedBriefsForTeams } from "@/common/services/brief-rejections";
 import { AuditLog, AuditAction } from "@/database/entities/audit-log.entity";
 import { availableTeamName, teamNameKey, validateTeamName, saveAutomaticallyNamedTeam } from "@/common/services/team-names";
 import { DEFAULT_FORMATION_SETTINGS, builderCoverage, countsAsFormationBuilder, formationBuilderStatus, type FormationSettings, type TeamBuilderPolicy } from "@acmp/shared";
@@ -146,8 +147,9 @@ export class TeamFormationService {
     const approvedBriefs = config.useBriefCentricAssignment ? (await this.briefRepository.find({ where: { cohortId, status: BriefStatus.APPROVED }, relations: ["organization", "vertical"], order: { fitScore: "DESC", impactScore: "DESC", id: "ASC" } })).filter(isPoolBrief) : [];
     const actualCounts = await Promise.all(approvedBriefs.map(brief => this.teamRepository.countBy({ briefId: brief.id, status: Not(TeamStatus.DISQUALIFIED) })));
     const capacity = new Map(approvedBriefs.map((brief, index) => [brief.id, Math.max(0, brief.maxTeams - (actualCounts[index] || 0))]));
-    const matchBrief = (members: Participant[]) => {
-      const candidates = approvedBriefs.filter(brief => (capacity.get(brief.id) || 0) > 0 && isBriefCountryAllowed(brief, members.map(member => member.country)));
+    const rejectedBriefs = config.useBriefCentricAssignment ? await rejectedBriefsForTeams(this.teamRepository.manager, existing.map(team => team.id)) : new Map<string, string[]>();
+    const matchBrief = (members: Participant[], teamId?: string) => {
+      const candidates = approvedBriefs.filter(brief => !rejectedBriefs.get(teamId || "")?.includes(brief.id) && (capacity.get(brief.id) || 0) > 0 && isBriefCountryAllowed(brief, members.map(member => member.country)));
       const sectorNames: Record<string, string> = { healthcare: "health", health: "health", education: "education", agriculture: "agriculture", finance: "finance", legal: "legal", logistics: "logistics", "public service": "public_service", "mining and manufacturing": "mining_manufacturing" };
       candidates.sort((a, b) => {
         const score = (brief: Brief, backup = false) => members.filter(member => { const sector = sectorNames[brief.vertical?.name?.toLowerCase() || ""]; return !!sector && (backup ? member.preference?.backupSector : member.preference?.firstChoiceSector) === sector; }).length;
@@ -178,7 +180,7 @@ export class TeamFormationService {
     if (config.useBriefCentricAssignment) for (const team of existing.filter(t => !t.briefId && t.briefPreference !== TeamBriefPreference.OWN)) {
       const members = team.members.filter(m => m.status === TeamMemberStatus.CONFIRMED).map(m => m.participant).filter(Boolean);
       if (!members.length || members.some(person => participantTeamIssues(person, cohort).length)) continue;
-      const brief = matchBrief(members);
+      const brief = matchBrief(members, team.id);
       if (brief) proposedBriefAssignments.push({ teamId: team.id, teamName: team.name, briefId: brief.id, briefTitle: brief.title, verticalId: brief.verticalId || "", matchScore: 100, teamMemberCount: members.length, teamVerticalPreferences: [], membersWithBriefRanking: members.filter(p => p.preference?.briefRankings.includes(brief.id)).length, verticalName: brief.vertical?.name || "", compatibilityScore: 100, membersWithRanking: 0 } as ProposedBriefAssignmentDto);
     }
     const unassignedParticipantIds = [...formed.unassigned.map(p => p.id), ...excludedIds];
@@ -268,6 +270,7 @@ export class TeamFormationService {
       await this.teamRepository.findOne({ where: { id: assignment.teamId }, lock: { mode: "pessimistic_write" } });
       const { team, members } = await teamRuleContext(this.teamRepository.manager, assignment.teamId);
       if (team.briefId || team.briefPreference === TeamBriefPreference.OWN) { errors.push(`${team.name}: skipped brief assignment because a brief is already assigned or the team plans its own brief`); continue; }
+      await assertBriefNotRejected(this.teamRepository.manager, team.id, assignment.briefId);
       await this.briefRepository.findOne({ where: { id: assignment.briefId }, lock: { mode: "pessimistic_write" } });
       const brief = await this.briefRepository.findOne({ where: { id: assignment.briefId, cohortId, status: BriefStatus.APPROVED }, relations: ["organization"] });
       if (!brief || !isPoolBrief(brief) || team.cohortId !== cohortId || team.briefId) throw new BadRequestException("An existing team or brief changed since the preview; run it again");

@@ -34,6 +34,7 @@ import {
   SendInvitationDto,
   RespondInvitationDto,
   AssignBriefDto,
+  RejectAssignedBriefDto,
   DisqualifyTeamDto,
   SearchParticipantsDto,
   TeamStatisticsDto,
@@ -248,6 +249,22 @@ export class TeamsController {
   @ApiParam({ name: "id", type: "string" })
   async unassignBrief(@Param("id", ParseUUIDPipe) id: string) {
     return this.teamsService.unassignBrief(id);
+  }
+
+  @Get(":id/brief-rejections")
+  @ApiOperation({ summary: "View the team's brief rejection history and current rejection eligibility" })
+  async briefRejections(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() user: { id: string; role: string }) {
+    return this.teamsService.briefRejections(id, user.id, user.role);
+  }
+
+  @Post(":id/reject-brief")
+  @Roles(Role.PARTICIPANT)
+  @HttpCode(HttpStatus.OK)
+  @Audit({ action: AuditAction.ASSIGNMENT, entityType: "Team", getEntityId: result => result?.id,
+    getEntityName: result => result?.name, getDescription: result => `Team lead rejected the assigned brief for ${result?.name}; reason recorded in brief rejection history` })
+  @ApiOperation({ summary: "Confirmed team lead rejects the current assigned brief with a reason" })
+  async rejectBrief(@Param("id", ParseUUIDPipe) id: string, @Body() dto: RejectAssignedBriefDto, @CurrentUser() user: { id: string }) {
+    return this.teamsService.rejectAssignedBrief(id, dto.briefId, dto.reason, user.id);
   }
 
   @Post(":id/disqualify")

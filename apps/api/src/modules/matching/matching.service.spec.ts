@@ -13,7 +13,7 @@ function setup() {
   const state: any = { cohort, teams: [makeTeam('team')], briefs: [makeBrief('brief')], preferences: [] };
   const stored = new Map<string, unknown>();
   const cache = { get: jest.fn(async (key: string) => stored.get(key)), set: jest.fn(async (key: string, value: unknown) => { stored.set(key, value); }), del: jest.fn(async (key: string) => { stored.delete(key); }) };
-  const teams = { find: jest.fn(async () => state.teams), findOne: jest.fn(async ({ where }) => state.teams.find((team: any) => team.id === where.id) || null), count: jest.fn(async ({ where }) => state.teams.filter((team: any) => team.briefId === where.briefId && team.status !== TeamStatus.DISQUALIFIED).length), save: jest.fn(async (team: any) => team) };
+  const teams = { manager: { query: jest.fn(async () => []) }, find: jest.fn(async () => state.teams), findOne: jest.fn(async ({ where }) => state.teams.find((team: any) => team.id === where.id) || null), count: jest.fn(async ({ where }) => state.teams.filter((team: any) => team.briefId === where.briefId && team.status !== TeamStatus.DISQUALIFIED).length), save: jest.fn(async (team: any) => team) };
   const briefs = { find: jest.fn(async () => state.briefs), findOne: jest.fn(async ({ where }) => state.briefs.find((brief: any) => brief.id === where.id && (!where.status || brief.status === where.status)) || null), update: jest.fn(async (id: string, patch: object) => Object.assign(state.briefs.find((brief: any) => brief.id === id), patch)) };
   const cohorts = { findOne: jest.fn(async () => state.cohort) };
   const preferences = { find: jest.fn(async () => state.preferences) };

@@ -1,3 +1,4 @@
+import { rejectedBriefsForTeams } from "@/common/services/brief-rejections";
 import { applyTeamStageTiming } from "@/common/services/team-stage-timing";
 import { TeamMember, TeamMemberStatus } from "@/database/entities/team.entity";
 import { Stage } from "@/database/entities/stage.entity";
@@ -882,6 +883,7 @@ export class ParticipantsService {
       } else if (!cohort.formationOpen) throw new BadRequestException("Team formation is closed");
     }
     if (!briefRankings.length) return;
+    if (scope.teamId && (await rejectedBriefsForTeams(manager, [scope.teamId])).get(scope.teamId)?.some(id => briefRankings.includes(id))) throw new BadRequestException("Your team has rejected one of these briefs. Rank different briefs.");
     const briefs = await this.participantRepository.manager.getRepository(Brief).find({
       where: { id: In(briefRankings), cohortId: scope.cohortId, status: BriefStatus.APPROVED }, relations: ["organization"],
     });

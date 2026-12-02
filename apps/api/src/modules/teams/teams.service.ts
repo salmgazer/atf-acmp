@@ -1,4 +1,5 @@
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
+import { assertBriefNotRejected, briefRejectionIssue } from "@/common/services/brief-rejections";
 import { builderRequirementForTeam } from "@acmp/shared";
 import { validateTeamName } from "@/common/services/team-names";
 import { assertProposalPassed, isPoolBrief } from "@/common/services/team-workflow";
@@ -945,6 +946,7 @@ export class TeamsService {
   async assignBrief(id: string, briefId: string): Promise<Team> {
     await this.teamRepository.findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
     const team = await this.findOne(id);
+    await assertBriefNotRejected(this.teamRepository.manager, id, briefId);
     if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot receive a brief");
     if (team.briefPreference === TeamBriefPreference.OWN) throw new BadRequestException("This team plans to create its own brief and is excluded from partner brief assignment");
     const previousBriefId = team.briefId;
@@ -1009,6 +1011,37 @@ export class TeamsService {
     // Recalculate the brief's teamsCount
     await this.updateBriefTeamsCount(previousBriefId);
 
+    return this.findOne(id);
+  }
+
+  async briefRejections(id: string, actorId: string, actorRole: string) {
+    const team = await this.findOne(id);
+    const lead = actorRole === "participant" && team.members.some(member => member.participantId === actorId && member.role === TeamRole.LEAD && member.status === TeamMemberStatus.CONFIRMED);
+    const issue = lead ? await briefRejectionIssue(this.teamRepository.manager, team) : "Only the confirmed team lead can reject the assigned brief.";
+    const items = await this.teamRepository.manager.query(`SELECT id,brief_id AS "briefId",brief_title AS "briefTitle",rejected_by AS "rejectedBy",
+      rejected_by_name AS "rejectedByName",reason,created_at AS "createdAt" FROM team_brief_rejections WHERE team_id=$1 ORDER BY created_at DESC,id`, [id]);
+    return { assignedBriefId: team.briefId || null, isTeamLead: !!lead, canReject: !issue, unavailableReason: issue, items };
+  }
+
+  @Transactional()
+  async rejectAssignedBrief(id: string, briefId: string, reason: string, participantId: string): Promise<Team> {
+    await this.teamRepository.findOne({ where: { id }, lock: { mode: "pessimistic_write" } });
+    const team = await this.findOne(id);
+    await this.teamRepository.manager.query("SELECT id FROM team_members WHERE team_id=$1 AND participant_id=$2 FOR UPDATE", [id, participantId]);
+    const lead = await this.memberRepository.findOne({ where: { teamId: id, participantId, role: TeamRole.LEAD, status: TeamMemberStatus.CONFIRMED }, relations: ["participant"] });
+    if (!lead?.participant || lead.participant.cohortId !== team.cohortId) throw new ForbiddenException("Only the confirmed team lead can reject the assigned brief");
+    if (!team.briefId || team.briefId !== briefId) throw new ConflictException("Your team's brief assignment changed. Refresh the page before rejecting it.");
+    const note = typeof reason === "string" ? reason.trim() : "";
+    if (note.length < 10 || note.length > 2000) throw new BadRequestException("Explain why your team is rejecting the brief in 10–2000 characters");
+    await this.briefRepository.findOne({ where: { id: briefId }, lock: { mode: "pessimistic_write" } });
+    const issue = await briefRejectionIssue(this.teamRepository.manager, team);
+    if (issue) throw new BadRequestException(issue);
+    await this.teamRepository.manager.query(`INSERT INTO team_brief_rejections(team_id,brief_id,brief_title,rejected_by,rejected_by_name,reason)
+      VALUES ($1,$2,$3,$4,$5,$6)`, [id, briefId, team.brief!.title, participantId, `${lead.participant.firstName} ${lead.participant.lastName}`, note]);
+    await this.teamRepository.update(id, { briefId: null as any, problemChosenAt: null, challengeStartedAt: null, status: TeamStatus.FORMING });
+    await this.updateBriefTeamsCount(briefId);
+    // Stop undelivered notices immediately; the worker also checks the current assignment.
+    await this.teamRepository.manager.query("UPDATE brief_assignment_notices SET status='cancelled' WHERE team_id=$1 AND brief_id=$2 AND status='pending'", [id, briefId]);
     return this.findOne(id);
   }
 

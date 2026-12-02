@@ -2,6 +2,7 @@
 
 import { SafeHtml } from "@/components/ui/safe-html";
 import { AssignedBriefCard } from "@/components/briefs/assigned-brief-card";
+import { TeamBriefRejectionHistory } from "@/components/briefs/reject-assigned-brief";
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
@@ -189,7 +190,8 @@ function BriefsContent() {
           </p>
         </div>
 
-        {team?.briefId && <AssignedBriefCard key={team.briefId} briefId={team.briefId} title={team.brief?.title} />}
+        {team?.briefId && <AssignedBriefCard key={team.briefId} teamId={team.id} briefId={team.briefId} title={team.brief?.title} />}
+        {team && <TeamBriefRejectionHistory teamId={team.id} portal="participant" />}
 
         {/* Search and Filter */}
         <div className="flex gap-2">

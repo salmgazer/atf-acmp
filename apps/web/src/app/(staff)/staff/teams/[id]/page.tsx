@@ -1,4 +1,5 @@
 "use client";
+import { TeamBriefRejectionHistory } from "@/components/briefs/reject-assigned-brief";
 import { StaffTeamWorkflow } from "@/components/teams/staff-team-workflow";
 
 import { TeamEligibility } from "@/components/teams/team-eligibility";
@@ -35,6 +36,7 @@ import {
   useUpdateTeam,
   useAssignBrief,
   useUnassignBrief,
+  useTeamBriefRejections,
   useDisqualifyTeam,
   useUpdateMemberRole,
   useTeamSessions,
@@ -214,6 +216,7 @@ function TeamDetailContent({ id }: { id: string }) {
 
   const { data: team, isLoading, error } = useTeam(id);
   const { data: sessions } = useTeamSessions(id);
+  const { data: briefRejections } = useTeamBriefRejections(id);
   const { data: briefs } = useApprovedBriefs(team?.cohortId || "");
 
   const assignBriefMutation = useAssignBrief();
@@ -253,7 +256,7 @@ function TeamDetailContent({ id }: { id: string }) {
   const availableBriefs = briefs?.filter((b) => {
     const assignedCount = b.teamsCount || 0;
     const country = normalizeTeamCountry(b.problemCountry?.trim() || b.organization?.country);
-    return memberCountries.has(country.toLowerCase()) && (assignedCount < b.maxTeams || b.id === team.briefId);
+    return !briefRejections?.items?.some(item => item.briefId === b.id) && memberCountries.has(country.toLowerCase()) && (assignedCount < b.maxTeams || b.id === team.briefId);
   });
 
   const copyInviteCode = () => {
@@ -425,6 +428,8 @@ function TeamDetailContent({ id }: { id: string }) {
                 </div>
               )}
             </div>
+
+            <TeamBriefRejectionHistory teamId={team.id} portal="staff" />
 
             {/* Mentor Sessions */}
             <div className="rounded-lg border bg-card p-6">
