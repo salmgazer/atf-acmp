@@ -1,4 +1,5 @@
 "use client";
+import { TeamRecruitmentControl } from "@/components/teams/team-recruitment-control";
 import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
 
 import { TeamEligibility } from "@/components/teams/team-eligibility";
@@ -291,6 +292,8 @@ function TeamDashboard({
         )}
       </div>
 
+      <TeamRecruitmentControl team={team} isLead={isLead && currentMember?.status === "confirmed"} />
+
       {/* Assigned Brief */}
       <TeamBriefPreferenceControl team={team} isLead={isLead} />
       {team.brief ? (
@@ -332,6 +335,7 @@ function TeamDashboard({
             <h2 className="font-semibold">Pending Join Requests ({pendingMembers.length})</h2>
           </div>
           <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">Applicants and ATF suggestions remain pending until you approve them. They are not confirmed team members.</p>
             {pendingMembers.map((member) => (
               <div
                 key={member.id}
@@ -406,7 +410,7 @@ function TeamDashboard({
       <div>
         <div className="flex items-center justify-between mb-3">
           <h2 className="font-semibold">Team Members</h2>
-          {isLeadOrCoLead && !isTeamFull && (
+          {isLeadOrCoLead && !isTeamFull && team.recruitmentOpen !== false && (
             <Button size="sm" onClick={() => setShowInviteDialog(true)}>
               <Plus className="h-4 w-4 mr-1" />
               Invite
@@ -433,7 +437,7 @@ function TeamDashboard({
       </div>
 
       {/* Invite Code - Only show if team is not full */}
-      {!isTeamFull && (
+      {!isTeamFull && team.recruitmentOpen !== false && (
         <div className="rounded-lg border bg-muted/50 p-4">
           <div className="flex items-center justify-between">
             <div>

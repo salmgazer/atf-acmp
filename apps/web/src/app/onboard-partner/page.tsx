@@ -157,7 +157,7 @@ export default function OnboardPartnerPage() {
           <div className="flex items-center justify-between">
             <Image
               src="/logos/full/Full-color-logo.png"
-              alt="Africa Technology Foundation"
+              alt="African Technology Forum"
               width={180}
               height={48}
               className="h-10 w-auto dark:hidden"
@@ -165,7 +165,7 @@ export default function OnboardPartnerPage() {
             />
             <Image
               src="/logos/full/Bright-color-logo.png"
-              alt="Africa Technology Foundation"
+              alt="African Technology Forum"
               width={180}
               height={48}
               className="h-10 w-auto hidden dark:block"
@@ -230,7 +230,7 @@ export default function OnboardPartnerPage() {
       {/* Footer */}
       <footer className="border-t border-border bg-card mt-auto">
         <div className="mx-auto max-w-4xl px-4 py-6 text-center text-sm text-muted-foreground">
-          <p>Africa Technology Foundation © {new Date().getFullYear()}</p>
+          <p>African Technology Forum © {new Date().getFullYear()}</p>
         </div>
       </footer>
     </div>

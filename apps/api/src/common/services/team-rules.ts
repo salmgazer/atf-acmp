@@ -55,7 +55,10 @@ export async function assertParticipantTeamAdmission(manager: EntityManager, coh
   return participant;
 }
 export async function assertMemberAdmission(manager: EntityManager, teamId: string, participantId: string) {
+  // Serialize admission with the lead's recruitment setting and all other roster changes.
+  await manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
   const { team, members } = await teamRuleContext(manager, teamId);
+  if (team.recruitmentOpen === false) throw new BadRequestException("This team is marked complete and is closed to new members. The team lead must reopen recruitment first.");
   if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot add members");
   if (!members.some(member => member.id === participantId) && members.length >= Math.min(ATF_TEAM_MAX, team.cohort.teamSizeMax || ATF_TEAM_MAX)) throw new BadRequestException("Team has reached maximum capacity");
   return assertParticipantTeamAdmission(manager, team.cohort, participantId, members);

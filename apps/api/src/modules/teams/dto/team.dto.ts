@@ -35,6 +35,11 @@ export class RejectAssignedBriefDto {
   @IsString() @MinLength(10) @MaxLength(2000) reason: string;
 }
 
+export class UpdateTeamRecruitmentDto {
+  @Transform(({ obj, key }) => obj[key])
+  @IsBoolean() recruitmentOpen: boolean;
+}
+
 export class TeamQueryDto {
   @IsOptional() @IsString() group?: string;
   @IsOptional() @IsBoolean() @StrictBoolean() ungrouped?: boolean;

@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "AI Opportunity Brief | Africa Technology Foundation",
+  title: "AI Opportunity Brief | African Technology Forum",
   description: "Submit your partner's AI opportunity brief for the ATF AI Challenge program.",
 };
 

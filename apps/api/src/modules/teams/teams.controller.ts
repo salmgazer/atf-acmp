@@ -25,6 +25,7 @@ import {
   CreateTeamDto,
   RegisterTeamDto,
   UpdateTeamDto,
+  UpdateTeamRecruitmentDto,
   UpdateTeamBriefPreferenceDto,
   TeamQueryDto,
   PaginatedTeamsDto,
@@ -101,6 +102,8 @@ export class TeamsController {
   }
 
   @Post("join")
+  @Audit({ action: AuditAction.ASSIGNMENT, entityType: "Team", getEntityId: result => result?.id, getEntityName: result => result?.name,
+    getDescription: result => `Requested to join team: ${result?.name}` })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Join a team using invite code" })
   @ApiResponse({ status: 200, description: "Successfully joined team" })
@@ -306,6 +309,15 @@ export class TeamsController {
   @ApiOperation({ summary: "Team lead chooses a partner brief or plans their own brief" })
   async updateBriefPreference(@Param("id", ParseUUIDPipe) id: string, @Body() dto: UpdateTeamBriefPreferenceDto, @CurrentUser() user: { id: string }) {
     return this.teamsService.updateBriefPreference(id, dto.briefPreference, user.id);
+  }
+
+  @Patch(":id/recruitment")
+  @Roles(Role.PARTICIPANT)
+  @Audit({ action: AuditAction.UPDATE, entityType: "Team", getEntityId: result => result?.id, getEntityName: result => result?.name,
+    getDescription: result => result?.recruitmentOpen ? "Team lead reopened recruitment" : `Team lead marked the team complete, closed recruitment and cleared ${result?.clearedPendingRequestCount || 0} pending join requests` })
+  @ApiOperation({ summary: "Confirmed team lead opens recruitment or marks the team complete" })
+  async updateRecruitment(@Param("id", ParseUUIDPipe) id: string, @Body() dto: UpdateTeamRecruitmentDto, @CurrentUser() user: { id: string }) {
+    return this.teamsService.updateRecruitment(id, dto.recruitmentOpen, user.id);
   }
 
   @Delete(":id/join-request")
