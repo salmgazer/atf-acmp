@@ -844,6 +844,7 @@ export class TeamsService {
       .leftJoinAndSelect("member.participant", "participant")
       .leftJoinAndSelect("team.cohort", "cohort")
       .where("team.cohortId = :cohortId", { cohortId })
+      .andWhere("team.recruitmentOpen = true")
       .andWhere("team.status = :status", { status: TeamStatus.FORMING });
 
     if (search) {
@@ -893,6 +894,22 @@ export class TeamsService {
     Object.assign(team, dto);
     await this.teamRepository.save(team);
     return this.findOne(id);
+  }
+
+  @Transactional()
+  async updateRecruitment(id: string, recruitmentOpen: boolean, participantId: string): Promise<Team> {
+    if (typeof recruitmentOpen !== "boolean") throw new BadRequestException("Choose whether the team is open to new members");
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [id]);
+    const team = await this.findOne(id);
+    await this.teamRepository.manager.query("SELECT id FROM team_members WHERE team_id=$1 AND participant_id=$2 FOR UPDATE", [id, participantId]);
+    const lead = await this.memberRepository.findOneBy({ teamId: id, participantId, role: TeamRole.LEAD, status: TeamMemberStatus.CONFIRMED });
+    if (!lead) throw new ForbiddenException("Only the confirmed team lead can change recruitment");
+    if (team.cohort?.status !== "active" || team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Recruitment can be changed only for eligible teams in an active cohort");
+    // Count only requests actually deleted, including when approval/withdrawal races closure.
+    // Confirmed memberships and participants' profiles/statuses remain unchanged.
+    const cleared = recruitmentOpen ? null : await this.memberRepository.delete({ teamId: id, status: TeamMemberStatus.PENDING, deletedAt: IsNull() });
+    if (team.recruitmentOpen !== recruitmentOpen) await this.teamRepository.update(id, { recruitmentOpen });
+    return Object.assign(await this.findOne(id), { clearedPendingRequestCount: cleared?.affected || 0 });
   }
 
   @Transactional()
@@ -1222,6 +1239,7 @@ export class TeamsService {
 
   // ============ Invitations ============
 
+  @Transactional()
   async sendInvitation(teamId: string, dto: SendInvitationDto): Promise<TeamInvitation> {
     const team = await this.findOne(teamId);
 
@@ -1300,42 +1318,45 @@ export class TeamsService {
     const inviter = await this.participantRepository.findOne({
       where: { id: dto.invitedBy },
     });
-    const inviterName = inviter ? `${inviter.firstName} ${inviter.lastName}` : "Someone";
+    afterCommit(this, () => {
+      const inviterName = inviter ? `${inviter.firstName} ${inviter.lastName}` : "Someone";
 
-    this.oneSignalService.sendToExternalUserIds(
-      [`participant:${dto.participantId}`],
-      {
-        title: "Team Invitation",
-        body: `${inviterName} invited you to join "${team.name}"`,
-        data: {
-          type: "team_invitation",
-          invitationId: savedInvitation.id,
-          teamId: team.id,
-          teamName: team.name,
-        },
-        url: "/participant/team",
-      }
-    ).catch((err) => this.logger.warn(`Failed to send invitation push: ${err.message}`));
+      this.oneSignalService.sendToExternalUserIds(
+        [`participant:${dto.participantId}`],
+        {
+          title: "Team Invitation",
+          body: `${inviterName} invited you to join "${team.name}"`,
+          data: {
+            type: "team_invitation",
+            invitationId: savedInvitation.id,
+            teamId: team.id,
+            teamName: team.name,
+          },
+          url: "/participant/team",
+        }
+      ).catch((err) => this.logger.warn(`Failed to send invitation push: ${err.message}`));
 
-    // Send email to invited participant
-    this.emailService.sendTeamInvitationEmail({
-      to: participant.email,
-      invitedFirstName: participant.firstName,
-      inviterName,
-      teamName: team.name,
-      message: dto.message,
-    }).catch((err) => this.logger.warn(`Failed to send invitation email to participant: ${err.message}`));
-
-    // Send confirmation email to the inviter
-    if (inviter) {
-      const invitedName = `${participant.firstName} ${participant.lastName}`;
-      this.emailService.sendTeamInvitationConfirmation({
-        to: inviter.email,
-        inviterFirstName: inviter.firstName,
-        invitedName,
+      // Send email to invited participant
+      this.emailService.sendTeamInvitationEmail({
+        to: participant.email,
+        invitedFirstName: participant.firstName,
+        inviterName,
         teamName: team.name,
-      }).catch((err) => this.logger.warn(`Failed to send invitation confirmation email to inviter: ${err.message}`));
-    }
+        message: dto.message,
+      }).catch((err) => this.logger.warn(`Failed to send invitation email to participant: ${err.message}`));
+
+      // Send confirmation email to the inviter
+      if (inviter) {
+        const invitedName = `${participant.firstName} ${participant.lastName}`;
+        this.emailService.sendTeamInvitationConfirmation({
+          to: inviter.email,
+          inviterFirstName: inviter.firstName,
+          invitedName,
+          teamName: team.name,
+        }).catch((err) => this.logger.warn(`Failed to send invitation confirmation email to inviter: ${err.message}`));
+      }
+
+    });
 
     return savedInvitation;
   }
@@ -1648,6 +1669,7 @@ export class TeamsService {
       .select("team.id", "teamId")
       .addSelect("COUNT(*)", "count")
       .where(cohortId ? "team.cohortId = :cohortId" : "1=1", { cohortId })
+      .andWhere("member.status = :confirmedStatus", { confirmedStatus: TeamMemberStatus.CONFIRMED })
       .groupBy("team.id")
       .getRawMany();
 

@@ -1,4 +1,5 @@
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
+import { backfillCapacity } from "@/common/services/team-recruitment";
 import { assertBriefNotRejected, rejectedBriefsForTeams } from "@/common/services/brief-rejections";
 import { AuditLog, AuditAction } from "@/database/entities/audit-log.entity";
 import { availableTeamName, teamNameKey, validateTeamName, saveAutomaticallyNamedTeam } from "@/common/services/team-names";
@@ -123,10 +124,16 @@ export class TeamFormationService {
     const existing = await this.teamRepository.find({ where: { cohortId, status: TeamStatus.FORMING }, relations: ["cohort", "brief", "brief.organization", "members", "members.participant", "members.participant.preference"], order: { createdAt: "ASC", id: "ASC" } });
     const proposedBackfills: ProposedBackfillDto[] = [];
     for (const team of config.matchingScope === "new" ? [] : existing) {
+      if (team.recruitmentOpen === false) { warnings.push(`Skipped backfill for ${team.name}: the team lead marked the team complete`); continue; }
+      const capacity = backfillCapacity(team, config.teamSizeMax);
+      if (!capacity.availableSlots) {
+        if (capacity.pending) warnings.push(`Skipped backfill for ${team.name}: ${capacity.confirmed} confirmed members and ${capacity.pending} pending request${capacity.pending === 1 ? "" : "s"} already reserve all ${capacity.maximum} places`);
+        continue;
+      }
       const confirmedRows = team.members.filter(m => m.status === TeamMemberStatus.CONFIRMED);
       const confirmed = confirmedRows.map(m => m.participant).filter(Boolean);
       if (!confirmed.length || confirmed.length !== confirmedRows.length || confirmed.some(p => participantTeamIssues(p, cohort).length)) { warnings.push(`Skipped backfill for ${team.name}: existing members need an eligibility review`); continue; }
-      const slots = Math.min(config.teamSizeMax, 5) - team.members.length;
+      const slots = capacity.availableSlots;
       const selected: Participant[] = [];
       for (let slot = 0; slot < slots; slot++) {
         const current = [...confirmed, ...selected];
@@ -140,7 +147,7 @@ export class TeamFormationService {
         if (!next) break;
         selected.push(next); available = available.filter(p => p.id !== next.id);
       }
-      if (selected.length) proposedBackfills.push({ teamId: team.id, teamName: team.name, group: null, currentMemberCount: confirmed.length, targetSize: Math.min(config.teamSizeMax, 5), participantsToAdd: selected.map(p => { const source = prepared.find(person => person.participant.id === p.id)!; return { id: p.id, participantId: p.participantId, firstName: p.firstName, lastName: p.lastName, country: p.country, skills: p.skills, interests: p.interests, skillProfile: source.skillProfile }; }), briefId: team.briefId || null, verticalPreferences: [], existingCountries: [...new Set(confirmed.map(p => p.country))], addAsPending: true, skillBalanceAfter: this.calculateTeamSkillBalance(prepared.filter(p => [...confirmed, ...selected].some(person => person.id === p.participant.id))), participantIdsToAdd: selected.map(p => p.id), compatibilityScore: matchingGuideScore([...confirmed, ...selected]), introducesCrossCountry: new Set([...confirmed, ...selected].map(p => normalizeTeamCountry(p.country))).size > 1 } as ProposedBackfillDto);
+      if (selected.length) proposedBackfills.push({ teamId: team.id, teamName: team.name, group: null, currentMemberCount: confirmed.length, targetSize: capacity.maximum, participantsToAdd: selected.map(p => { const source = prepared.find(person => person.participant.id === p.id)!; return { id: p.id, participantId: p.participantId, firstName: p.firstName, lastName: p.lastName, country: p.country, skills: p.skills, interests: p.interests, skillProfile: source.skillProfile }; }), briefId: team.briefId || null, verticalPreferences: [], existingCountries: [...new Set(confirmed.map(p => p.country))], addAsPending: true, skillBalanceAfter: this.calculateTeamSkillBalance(prepared.filter(p => [...confirmed, ...selected].some(person => person.id === p.participant.id))), participantIdsToAdd: selected.map(p => p.id), compatibilityScore: matchingGuideScore([...confirmed, ...selected]), introducesCrossCountry: new Set([...confirmed, ...selected].map(p => normalizeTeamCountry(p.country))).size > 1 } as ProposedBackfillDto);
     }
     if (!rows.length) warnings.push("No eligible participants found for team formation");
     const formed = config.matchingScope === "backfill" ? { teams: [], unassigned: available } : formAtfTeams(available, config.teamSizeMax, config, config.teamSizeMin);
@@ -184,7 +191,7 @@ export class TeamFormationService {
       if (brief) proposedBriefAssignments.push({ teamId: team.id, teamName: team.name, briefId: brief.id, briefTitle: brief.title, verticalId: brief.verticalId || "", matchScore: 100, teamMemberCount: members.length, teamVerticalPreferences: [], membersWithBriefRanking: members.filter(p => p.preference?.briefRankings.includes(brief.id)).length, verticalName: brief.vertical?.name || "", compatibilityScore: 100, membersWithRanking: 0 } as ProposedBriefAssignmentDto);
     }
     const unassignedParticipantIds = [...formed.unassigned.map(p => p.id), ...excludedIds];
-    const backfillStats = { undersizedTeamCount: existing.filter(t => t.members.length < 5).length, teamsToBackfillCount: proposedBackfills.length, participantsToBackfillCount: proposedBackfills.reduce((n, b) => n + b.participantIdsToAdd.length, 0), averageBackfillCompatibility: proposedBackfills.length ? 100 : 0, teamsStillUndersizedCount: 0, pendingMemberCount: 0 };
+    const backfillStats = { undersizedTeamCount: existing.filter(t => t.recruitmentOpen !== false && backfillCapacity(t, config.teamSizeMax).availableSlots > 0).length, teamsToBackfillCount: proposedBackfills.length, participantsToBackfillCount: proposedBackfills.reduce((n, b) => n + b.participantIdsToAdd.length, 0), averageBackfillCompatibility: proposedBackfills.length ? 100 : 0, teamsStillUndersizedCount: 0, pendingMemberCount: 0 };
     const statistics = this.calculateStatistics(prepared.filter(p => !excludedIds.has(p.participant.id)), proposedTeams, unassignedParticipantIds, backfillStats);
     if (unassignedParticipantIds.length) warnings.push(`${unassignedParticipantIds.length} participants remain unassigned; review their eligibility, sectors and available builders/non-computing members.`);
     const assignedBriefs = [...proposedTeams.map(team => team.assignedBriefId).filter(Boolean), ...proposedBriefAssignments.map(assignment => assignment.briefId)];
@@ -263,7 +270,7 @@ export class TeamFormationService {
       if (!ids.length) continue;
       if (ids.some(id => used.has(id))) throw new BadRequestException("A participant appears in more than one proposed team/backfill");
       ids.forEach(id => used.add(id));
-      await this.applyBackfillToTeam(backfill.teamId, ids);
+      await this.applyBackfillToTeam(backfill.teamId, ids, config.teamSizeMax);
       backfilledParticipantIds.push(...ids); backfilledTeamCount++;
     }
     for (const assignment of preview.proposedBriefAssignments) {
@@ -828,10 +835,14 @@ export class TeamFormationService {
   private async applyBackfillToTeam(
     teamId: string,
     participantIds: string[],
+    targetMaximum = 5,
   ): Promise<void> {
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
     const { team, members: confirmed } = await teamRuleContext(this.teamRepository.manager, teamId);
+    if (team.recruitmentOpen === false) throw new BadRequestException(`${team.name} is marked complete. Run a fresh preview; closed teams cannot receive backfills.`);
     const additions: Participant[] = [];
-    if (team.members.length + participantIds.length > 5) throw new BadRequestException("Team backfill exceeds five members");
+    const capacity = backfillCapacity(team, targetMaximum);
+    if (participantIds.length > capacity.availableSlots) throw new BadRequestException(`${team.name}: confirmed members and pending requests already reserve the available places. Run a fresh preview before backfilling.`);
     for (const participantId of participantIds) {
       if (await this.teamMemberRepository.countBy({ participantId })) throw new BadRequestException("Participant already has a team membership");
       additions.push(await assertMemberAdmission(this.teamRepository.manager, teamId, participantId));

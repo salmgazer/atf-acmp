@@ -38,6 +38,7 @@ export function buildFormationReport(snapshot: FormationReportSnapshot, filters:
   const previewUsable = !!preview && preview.cohortId === cohort.id &&
     (!preview.cohortVersion || preview.cohortVersion === iso(cohort.updatedAt)) &&
     preview.deadlineVersion === cohort.teamRuleDeadlineVersion &&
+    preview.proposedBackfills.every(backfill => { const target = byTeam.get(backfill.teamId)?.[0]?.team; return !!target && !target.deletedAt && target.recruitmentOpen !== false; }) &&
     Object.entries(preview.sourceVersions || {}).every(([id, version]) => {
       const person = people.get(id);
       return !!person && JSON.stringify([iso(person.updatedAt), iso(person.preference?.updatedAt)]) === version;
