@@ -308,13 +308,14 @@ function TeamDetailContent({ id }: { id: string }) {
               <div className="flex items-center gap-4 text-sm text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Users className="h-4 w-4" />
-                  {team.members.length} members
+                  {team.members.filter(member => member.status === "confirmed").length} confirmed · {team.members.filter(member => member.status === "pending").length} pending
                 </span>
                 <span className="flex items-center gap-1">
                   <Calendar className="h-4 w-4" />
                   Created {format(new Date(team.createdAt), "MMM d, yyyy")}
                 </span>
               </div>
+              <Badge variant="outline" className="mt-2">{team.recruitmentOpen === false ? "Team complete · Recruitment closed" : "Open to new members"}</Badge>
             </div>
           </div>
           {!isDisqualified && (
@@ -555,7 +556,7 @@ function TeamDetailContent({ id }: { id: string }) {
             {/* Team Members */}
             <div className="rounded-lg border bg-card p-6">
               <h2 className="text-lg font-semibold mb-4">
-                Team Members ({team.members.length})
+                Team Members ({team.members.filter(member => member.status === "confirmed").length} confirmed · {team.members.filter(member => member.status === "pending").length} pending)
               </h2>
               <div className="space-y-3">
                 {team.members

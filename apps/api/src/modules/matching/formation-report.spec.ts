@@ -19,6 +19,13 @@ const membership = (p: Participant, status = TeamMemberStatus.PENDING, t = team,
 const run = (participants: Participant[], memberships: TeamMember[] = [], filters = {}, preview: any = null) => buildFormationReport({ cohort, participants, memberships, preview, now }, filters);
 
 describe('Formation follow-up report', () => {
+  it('does not describe a stale backfill as current after the lead closes recruitment', () => {
+    const lead = person('complete-lead', { status: ParticipantStatus.ASSIGNED }), candidate = person('candidate');
+    const closedTeam = { ...team, recruitmentOpen: false } as Team;
+    const preview = { cohortId: cohort.id, deadlineVersion: 'current', generatedAt: now, sourceVersions: {}, proposedTeams: [], proposedBackfills: [{ teamId: team.id, participantIdsToAdd: [candidate.id] }], unassignedParticipantIds: [], configUsed: {} };
+    const result = run([lead, candidate], [membership(lead, TeamMemberStatus.CONFIRMED, closedTeam, TeamRole.LEAD)], {}, preview);
+    expect(result.report.preview?.usable).toBe(false); expect(result.rows[0].reason).toBe('ready_to_match');
+  });
   it('reconciles the 536 Ready records into 473 pending approvals and 63 Full team exclusions', () => {
     const lead = person('lead', { status: ParticipantStatus.ASSIGNED });
     const pending = Array.from({ length: 473 }, (_, i) => person('pending-'+i));

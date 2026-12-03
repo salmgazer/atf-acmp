@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
   Search,
@@ -81,6 +82,8 @@ const statusTabs: { value: TeamStatus | "all"; label: string }[] = [
 ];
 
 function TeamRow({ team }: { team: Team }) {
+  const confirmedCount = team.members?.filter(member => member.status === "confirmed").length ?? team.memberCount ?? 0;
+  const pendingCount = team.members?.filter(member => member.status === "pending").length || 0;
   const config = statusConfig[team.status];
   const StatusIcon = config.icon;
 
@@ -97,13 +100,15 @@ function TeamRow({ team }: { team: Team }) {
           <p className="text-xs text-muted-foreground mt-0.5">
             Code: {team.inviteCode}
           </p>
+          {team.recruitmentOpen === false && <Badge variant="outline" className="mt-1">Team complete</Badge>}
         </div>
       </td>
       <td className="p-4">
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <Users className="h-4 w-4 text-muted-foreground" />
-          <span>{team.members?.length || 0}</span>
+          <span>{confirmedCount} confirmed</span>
         </div>
+        {pendingCount > 0 && <p className="mt-1 text-xs text-muted-foreground">{pendingCount} pending</p>}
       </td>
       <td className="p-4">
         {team.brief ? (
@@ -258,7 +263,9 @@ function TeamsContent() {
       const headers = [
         "Team Name",
         "Invite Code",
-        "Member Count",
+        "Confirmed Members",
+        "Pending Requests",
+        "Recruitment",
         "Brief",
         "Partner",
         "Mentor",
@@ -270,7 +277,9 @@ function TeamsContent() {
       const rows = allTeams.map((t) => [
         t.name,
         t.inviteCode,
-        String(t.members?.length || t.memberCount || 0),
+        String(t.members?.filter(member => member.status === "confirmed").length ?? t.memberCount ?? 0),
+        String(t.members?.filter(member => member.status === "pending").length || 0),
+        t.recruitmentOpen === false ? "Team complete" : "Open",
         t.brief?.title || "",
         t.brief?.organization?.name || "",
         t.mentor ? `${t.mentor.firstName} ${t.mentor.lastName}` : "",

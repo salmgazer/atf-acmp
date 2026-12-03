@@ -36,7 +36,7 @@ export function SuccessStep({ orgName, opportunityCount, opportunityTitles }: Su
             {mounted ? (
               <Image
                 src={logoSrc}
-                alt="Africa Technology Foundation"
+                alt="African Technology Forum"
                 width={180}
                 height={48}
                 className="h-10 w-auto"
@@ -111,7 +111,7 @@ export function SuccessStep({ orgName, opportunityCount, opportunityTitles }: Su
       {/* Footer */}
       <footer className="border-t border-border bg-card mt-auto">
         <div className="mx-auto max-w-4xl px-4 py-6 text-center text-sm text-muted-foreground">
-          <p>Africa Technology Foundation © {new Date().getFullYear()}</p>
+          <p>African Technology Forum © {new Date().getFullYear()}</p>
         </div>
       </footer>
     </div>
