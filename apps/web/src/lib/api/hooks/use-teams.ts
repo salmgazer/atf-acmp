@@ -49,6 +49,8 @@ export interface TeamMember {
 }
 
 export interface Team {
+  clearedPendingRequestCount?: number;
+  recruitmentOpen?: boolean;
   builderPolicy?: import("@acmp/shared").TeamBuilderPolicy | null;
   briefPreference?: TeamBriefPreference;
   competitionCountry?: string | null;
@@ -419,6 +421,18 @@ export function useUpdateTeamBriefPreference() {
       cache.invalidateQueries({ queryKey: ["team-formation"] });
       cache.invalidateQueries({ queryKey: ["team-workflow"] });
       toast.success("Team brief preference updated");
+    },
+  });
+}
+
+export function useUpdateTeamRecruitment() {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, recruitmentOpen }: { id: string; recruitmentOpen: boolean }) => api.patch<Team>(`/teams/${id}/recruitment`, { recruitmentOpen }),
+    onSuccess: async team => {
+      await Promise.all([teamKeys.all, ['team-formation']].map(queryKey => cache.invalidateQueries({ queryKey })));
+      const removed = team.clearedPendingRequestCount || 0;
+      toast.success(team.recruitmentOpen === false ? `Team marked complete. ${removed} pending join request${removed === 1 ? '' : 's'} removed. New requests and automatic backfills are stopped.` : 'Team recruitment reopened.');
     },
   });
 }

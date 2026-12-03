@@ -177,7 +177,7 @@ export function ReviewStep({
               I consent to the processing of this information
             </Label>
             <p className="text-sm text-muted-foreground mt-1">
-              By submitting this form, you agree that the Africa Technology Foundation may use this 
+              By submitting this form, you agree that the African Technology Forum may use this
               information to evaluate AI opportunities and contact your partner about potential 
               participation in the AI Challenge program.
             </p>
