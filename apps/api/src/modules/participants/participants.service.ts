@@ -206,6 +206,7 @@ export class ParticipantsService {
           { search: `%${query.search.toLowerCase()}%` }
         )
         .orderBy("p.createdAt", "DESC")
+        .addOrderBy("p.id", "DESC")
         .skip(skip)
         .take(limit)
         .getManyAndCount();
@@ -221,7 +222,9 @@ export class ParticipantsService {
 
     const [data, total] = await this.participantRepository.findAndCount({
       where,
-      order: { createdAt: "DESC" },
+      // Imports give many rows the same timestamp. A unique tie-breaker keeps
+      // offset pages disjoint and prevents repeated/missing CSV export rows.
+      order: { createdAt: "DESC", id: "DESC" },
       skip,
       take: limit,
     });
