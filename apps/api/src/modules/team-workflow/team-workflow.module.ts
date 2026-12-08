@@ -6,7 +6,9 @@ import { UploadModule } from "@/common/services/upload.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { TeamWorkflowService } from "./team-workflow.service";
 import { AdminTeamWorkflowController, TeamWorkflowController } from "./team-workflow.controller";
+import { StageExtensionsService } from "./stage-extensions.service";
+import { AdminStageExtensionsController, ParticipantStageExtensionsController } from "./stage-extensions.controller";
 
 @Module({ imports: [TypeOrmModule.forFeature([Team, TeamBriefDetails]), UploadModule, NotificationsModule],
-  providers: [TeamWorkflowService], controllers: [TeamWorkflowController, AdminTeamWorkflowController], exports: [TeamWorkflowService] })
+  providers: [TeamWorkflowService, StageExtensionsService], controllers: [TeamWorkflowController, AdminTeamWorkflowController, ParticipantStageExtensionsController, AdminStageExtensionsController], exports: [TeamWorkflowService] })
 export class TeamWorkflowModule {}
