@@ -20,9 +20,11 @@ import { Public } from "../common/decorators/public.decorator";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { AuthThrottle, StrictThrottle } from "../common/decorators/throttle.decorator";
 import { JwtAuthGuard } from "./guards/jwt-auth.guard";
+import { SessionTokenResponse } from "../common/decorators/session-token-response.decorator";
 
 @ApiTags("auth")
 @Controller("auth")
+@SessionTokenResponse("accessToken", "refreshToken")
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
 

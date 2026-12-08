@@ -4,10 +4,10 @@ const staffId = "view-staff", targetId = "view-participant", cohortId = "view-co
 const staffToken = "original-staff-access", viewToken = "limited-view-access";
 const date = "2026-12-01T00:00:00.000Z";
 
-async function setup(page: Page, context: BrowserContext, role = "program_manager", rejectStart = false) {
+async function setup(page: Page, context: BrowserContext, role = "program_manager", rejectStart = false, invalidView?: "missing-token" | "expired") {
   const staff = { id: staffId, role, email: "support@example.test", firstName: "Support", lastName: "Staff", mustChangePassword: false };
   const target = { id: targetId, participantId: "SYNTHETIC-VIEW", cohortId, email: "participant@example.test", firstName: "Target", lastName: "Participant", country: "Ghana", status: "active", onboardingComplete: false, mustChangePassword: true, skills: [], interests: [], builderConfirm: true, preference: {}, createdAt: date, updatedAt: date };
-  const impersonation = { viewId: "view-session", staffId, staffName: "Support Staff", expiresAt: new Date(Date.now() + 900000).toISOString() };
+  const impersonation = { viewId: "view-session", staffId, staffName: "Support Staff", expiresAt: new Date(Date.now() + (invalidView === "expired" ? -1000 : 900000)).toISOString() };
   const participantUser = { ...target, role: "participant", impersonation };
   const cohort = { id: cohortId, name: "View cohort", status: "active", countries: ["Ghana"], teamSizeMin: 3, teamSizeMax: 5 };
   const team = { id: teamId, name: "Example team", status: "forming", cohortId, cohort, inviteCode: "VIEW1234", briefPreference: "partner", recruitmentOpen: true, createdAt: date,
@@ -30,7 +30,7 @@ async function setup(page: Page, context: BrowserContext, role = "program_manage
     requests.push({ path, method, token });
     if (path.endsWith("/admin/participant-views") && method === "POST") {
       expect(token).toBe("Bearer " + staffToken); expect(req.postDataJSON()).toEqual({ participantId: targetId });
-      await route.fulfill(rejectStart ? { status: 403, json: { message: "Staff access is no longer authorized" } } : { json: { accessToken: viewToken, expiresIn: 900, user: participantUser } }); return;
+      await route.fulfill(rejectStart ? { status: 403, json: { message: "Staff access is no longer authorized" } } : { json: { ...(invalidView === "missing-token" ? {} : { accessToken: viewToken }), expiresIn: 900, user: participantUser } }); return;
     }
     if (path.endsWith("/auth/participant-view/end")) { expect(token).toBe("Bearer " + viewToken); await route.fulfill({ json: { message: "Participant view ended" } }); return; }
     if (expired && token === "Bearer " + viewToken) { await route.fulfill({ status: 401, json: { message: "Participant view expired" } }); return; }
@@ -122,6 +122,19 @@ test("a denied start leaves staff authentication and cookies unchanged", async (
   await expect(page.getByText("Staff access is no longer authorized").first()).toBeVisible();
   expect(page.url()).toContain("/staff/participants"); expect(await page.evaluate(() => localStorage.getItem("auth_token"))).toBe(staffToken);
   expect(await page.evaluate(() => sessionStorage.getItem("acmp-participant-view"))).toBeNull();
+});
+for (const invalidView of ["missing-token", "expired"] as const) test(`an invalid ${invalidView} response stays on staff without overwriting authentication`, async ({ page, context }) => {
+  const state = await setup(page, context, "program_manager", false, invalidView);
+  await page.goto("/staff/participants");
+  await page.getByRole("button", { name: "Actions for Target Participant" }).click();
+  await page.getByRole("menuitem", { name: "View as participant", exact: true }).click();
+  await expect(page.getByText("The server did not provide a valid read-only participant view. Please try again.").first()).toBeVisible();
+  expect(page.url()).toContain("/staff/participants");
+  expect(await page.evaluate(() => localStorage.getItem("auth_token"))).toBe(staffToken);
+  expect(await page.evaluate(() => sessionStorage.getItem("acmp-participant-view"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("acmp-participant-view:auth_token"))).toBeNull();
+  expect(state.requests.some(req => req.token === "Bearer undefined")).toBe(false);
+  expect(state.clientErrors).toEqual([]);
 });
 test("an expired view does not refresh or log out the original staff session", async ({ page, context }) => {
   const state = await setup(page, context); await state.open(); state.expire();

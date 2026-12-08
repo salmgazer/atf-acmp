@@ -1,4 +1,5 @@
 import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
+import { mentorAccessForTeam } from "@/common/services/mentor-access";
 import { EvaluationJob } from "@/database/entities/evaluation.entity";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -74,6 +75,7 @@ export class TeamWorkflowService {
     const activity = Math.max(timing.size ? (buildStart ? Date.parse(buildStart) : 0) : buildStage?.startDate?.getTime() || 0, Number.isFinite(lastPush) ? lastPush : 0, team.challengeStartedAt?.getTime() || 0, lastJournal?.updatedAt.getTime() || 0,
       ...submissions.filter(item => stages.find(stage => stage.id === item.stageId)?.workflowKey === "build").map(item => (item.lastSavedAt || item.updatedAt).getTime()));
     return {
+      mentorAccess: await mentorAccessForTeam(this.manager, team.id, team.cohortId),
       team: { id: team.id, name: team.name, briefId: team.briefId, briefTitle: team.brief?.title, briefPreference: team.briefPreference, registered: !!team.registeredAt, githubRepoUrl: team.githubRepoUrl },
       ownBrief: ownBrief ? { id: ownBrief.id, title: ownBrief.title, status: ownBrief.status, reviewFeedback: ownBrief.reviewFeedback } : null,
       resourcesIssuedAt: team.programmeResourcesBriefId === team.briefId ? team.programmeResourcesIssuedAt : null,
