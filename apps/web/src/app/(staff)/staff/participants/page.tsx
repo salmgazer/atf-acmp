@@ -277,16 +277,26 @@ function ParticipantsContent() {
       if (groupFilter === "ungrouped") params.set("ungrouped", "true");
       params.set("limit", "500");
       const allParticipants: Participant[] = [];
+      const participantIds = new Set<string>();
+      let expectedTotal: number | undefined;
       let exportPage = 1;
       let exportPages = 1;
       do {
         params.set("page", String(exportPage));
-        const response = await api.get<{ data: Participant[]; totalPages: number }>(`/participants?${params.toString()}`);
+        const response = await api.get<{ data: Participant[]; total: number }>(`/participants?${params.toString()}`);
+        if (!Number.isInteger(response.total) || response.total < 0) throw new Error("Could not verify the participant export. Please retry.");
+        expectedTotal ??= response.total;
+        if (response.total !== expectedTotal) throw new Error("Participants changed during the export. Please retry.");
+        for (const participant of response.data) {
+          if (!participant.id || participantIds.has(participant.id)) throw new Error("The export returned repeated participants. Please retry or contact support.");
+          participantIds.add(participant.id);
+        }
         allParticipants.push(...response.data);
-        exportPages = response.totalPages || 1;
+        exportPages = Math.max(1, Math.ceil(expectedTotal / 500));
         exportPage++;
       } while (exportPage <= exportPages);
 
+      if (allParticipants.length !== expectedTotal) throw new Error("The participant export was incomplete. Please retry.");
       if (allParticipants.length === 0) {
         toast.error("No participants to export");
         return;
