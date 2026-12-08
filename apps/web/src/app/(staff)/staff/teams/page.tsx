@@ -1,5 +1,6 @@
 "use client";
 import { ViewAsParticipant } from "@/components/participants/view-as-participant";
+import { useAdminStageExtensions } from "@/lib/api/hooks/use-stage-extensions";
 import { FormationSettingsPanel, FormationPolicySummary } from "@/components/teams/formation-settings";
 import { BUILDER_STATUS_LABELS, type FormationSettings } from "@acmp/shared";
 import { InactiveTeams } from "@/components/teams/staff-team-workflow";
@@ -190,6 +191,7 @@ function TeamsContent() {
   });
   const { data: stats } = useTeamStatistics(effectiveCohortId);
   const { data: removalRequests } = useAdminRemovalRequests(effectiveCohortId);
+  const { data: extensionRequests } = useAdminStageExtensions({ cohortId: effectiveCohortId, status: "pending", limit: 1 });
   const { data: participantStats } = useParticipantStatistics(effectiveCohortId);
   const formationReport = useFormationReport(effectiveCohortId || '', { limit: 1 }, canManage);
 
@@ -326,7 +328,7 @@ function TeamsContent() {
       <div className="space-y-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold text-foreground">Teams</h1>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h1 className="text-2xl font-semibold text-foreground">Teams</h1>{canManage && <Link href="/staff/teams/deadline-requests" className="text-sm text-primary hover:underline">Deadline requests{extensionRequests?.total ? ` (${extensionRequests.total})` : ""}</Link>}</div>
             <p className="mt-1 text-sm text-muted-foreground">Manage teams, assignments, and progress</p>
           </div>
           {canManage && <div className="flex flex-wrap items-center gap-2">

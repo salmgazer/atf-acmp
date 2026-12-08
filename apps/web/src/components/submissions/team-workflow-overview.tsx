@@ -7,6 +7,7 @@ import { ProgrammeRoadmap, workflowStepState } from "./programme-roadmap";
 import { Lock } from "lucide-react";
 import { AssignedBriefLink } from "@/components/briefs/assigned-brief-card";
 import { RejectAssignedBrief } from "@/components/briefs/reject-assigned-brief";
+import { StageExtensionControl } from "./stage-extension-control";
 export function TeamWorkflowOverview({ compact = false }: { compact?: boolean }) {
   const { data, isLoading, isError, refetch } = useTeamWorkflow();
   if (isLoading) return <p role="status">Loading your team&apos;s progress…</p>;
@@ -21,6 +22,7 @@ export function TeamWorkflowOverview({ compact = false }: { compact?: boolean })
       {step.key === "warmup" && <><p className="text-sm">Build and deploy ATF&apos;s to-do-list exercise as a web app, then submit its public URL and repository for AI evaluation.</p>{data.warmup?.result && <p className="rounded-lg bg-muted p-3 text-sm">AI feedback: {data.warmup.result.summary}</p>}{data.warmup?.rejectionReason && <p className="text-sm">Changes needed: {data.warmup.rejectionReason}</p>}{!state.locked && step.stageId && <Link href={`/participant/submissions/${step.stageId}`} className="text-sm underline">Open team warmup</Link>}</>}
       {step.key === "evaluation" && <p className="text-sm text-muted-foreground">No separate form is required. A submitted proposal and a successfully deployed warmup that passes AI evaluation unlock building. API credits and compute can then be issued by ATF.{data.proposal?.approvalNotes ? ` Feedback: ${data.proposal.approvalNotes}` : ""}</p>}
       {step.key === "build" && <><p className="text-sm text-muted-foreground">Build with mentor support, test with users and submit your MVP: existing GitHub repository, MP4 video, PowerPoint slides and accompanying documents.</p>{!state.locked && step.stageId && <Link href={`/participant/submissions/${step.stageId}`} className="text-sm underline">Open final submission</Link>}</>}
+      {data.team && step.stageId && ["problem", "proposal", "warmup", "build"].includes(step.key) && <StageExtensionControl stageId={step.stageId} stageName={step.name} />}
     </section>; })}
   </div>;
 }
