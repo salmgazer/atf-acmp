@@ -4,6 +4,8 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { apiClient } from "@/lib/api/client";
 import { refreshAccessToken } from "@/lib/auth";
+import { participantViewActive } from "@/lib/stores/participant-view-storage";
+import { readAuthItem } from "@/lib/stores/auth-session-storage";
 import {
   useAuthStore,
   getPortalFromRole,
@@ -54,7 +56,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     // Check if we have a stored token and verify it's still valid
     const verifyAuth = async () => {
-      const storedToken = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+      const storedToken = readAuthItem("auth_token");
       
       if (storedToken) {
         try {
@@ -68,6 +70,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             return;
           }
         } catch (error: any) {
+          if (participantViewActive()) { setLoading(false); return; }
           // Token verification failed - try to refresh the token
           if (error?.response?.status === 401 || error?.message?.includes("401")) {
             console.log("[AuthProvider] Access token expired, attempting refresh...");

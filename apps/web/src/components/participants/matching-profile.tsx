@@ -32,7 +32,7 @@ function CrossCountryPreference({ participantId, willing }: { participantId: str
       <select id="cross-country-preference" aria-describedby="cross-country-description" value={value} disabled={update.isPending} onChange={event => { setDraft(event.target.value); setError(""); }} className="h-11 rounded-xl border border-input bg-background px-4 text-sm sm:w-40">
         <option value="yes">Yes</option><option value="no">No</option>
       </select>
-      <Button variant="outline" disabled={update.isPending || value === saved} onClick={save}>{update.isPending ? "Saving…" : "Save cross-country preference"}</Button>
+      <Button participantWrite variant="outline" disabled={update.isPending || value === saved} onClick={save}>{update.isPending ? "Saving…" : "Save cross-country preference"}</Button>
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </div>;

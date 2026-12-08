@@ -11,7 +11,7 @@ export const DEFAULT_RATE_LIMITS: ThrottlerOptions[] = [
 ];
 // These are additional network ceilings; strict per-account limits remain unchanged.
 const NETWORK_LIMITS: Record<string, number> = { short: 30, medium: 600, long: 6000 };
-type RateRequest = Request & { user?: { id: string; role?: string } };
+type RateRequest = Request & { user?: { id: string; role?: string; impersonation?: { viewId: string; staffId: string } } };
 const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 
 class RateLimitException extends ThrottlerException {
@@ -26,6 +26,7 @@ export class RateLimitGuard extends ThrottlerGuard {
   private readonly logger = new Logger(RateLimitGuard.name);
 
   protected async getTracker(req: RateRequest): Promise<string> {
+    if (req.user?.impersonation) return `participant-view:${req.user.impersonation.staffId}:${req.user.impersonation.viewId}`;
     if (req.user?.id) return `user:${req.user.role || "account"}:${req.user.id}`;
     return `ip:${req.ip || req.socket.remoteAddress || "unknown"}`;
   }

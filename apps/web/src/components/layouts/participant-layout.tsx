@@ -75,6 +75,7 @@ const secondaryNavItems = [
 ];
 
 export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProps) {
+  const view = useAuthStore(state => state.user?.impersonation);
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -88,6 +89,7 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
   const unreadCount = (countData as any)?.data?.unread || countData?.unread || 0;
 
   const handleLogout = async () => {
+    if (view) { await signOut(); return; }
     queryClient.clear();
     await signOut();
     router.push("/participant/login");
@@ -100,8 +102,8 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
   }));
 
   return (
-    <div className="flex h-screen bg-background overflow-hidden">
-      {participant && <BuilderProfileEditor key={participant.updatedAt} participant={participant} required />}
+    <div className={cn("flex bg-background overflow-hidden", view ? "h-full" : "h-screen")}>
+      {participant && !view && <BuilderProfileEditor key={participant.updatedAt} participant={participant} required />}
       {/* Mobile overlay */}
       {mobileOpen && (
         <div

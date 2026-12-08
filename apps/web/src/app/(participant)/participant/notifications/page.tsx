@@ -1,4 +1,5 @@
 "use client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
@@ -141,6 +142,7 @@ function NotificationItem({
 }
 
 function NotificationsContent() {
+  const view = useAuthStore(state => state.user?.impersonation);
   const { data, isLoading, error } = useNotifications({ limit: 50 });
   const markAsReadMutation = useMarkAsRead();
   const markAllAsReadMutation = useMarkAllAsRead();
@@ -149,10 +151,12 @@ function NotificationsContent() {
   const unreadCount = data?.unreadCount || 0;
 
   const handleMarkAsRead = (id: string) => {
+    if (view) return;
     markAsReadMutation.mutate(id);
   };
 
   const handleMarkAllAsRead = () => {
+    if (view) return;
     markAllAsReadMutation.mutate(undefined, {
       onSuccess: () => {
         toast.success("All notifications marked as read");

@@ -74,7 +74,7 @@ export function usePushNotifications(): UsePushNotificationsReturn {
 
   // Initialize OneSignal
   useEffect(() => {
-    if (!isConfigured || !isSupported) return;
+    if (!isConfigured || !isSupported || user?.impersonation) return;
 
     let mounted = true;
 
@@ -94,11 +94,11 @@ export function usePushNotifications(): UsePushNotificationsReturn {
     return () => {
       mounted = false;
     };
-  }, [isConfigured, isSupported]);
+  }, [isConfigured, isSupported, user?.impersonation]);
 
   // Login to OneSignal when user is authenticated
   useEffect(() => {
-    if (!isInitialized || !user || !portal) return;
+    if (!isInitialized || !user || !portal || user.impersonation) return;
 
     const login = async () => {
       try {

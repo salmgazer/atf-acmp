@@ -6,6 +6,8 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuthService } from "./auth.service";
 import { SocketSessionsService } from "./socket-sessions.service";
 import { AuthController } from "./auth.controller";
+import { ParticipantViewService } from "./participant-view.service";
+import { ParticipantViewsController, EndParticipantViewController } from "./participant-view.controller";
 import { FirebaseService } from "./firebase.service";
 import { MagicLinkService } from "./magic-link.service";
 import { JwtStrategy } from "./strategies/jwt.strategy";
@@ -35,8 +37,8 @@ import { EmailModule } from "../email/email.module";
     TypeOrmModule.forFeature([User, VerificationCode, RefreshToken, Participant, TeamMember, Cohort, Organization, Mentor]),
     EmailModule,
   ],
-  controllers: [AuthController],
-  providers: [AuthService, FirebaseService, MagicLinkService, JwtStrategy, SocketSessionsService],
+  controllers: [AuthController, ParticipantViewsController, EndParticipantViewController],
+  providers: [AuthService, FirebaseService, MagicLinkService, JwtStrategy, SocketSessionsService, ParticipantViewService],
   exports: [AuthService, FirebaseService, JwtModule, JwtStrategy, SocketSessionsService],
 })
 export class AuthModule {}

@@ -1,3 +1,4 @@
+import { isParticipantView } from "@/auth/participant-view-context";
 import {
   Injectable,
   NotFoundException,
@@ -201,6 +202,7 @@ export class ResourcesService {
   }
 
   async incrementViewCount(id: string): Promise<void> {
+    if (isParticipantView()) return;
     await this.resourceRepository.increment({ id }, "viewCount", 1);
   }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -110,7 +111,8 @@ export function SubmissionForm({ stageId }: SubmissionFormProps) {
   // Note: Late submissions setting only applies to NEW submissions, not editing existing ones after deadline
   const deadline = stage ? new Date(stage.deadline) : new Date();
   const isOverdue = stage ? isPast(deadline) : false;
-  const isDisabled = isViewOnly || (isOverdue && !isRejected);
+  const view = useAuthStore(state => state.user?.impersonation);
+  const isDisabled = !!view || isViewOnly || (isOverdue && !isRejected);
 
   const {
     register,

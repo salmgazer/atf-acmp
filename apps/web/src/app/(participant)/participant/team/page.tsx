@@ -370,7 +370,7 @@ function TeamDashboard({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <ParticipantProfileButton participantId={member.participantId} name={`${member.participant.firstName} ${member.participant.lastName}`} />
-                  <Button
+                  <Button participantWrite
                     size="sm"
                     onClick={() => handleConfirmMember(member.id)}
                     disabled={confirmMutation.isPending || declineMutation.isPending}
@@ -384,7 +384,7 @@ function TeamDashboard({
                       </>
                     )}
                   </Button>
-                  <Button
+                  <Button participantWrite
                     size="sm"
                     variant="outline"
                     onClick={() => handleDeclineMember(member.id)}
@@ -821,7 +821,7 @@ function TeamSettingsDialog({
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={updateMutation.isPending || !name}>
+          <Button participantWrite onClick={handleSave} disabled={updateMutation.isPending || !name}>
             {updateMutation.isPending && (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             )}
@@ -913,7 +913,7 @@ function NoTeamView({ participantId, cohortId }: { participantId: string; cohort
             maxLength={8}
             className="font-mono uppercase tracking-wider"
           />
-          <Button
+          <Button participantWrite
             onClick={handleJoinByCode}
             disabled={formationClosed || joinMutation.isPending || inviteCode.length !== 8}
           >
@@ -1039,7 +1039,7 @@ function NoTeamView({ participantId, cohortId }: { participantId: string; cohort
             <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
               Cancel
             </Button>
-            <Button
+            <Button participantWrite
               onClick={handleCreate}
               disabled={createMutation.isPending || !teamName.trim()}
             >
@@ -1094,7 +1094,7 @@ function OpenTeamCard({
             ))}
           </div>
         </div>
-        <Button size="sm" onClick={onJoin} disabled={isJoining || spotsLeft === 0}>
+        <Button participantWrite size="sm" onClick={onJoin} disabled={isJoining || spotsLeft === 0}>
           {isJoining ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
@@ -1131,7 +1131,7 @@ function InvitationCard({ invitation }: { invitation: TeamInvitation }) {
       </div>
       <div className="flex gap-2 mt-3">
         {invitation.invitedBy && <ParticipantProfileButton participantId={invitation.invitedBy} name={`${invitation.inviter?.firstName || "Team"} ${invitation.inviter?.lastName || "lead"}`} />}
-        <Button
+        <Button participantWrite
           size="sm"
           onClick={() => acceptMutation.mutate(invitation.id)}
           disabled={acceptMutation.isPending || declineMutation.isPending}
@@ -1145,7 +1145,7 @@ function InvitationCard({ invitation }: { invitation: TeamInvitation }) {
             </>
           )}
         </Button>
-        <Button
+        <Button participantWrite
           size="sm"
           variant="outline"
           onClick={() => declineMutation.mutate(invitation.id)}
@@ -1182,7 +1182,7 @@ function PendingTeamRequest({ team, participantId }: { team: Team; participantId
         {withdraw.isError && <p role="alert" className="text-sm text-destructive">{withdraw.error.message || "Could not withdraw your request. Try again."}</p>}
         <DialogFooter>
           <Button variant="outline" disabled={withdraw.isPending} onClick={() => setConfirming(false)}>Keep request</Button>
-          <Button disabled={withdraw.isPending} onClick={() => withdraw.mutate({ teamId: team.id, participantId, pending: true })}>{withdraw.isPending ? "Withdrawing…" : "Withdraw request"}</Button>
+          <Button participantWrite disabled={withdraw.isPending} onClick={() => withdraw.mutate({ teamId: team.id, participantId, pending: true })}>{withdraw.isPending ? "Withdrawing…" : "Withdraw request"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

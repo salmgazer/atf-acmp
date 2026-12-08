@@ -1,4 +1,5 @@
 "use client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -10,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useOfficialAnnouncements, useOfficialAnnouncement, useMarkAnnouncementRead } from "@/lib/api/hooks/use-announcements";
 
 export function AnnouncementFeed({ portal }: { portal: "participant" | "mentor" | "organization" }) {
+  const view = useAuthStore(state => state.user?.impersonation);
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("id");
   const [selectedId, setSelectedId] = useState<string | null>(requestedId);
@@ -21,12 +23,12 @@ export function AnnouncementFeed({ portal }: { portal: "participant" | "mentor" 
   const markRead = read.mutate;
   useEffect(() => { setSelectedId(requestedId); }, [requestedId]);
   useEffect(() => {
-    if (detail.data && !acknowledged.current.has(detail.data.id)) {
+    if (!view && detail.data && !acknowledged.current.has(detail.data.id)) {
       const id = detail.data.id;
       acknowledged.current.add(id);
       markRead(id, { onError: () => acknowledged.current.delete(id) });
     }
-  }, [detail.data, markRead]);
+  }, [detail.data, markRead, view]);
 
   return <div className="space-y-5">
     <div><h1 className="text-2xl font-bold">Announcements</h1><p className="mt-1 text-muted-foreground">Official news and updates from ATF.</p></div>

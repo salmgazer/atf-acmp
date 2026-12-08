@@ -1,4 +1,5 @@
 "use client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 import { StageCountdown } from "./stage-countdown";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -17,6 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 
 export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" | "proposal" | "build"; stageId?: string }) {
+  const view = useAuthStore(state => state.user?.impersonation);
   const client = useQueryClient(), workflow = useTeamWorkflow(), own = useOwnTeamBrief(kind === "brief");
   const stage = useStage(stageId), existing = useMySubmissionForStage(stageId);
   const draft = useSaveDraft(), submit = useSubmitSubmission();
@@ -42,7 +44,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const closed = !!deadline && new Date(deadline).getTime() < Date.now() && !(kind === "brief" ? step?.allowLateSubmissions : stage.data?.allowLateSubmissions);
   const notYetOpen = !!(kind === "brief" ? step?.startDate : stage.data?.startDate) && new Date((kind === "brief" ? step?.startDate : stage.data?.startDate)!).getTime() > Date.now();
   const canEdit = kind === "brief" ? workflow.data.canSubmitOwnBrief : workflow.data.canEdit;
-  const readOnly = !canEdit || submitted || closed || notYetOpen;
+  const readOnly = !!view || !canEdit || submitted || closed || notYetOpen;
   const fields = kind === "brief" ? TEAM_BRIEF_FIELDS : PROPOSAL_FIELDS;
   const repositoryUrl = submitted && existing.data?.githubUrl ? existing.data.githubUrl : team.githubRepoUrl;
   async function save(final: boolean) {
