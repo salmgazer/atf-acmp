@@ -155,7 +155,7 @@ function BriefDetailContent({ id }: { id: string }) {
         </div>
 
         {team?.briefId === id && <RejectAssignedBrief key={id} teamId={team.id} briefId={id} title={brief.title} />}
-        <BriefEvents briefId={id} />
+        {brief.organizationId && <BriefEvents briefId={id} />}
 
         {/* Description */}
         <div>

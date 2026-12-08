@@ -38,9 +38,9 @@ export class BriefEventsService {
     private readonly config: ConfigService,
   ) {}
 
-  private async brief(id: string): Promise<Brief> {
+  private async brief(id: string, allowTeamBriefWithoutPartner = false): Promise<Brief> {
     const brief = await this.db.getRepository(Brief).findOne({ where: { id }, relations: ["organization"] });
-    if (!brief || !brief.organization) throw new NotFoundException("Brief not found");
+    if (!brief || (!brief.organization && !(allowTeamBriefWithoutPartner && brief.source === "team"))) throw new NotFoundException("Brief not found");
     return brief;
   }
 
@@ -99,8 +99,11 @@ export class BriefEventsService {
   }
 
   async list(briefId: string, actor: EventActor) {
-    const brief = await this.brief(briefId);
+    const brief = await this.brief(briefId, true);
     const access = await this.access(brief, actor);
+    // Team-created briefs can be shared with other teams without a partner.
+    // Partner Zoom events do not apply, and there is no partner host to resolve.
+    if (!brief.organization) return { events: [], canManage: false, canHost: false, zoomConfigured: false };
     const events = access.canView ? await this.db.getRepository(BriefEvent).find({ where: { briefId }, order: { startAt: "DESC" } }) : [];
     return { events: await Promise.all(events.map(event => this.response(event, access.canManage))), canManage: access.canManage, canHost: access.canHost, host: access.canView ? await resolveBriefHost(this.db.manager, brief) : undefined, zoomConfigured: access.canManage && this.zoom.isReady() };
   }
