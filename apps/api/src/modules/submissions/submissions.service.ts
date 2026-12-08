@@ -629,7 +629,11 @@ export class SubmissionsService {
     evaluatorId: string,
     dto: EvaluateSubmissionDto,
   ): Promise<Submission> {
-    const submission = await this.getSubmission(id);
+    let submission = await this.getSubmission(id);
+    if (submission.stage?.workflowKey === "proposal") {
+      await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
+      submission = await this.getSubmission(id);
+    }
 
     if (submission.status === SubmissionStatus.DRAFT) {
       throw new BadRequestException("Cannot evaluate a draft submission");
@@ -705,7 +709,11 @@ export class SubmissionsService {
     approverId: string,
     dto: ApproveSubmissionDto,
   ): Promise<Submission> {
-    const submission = await this.getSubmission(id);
+    let submission = await this.getSubmission(id);
+    if (submission.stage?.workflowKey === "proposal") {
+      await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
+      submission = await this.getSubmission(id);
+    }
 
     // Allow approval for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
@@ -745,7 +753,11 @@ export class SubmissionsService {
     rejecterId: string,
     dto: RejectSubmissionDto,
   ): Promise<Submission> {
-    const submission = await this.getSubmission(id);
+    let submission = await this.getSubmission(id);
+    if (submission.stage?.workflowKey === "proposal") {
+      await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
+      submission = await this.getSubmission(id);
+    }
 
     // Allow rejection for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });

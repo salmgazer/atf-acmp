@@ -856,9 +856,10 @@ const claimKeys = {
 
 // ============ Mentor Claim Hooks ============
 
-export function useBrowseMentors(params: BrowseMentorsParams = {}) {
+export function useBrowseMentors(params: BrowseMentorsParams = {}, enabled = true) {
   return useQuery({
     queryKey: claimKeys.browse(params),
+    enabled,
     queryFn: async () => {
       const searchParams = new URLSearchParams();
       if (params.capabilities?.length) {
@@ -878,6 +879,7 @@ export function useTeamClaimStatus() {
   return useQuery({
     queryKey: claimKeys.teamStatus(),
     queryFn: () => api.get<TeamClaimStatus>("/mentor-claims/team-status"),
+    refetchInterval: 30000,
   });
 }
 

@@ -1,4 +1,5 @@
 "use client";
+import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -409,13 +410,13 @@ function MentorBrowseContent() {
 
   const { data: participant } = useCurrentParticipant();
   const { data: team } = useMyTeam(participant?.id || "");
-  const { data: claimStatus, isLoading: claimStatusLoading } = useTeamClaimStatus();
+  const { data: claimStatus, isLoading: claimStatusLoading, isError: claimStatusError, refetch: refetchClaimStatus } = useTeamClaimStatus();
 
   const { data: mentorsData, isLoading: mentorsLoading } = useBrowseMentors({
     capabilities: selectedCapability !== "all" ? [selectedCapability] : undefined,
     search: search || undefined,
     cohortId: participant?.cohortId,
-  });
+  }, claimStatus?.mentorClaimUnlocked === true);
 
   const claimMutation = useClaimMentor();
   const releaseMutation = useReleaseClaim();
@@ -460,7 +461,7 @@ function MentorBrowseContent() {
     }
   };
 
-  const isLoading = claimStatusLoading || mentorsLoading;
+  const isLoading = claimStatusLoading || (claimStatus?.mentorClaimUnlocked === true && mentorsLoading);
 
   // No team check
   if (!team) {
@@ -479,6 +480,9 @@ function MentorBrowseContent() {
       </ParticipantLayout>
     );
   }
+
+  if (claimStatusLoading) return <ParticipantLayout><p role="status" className="py-10 text-center">Checking mentor access…</p></ParticipantLayout>;
+  if (claimStatusError || claimStatus?.mentorClaimUnlocked !== true) return <ParticipantLayout><MentorAccessNotice reason={claimStatus?.unlockingStageReason} error={claimStatusError} retry={refetchClaimStatus} /></ParticipantLayout>;
 
   return (
     <ParticipantLayout>
@@ -508,26 +512,6 @@ function MentorBrowseContent() {
         {/* Browse Section */}
         {!claimStatus?.hasClaim && (
           <>
-            {/* Locked State - Show when mentor claim not unlocked */}
-            {claimStatus && !claimStatus.mentorClaimUnlocked && (
-              <div className="text-center py-12 border rounded-lg bg-muted/30">
-                <div className="w-16 h-16 mx-auto rounded-full bg-muted flex items-center justify-center mb-4">
-                  <AlertCircle className="h-8 w-8 text-muted-foreground" />
-                </div>
-                <h2 className="text-lg font-semibold">Mentor Claim Locked</h2>
-                <p className="text-muted-foreground mt-2 max-w-md mx-auto">
-                  {claimStatus.unlockingStageName
-                    ? `Complete and get evaluated on "${claimStatus.unlockingStageName}" to unlock mentor claiming.`
-                    : claimStatus.unlockingStageReason || "Mentor claiming is not yet available."}
-                </p>
-                <Button asChild variant="outline" className="mt-4">
-                  <Link href="/participant/submissions">
-                    Go to Submissions
-                  </Link>
-                </Button>
-              </div>
-            )}
-
             {/* Show browse when unlocked */}
             {claimStatus?.mentorClaimUnlocked && (
               <>

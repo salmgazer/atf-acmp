@@ -10,7 +10,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
   const team = { id: teamId, name: "Synthetic team", cohortId, briefId: options.choosing ? null : briefId, briefPreference: options.own ? "own" : "partner", githubRepoUrl: "https://github.com/example/project" };
   const stages = ["team", "problem", "proposal", "warmup", "evaluation", "build"].map((key, index) => ({ id: `workflow-stage-${key}`, cohortId, workflowKey: key, number: index + 1, name: ["Form a team", "Choose a problem", "Submit a proposal", "Team warmup", "Pass evaluation", "Build and submit"][index], deadline: date, type: "mixed", requirements: key === "warmup" && !options.missingExercise ? { exerciseUrl: "https://atf.example.test/warmup" } : {}, isActive: true, isOpen: true, allowLateSubmissions: false, stats: { total: 0 } }));
   const completedCount = options.noTeam ? 0 : options.passed ? 5 : options.warmup ? 3 : options.choosing ? 1 : 2;
-  const progress: any = { team: options.noTeam ? null : { ...team, briefTitle: options.choosing ? undefined : "Community clinic problem" }, canEdit: true, canSubmitOwnBrief: true, learningComplete: true, ownBrief: options.own ? { id: briefId, status: "draft" } : null, proposal: { id: submissionId, status: options.passed ? "approved" : "draft" }, steps: stages.map((stage, index) => ({ key: stage.workflowKey, number: stage.number, name: stage.name, stageId: stage.id, deadline: date, completed: index < completedCount, status: index < completedCount ? "completed" : index === completedCount ? "available" : "locked" })) };
+  const progress: any = { mentorAccess: { unlocked: !!options.passed, reason: "Submit and obtain ATF approval for your proposal before accessing mentors." }, team: options.noTeam ? null : { ...team, briefTitle: options.choosing ? undefined : "Community clinic problem" }, canEdit: true, canSubmitOwnBrief: true, learningComplete: true, ownBrief: options.own ? { id: briefId, status: "draft" } : null, proposal: { id: submissionId, status: options.passed ? "approved" : "draft" }, steps: stages.map((stage, index) => ({ key: stage.workflowKey, number: stage.number, name: stage.name, stageId: stage.id, deadline: date, completed: index < completedCount, status: index < completedCount ? "completed" : index === completedCount ? "available" : "locked" })) };
   const cohort: any = { id: cohortId, name: "Synthetic cohort", status: "active", stageTimingMode: options.rolling ? "rolling" : "fixed", formationOpen: !options.formationClosed, deadlines: {}, countries: ["Ghana"] };
   if (options.rolling) {
     progress.timingMode = "rolling"; progress.formationOpen = !options.formationClosed;
@@ -69,7 +69,7 @@ test("six steps use completion events, with no evaluation-stage participant subm
   await expect(page.getByRole("link", { name: "Open final submission" })).toHaveCount(0);
   const review = page.locator("section").filter({ has: page.getByRole("heading", { name: "5. Pass evaluation" }) });
   await expect(review).toContainText("No separate form is required"); await expect(review.getByRole("button")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Browse mentors and book your first call" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Browse mentors and book your first call" })).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });
 
@@ -213,6 +213,9 @@ for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { pa
       await expect(card).toHaveAttribute("data-state", "locked");
       await expect(card).toContainText("Upcoming · Locked");
       await expect(card.getByRole("link")).toHaveCount(0);
+    } else if (step.key === "proposal" && options.passed) {
+      await expect(card.getByRole("link", { name: "View stage", exact: true })).toBeVisible();
+      await expect(card.getByRole("link", { name: "Access mentors", exact: true })).toBeVisible();
     } else await expect(card.getByRole("link")).toBeVisible();
   }
   await expect(page.getByText(`Stage ${options.noTeam ? 1 : options.passed ? 6 : options.choosing ? 2 : 3} of 6`, { exact: true })).toBeVisible();

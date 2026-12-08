@@ -5,6 +5,7 @@ import { api } from "../client";
 import { FormAnswers, TEAM_WORKFLOW_STEPS, TeamWorkflowStep } from "@acmp/shared";
 import { FileUrl } from "./use-submissions";
 export interface TeamWorkflowProgress {
+  mentorAccess?: { unlocked: boolean; reason?: string; stageName?: string };
   serverNow?: string; timingMode?: "fixed" | "rolling"; formationOpen?: boolean;
   team: null | { id: string; name: string; briefId?: string; briefTitle?: string; briefPreference: string; githubRepoUrl?: string; registered?: boolean };
   canEdit: boolean; canSubmitOwnBrief: boolean; learningComplete?: boolean; inactiveFor14Days?: boolean;
