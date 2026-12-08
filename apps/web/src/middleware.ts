@@ -32,10 +32,10 @@ const PORTAL_CONFIG = {
 type PortalKey = keyof typeof PORTAL_CONFIG;
 
 function getPortalFromPath(pathname: string): PortalKey | null {
-  if (pathname.startsWith("/staff")) return "staff";
-  if (pathname.startsWith("/partners")) return "partner";
-  if (pathname.startsWith("/participant")) return "participant";
-  if (pathname.startsWith("/mentor")) return "mentor";
+  for (const portal of Object.keys(PORTAL_CONFIG) as PortalKey[]) {
+    const base = PORTAL_CONFIG[portal].basePath;
+    if (pathname === base || pathname.startsWith(base + "/")) return portal;
+  }
   return null;
 }
 
@@ -90,8 +90,15 @@ export function middleware(request: NextRequest) {
   if (!authToken) {
     // Redirect to login with return URL
     const loginUrl = new URL(config.loginPath, request.url);
-    loginUrl.searchParams.set("returnTo", pathname);
+    loginUrl.searchParams.set("returnTo", pathname + request.nextUrl.search);
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Authenticated visits to a portal root must reach a real page too.
+  if (pathname === config.basePath) {
+    const dashboardUrl = new URL(config.dashboardPath, request.url);
+    dashboardUrl.search = request.nextUrl.search;
+    return NextResponse.redirect(dashboardUrl);
   }
 
   // Token exists, allow request to proceed

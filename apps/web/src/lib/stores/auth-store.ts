@@ -180,7 +180,13 @@ export function safeReturnPath(value: string | null | undefined, portal: Portal)
   const fallback = getDashboardPath(portal);
   const base = fallback.slice(0, fallback.lastIndexOf("/"));
   if (!value || /[\\\s]/.test(value)) return fallback;
-  try { const url = new URL(value, "https://local.invalid"); return url.origin === "https://local.invalid" && (url.pathname === base || url.pathname.startsWith(base + "/")) ? url.pathname + url.search + url.hash : fallback; } catch { return fallback; }
+  try {
+    const url = new URL(value, "https://local.invalid");
+    if (url.origin !== "https://local.invalid") return fallback;
+    // Portal roots have no page; they are entry points for the dashboard.
+    if (url.pathname.replace(/\/+$/, "") === base) return fallback + url.search + url.hash;
+    return url.pathname.startsWith(base + "/") ? url.pathname + url.search + url.hash : fallback;
+  } catch { return fallback; }
 }
 
 // Helper to get dashboard path for portal
