@@ -190,6 +190,7 @@ function RemovalRequestsContent() {
 
   return (
     <StaffLayout>
+      <div className="mb-4"><Link href="/staff/teams/deadline-requests" className="text-sm text-primary hover:underline">Review deadline extension requests →</Link></div>
       <div className="space-y-6">
         {/* Header */}
         <div className="flex items-start gap-4">

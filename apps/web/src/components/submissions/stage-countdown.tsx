@@ -15,5 +15,5 @@ export function StageCountdown({ timing, deadline, completed = false }: { timing
   const difference = now === null ? null : Date.parse(due) - now;
   const hours = difference === null ? null : Math.ceil(Math.abs(difference) / 3600000);
   const remaining = hours === null ? "" : hours >= 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours}h`;
-  return <div className="space-y-1 text-xs"><p>{timing ? "Your team’s deadline" : "Deadline"}: {formatUtcDeadline(due)}</p>{!completed && difference !== null && <p role="timer" className={difference < 0 ? "font-medium text-amber-600 dark:text-amber-400" : "font-medium"}>{difference < 0 ? `${remaining} overdue` : difference === 0 ? "Due now" : `${remaining} remaining`}</p>}</div>;
+  return <div className="space-y-1 text-xs"><p className="text-muted-foreground">{timing ? "Your team’s deadline" : "Deadline"}: <time dateTime={due} className="font-semibold tabular-nums text-foreground">{formatUtcDeadline(due)}</time></p>{!completed && difference !== null && <p role="timer" className={difference < 0 ? "font-medium text-amber-600 dark:text-amber-400" : "font-medium"}>{difference < 0 ? `${remaining} overdue` : difference === 0 ? "Due now" : `${remaining} remaining`}</p>}</div>;
 }
