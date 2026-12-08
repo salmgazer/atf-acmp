@@ -22,7 +22,10 @@ export function writeViewAuth(key: string, value: string): boolean {
 }
 export function removeViewAuth(key: string): void { try { window.sessionStorage.removeItem(PREFIX + key); } catch { /* Fail closed if storage is unavailable. */ } }
 export function beginParticipantView(login: ParticipantViewLogin, returnTo: string) {
-  if (!login.user.impersonation) throw new Error("The server did not provide a read-only participant view");
+  if (!login.user?.impersonation || typeof login.accessToken !== "string" || !login.accessToken.trim() ||
+    !Number.isFinite(Date.parse(login.user.impersonation.expiresAt)) || Date.parse(login.user.impersonation.expiresAt) <= Date.now()) {
+    throw new Error("The server did not provide a valid read-only participant view. Please try again.");
+  }
   if (!/^\/staff\/(participants|teams)(?:[/?]|$)/.test(returnTo)) returnTo = "/staff/participants";
   // Separate tab-local storage: other staff tabs and the staff refresh cookie stay intact.
   try {

@@ -1,4 +1,5 @@
 "use client";
+import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -650,12 +651,15 @@ function SessionsPageContent() {
   const [selectedSession, setSelectedSession] = useState<ScheduledSession | null>(null);
 
   const { data: participant } = useCurrentParticipant();
-  const { data: claimStatus, isLoading: claimLoading } = useTeamClaimStatus();
+  const { data: claimStatus, isLoading: claimLoading, isError: claimError, refetch: refetchClaim } = useTeamClaimStatus();
 
-  const claimId = claimStatus?.claim?.id;
+  const claimId = claimStatus?.mentorClaimUnlocked ? claimStatus.claim?.id : undefined;
   const { data: sessions, isLoading: sessionsLoading } = useClaimSessions(claimId || "");
 
   const isLoading = claimLoading || sessionsLoading;
+
+  if (claimLoading) return <ParticipantLayout><p role="status" className="py-10 text-center">Checking mentor access…</p></ParticipantLayout>;
+  if (claimError || claimStatus?.mentorClaimUnlocked !== true) return <ParticipantLayout><MentorAccessNotice reason={claimStatus?.unlockingStageReason} error={claimError} retry={refetchClaim} /></ParticipantLayout>;
 
   // If no claim, redirect to mentors page
   if (!claimLoading && !claimStatus?.hasClaim) {

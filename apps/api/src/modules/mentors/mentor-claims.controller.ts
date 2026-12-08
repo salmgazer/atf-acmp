@@ -86,8 +86,8 @@ export class MentorClaimsController {
     @Query() query: BrowseMentorsQueryDto,
     @CurrentUser() user: any,
   ): Promise<BrowseMentorsResponseDto> {
-    if (user.teamId) { const access = await this.claimsService.isMentorClaimUnlockedForTeam(user.teamId, user.cohortId); if (!access.unlocked) throw new ForbiddenException(access.reason); }
-    return this.claimsService.browseMentors(query);
+    if (!user.teamId) throw new ForbiddenException("Join a confirmed team and get its proposal approved before accessing mentors");
+    return this.claimsService.browseMentors(query, user.teamId);
   }
 
   @Get("eligibility/:mentorId")

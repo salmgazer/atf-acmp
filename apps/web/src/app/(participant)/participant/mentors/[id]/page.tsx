@@ -1,4 +1,5 @@
 "use client";
+import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 
 import { use, useState } from "react";
 import Link from "next/link";
@@ -46,11 +47,11 @@ function MentorDetailContent({ id }: { id: string }) {
   const [showClaimDialog, setShowClaimDialog] = useState(false);
 
   const { data: participant } = useCurrentParticipant();
-  const { data: claimStatus } = useTeamClaimStatus();
+  const { data: claimStatus, isLoading: claimLoading, isError: claimError, refetch: refetchClaim } = useTeamClaimStatus();
   const { data: mentorsData, isLoading } = useBrowseMentors({
     cohortId: participant?.cohortId,
-  });
-  const { data: eligibility } = useClaimEligibility(id);
+  }, claimStatus?.mentorClaimUnlocked === true);
+  const { data: eligibility } = useClaimEligibility(claimStatus?.mentorClaimUnlocked ? id : "");
   const claimMutation = useClaimMentor();
 
   // Find the mentor in the browse data
@@ -68,7 +69,7 @@ function MentorDetailContent({ id }: { id: string }) {
     }
   };
 
-  if (isLoading) {
+  if (claimLoading || (claimStatus?.mentorClaimUnlocked === true && isLoading)) {
     return (
       <ParticipantLayout>
         <div className="flex items-center justify-center py-12">
@@ -77,6 +78,8 @@ function MentorDetailContent({ id }: { id: string }) {
       </ParticipantLayout>
     );
   }
+
+  if (claimError || claimStatus?.mentorClaimUnlocked !== true) return <ParticipantLayout><MentorAccessNotice reason={claimStatus?.unlockingStageReason} error={claimError} retry={refetchClaim} /></ParticipantLayout>;
 
   if (!mentor) {
     return (
