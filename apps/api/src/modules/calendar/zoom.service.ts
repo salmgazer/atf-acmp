@@ -78,12 +78,14 @@ export class ZoomService {
   }
 
   private meetingBody(input: ZoomMeetingInput) {
-    return { topic: input.title, agenda: input.description, type: 2, start_time: input.startAt.toISOString(), duration: input.durationMinutes, timezone: input.timezone };
+    return { topic: input.title, agenda: input.description, type: 2, start_time: input.startAt.toISOString(), duration: input.durationMinutes, timezone: input.timezone,
+      settings: { auto_recording: "cloud" } };
   }
 
   async createMeeting(input: ZoomMeetingInput): Promise<{ id: string; joinUrl: string }> {
+    const meeting = this.meetingBody(input);
     const response = await this.request(`/users/${encodeURIComponent(this.hostId)}/meetings`, "POST", {
-      ...this.meetingBody(input), settings: { join_before_host: false, waiting_room: true, participant_video: false, host_video: false },
+      ...meeting, settings: { ...meeting.settings, join_before_host: false, waiting_room: true, participant_video: false, host_video: false },
     });
     const result = await response.json();
     if (!result.id || !result.join_url || !String(result.join_url).startsWith("https://")) throw new ServiceUnavailableException("Zoom returned incomplete meeting details");

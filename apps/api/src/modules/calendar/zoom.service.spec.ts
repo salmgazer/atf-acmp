@@ -15,7 +15,7 @@ describe("Shared ATF Zoom meetings", () => {
     expect(meeting).toEqual({ id: "12345678901", joinUrl: "https://zoom.us/j/12345678901" });
     expect(fetchMock.mock.calls[0][1]?.body?.toString()).toContain("grant_type=account_credentials");
     expect(fetchMock.mock.calls[1][0]).toBe("https://api.zoom.us/v2/users/host%40example.test/meetings");
-    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toMatchObject({ type: 2, agenda: input.description, start_time: input.startAt.toISOString(), settings: { waiting_room: true, join_before_host: false } });
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toMatchObject({ type: 2, agenda: input.description, start_time: input.startAt.toISOString(), settings: { auto_recording: "cloud", waiting_room: true, join_before_host: false, participant_video: false, host_video: false } });
   });
   it("reuses the access token for updates and treats already-deleted meetings as cancelled", async () => {
     fetchMock.mockResolvedValueOnce(json({ access_token: "access", expires_in: 3600 })).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(json({}, 404));
@@ -24,6 +24,10 @@ describe("Shared ATF Zoom meetings", () => {
     await expect(zoom.deleteMeeting("123")).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[1][1]?.method).toBe("PATCH");
+    // Rescheduling must keep cloud recording enabled without changing waiting-room
+    // or other security settings on an existing meeting.
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toMatchObject({ topic: input.title, start_time: input.startAt.toISOString(), settings: { auto_recording: "cloud" } });
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string).settings).toEqual({ auto_recording: "cloud" });
   });
   it("refreshes an expired token after HTTP 401 without exposing credentials", async () => {
     fetchMock.mockResolvedValueOnce(json({ access_token: "old", expires_in: 3600 })).mockResolvedValueOnce(json({}, 401))
