@@ -1,4 +1,5 @@
 import { assertChallengeStarted } from "../services/team-rules";
+import { assertMentorAccess } from "../services/mentor-access";
 import { isBriefCountryAllowed, participantBriefScope } from "../services/brief-country-access";
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -207,6 +208,7 @@ export class ResourceAccessGuard implements CanActivate {
       if (staff) staffOnly();
       else {
         if (!read || !["participant", "mentor"].includes(user.role)) return this.deny();
+        if (user.role === "participant") { const member = await teamId(); await assertMentorAccess(this.db.manager, member.teamId, user.cohortId); }
         if (params.id) { const mentor = await find("Mentor", { id: params.id }); ownCohort(mentor?.cohortId); }
         else query.cohortId = user.cohortId;
       }
@@ -240,9 +242,12 @@ export class ResourceAccessGuard implements CanActivate {
       }
     } else if (base.startsWith("mentor-claims")) {
       const member = await teamId();
+      const statusCheck = base === "mentor-claims" && read && (route === "team-status" || route === "eligibility/:mentorId");
+      const cleanup = req.method === "DELETE";
       if (!read && !["lead", "co_lead"].includes(member.role)) return this.deny();
       if (params.claimId && !await find("MentorClaim", { id: params.claimId, teamId: member.teamId })) return this.deny();
       if (params.sessionId && !await find("ScheduledSession", { id: params.sessionId, claimId: params.claimId, teamId: member.teamId })) return this.deny();
+      if (!statusCheck && !cleanup) await assertMentorAccess(this.db.manager, member.teamId, user.cohortId);
       if (read && route === "browse") query.cohortId = user.cohortId;
     } else if (base.startsWith("mentor-portal") || base === "mentor/availability") {
       if (user.role !== "mentor" || !user.mentorId) return this.deny();
@@ -250,6 +255,7 @@ export class ResourceAccessGuard implements CanActivate {
       if (params.slotId && !await find("MentorAvailability", { id: params.slotId, mentorId: user.mentorId })) return this.deny();
       if (params.exceptionId && !await find("MentorAvailabilityException", { id: params.exceptionId, mentorId: user.mentorId })) return this.deny();
     } else if (base === "mentors/:mentorId/availability") {
+      if (user.role === "participant") { const member = await teamId(); await assertMentorAccess(this.db.manager, member.teamId, user.cohortId); }
       if (!staff) { const mentor = await find("Mentor", { id: params.mentorId }); ownCohort(mentor?.cohortId); }
     } else if (base === "forum") {
       if (!staff && !["participant", "mentor"].includes(user.role)) return this.deny();

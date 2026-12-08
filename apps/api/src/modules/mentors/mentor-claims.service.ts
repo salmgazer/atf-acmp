@@ -1,3 +1,4 @@
+import { assertMentorAccess, mentorAccessForTeam } from "@/common/services/mentor-access";
 import { DateTime } from "luxon";
 import { MentorAvailabilityService } from "./mentor-availability.service";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -23,7 +24,7 @@ import {
   DayOfWeek,
 } from "@/database/entities/mentor.entity";
 import { Team } from "@/database/entities/team.entity";
-import { Stage, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
+import { Stage, Submission } from "@/database/entities/stage.entity";
 import { GoogleCalendarService } from "@/modules/calendar/google-calendar.service";
 import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
 import {
@@ -95,8 +96,11 @@ export class MentorClaimsService {
    * Browse available mentors by capability
    * Only shows mentors who have set up availability slots
    */
-  async browseMentors(query: BrowseMentorsQueryDto): Promise<BrowseMentorsResponseDto> {
-    const { capabilities, search, cohortId, page = 1, limit = 20 } = query;
+  async browseMentors(query: BrowseMentorsQueryDto, teamId: string): Promise<BrowseMentorsResponseDto> {
+    await assertMentorAccess(this.teamRepository.manager, teamId);
+    const team = await this.teamRepository.findOneByOrFail({ id: teamId });
+    const { capabilities, search, page = 1, limit = 20 } = query;
+    const cohortId = team.cohortId;
 
     const qb = this.mentorRepository
       .createQueryBuilder("mentor")
@@ -178,7 +182,7 @@ export class MentorClaimsService {
       throw new NotFoundException("Team not found");
     }
 
-    // Check if mentor claim is unlocked for this team (stage completed & evaluated)
+    // The current proposal must be submitted and approved by ATF.
     const mentorClaimUnlocked = await this.isMentorClaimUnlockedForTeam(teamId, team.cohortId);
     if (!mentorClaimUnlocked.unlocked) {
       return {
@@ -246,75 +250,13 @@ export class MentorClaimsService {
   }
 
   /**
-   * Check if mentor claim is unlocked for a team based on stage completion
+   * Check approval of the team's current proposal before allowing mentor access.
    */
   async isMentorClaimUnlockedForTeam(
     teamId: string,
     cohortId: string,
   ): Promise<{ unlocked: boolean; reason?: string; stageName?: string }> {
-    const problemStage = await this.stageRepository.findOne({ where: { cohortId, workflowKey: "problem", isActive: true } });
-    if (problemStage) {
-      const team = await this.teamRepository.findOne({ where: { id: teamId, cohortId }, relations: ["brief"] });
-      const unlocked = !!team?.registeredAt && team.status !== "disqualified" && team.brief?.status === "approved";
-      return { unlocked, reason: unlocked ? undefined : "Complete Choose a problem with an assigned, approved brief to access mentors", stageName: problemStage.name };
-    }
-    // Find the stage that unlocks mentor claim for this cohort
-    const unlockingStage = await this.stageRepository.findOne({
-      where: {
-        cohortId,
-        unlocksMentorClaim: true,
-        isActive: true,
-      },
-      order: { number: "ASC" }, // Get the earliest unlocking stage
-    });
-
-    // If no stage is configured to unlock mentor claim, it's always available
-    if (!unlockingStage) {
-      return { unlocked: true };
-    }
-
-    // Check if the team has a submission for this stage that is evaluated or approved
-    const submission = await this.submissionRepository.findOne({
-      where: [
-        {
-          teamId,
-          stageId: unlockingStage.id,
-          status: SubmissionStatus.EVALUATED,
-        },
-        {
-          teamId,
-          stageId: unlockingStage.id,
-          status: SubmissionStatus.APPROVED,
-        },
-      ],
-    });
-
-    if (!submission) {
-      // Check if there's a pending submission
-      const pendingSubmission = await this.submissionRepository.findOne({
-        where: {
-          teamId,
-          stageId: unlockingStage.id,
-          status: SubmissionStatus.PENDING_APPROVAL,
-        },
-      });
-      
-      if (pendingSubmission) {
-        return {
-          unlocked: false,
-          reason: `Your submission for "${unlockingStage.name}" is pending approval`,
-          stageName: unlockingStage.name,
-        };
-      }
-      
-      return {
-        unlocked: false,
-        reason: `Complete and get evaluated on "${unlockingStage.name}" to unlock mentor claiming`,
-        stageName: unlockingStage.name,
-      };
-    }
-
-    return { unlocked: true };
+    return mentorAccessForTeam(this.teamRepository.manager, teamId, cohortId);
   }
 
   /**
@@ -328,6 +270,7 @@ export class MentorClaimsService {
   ): Promise<MentorClaimResponseDto> {
     const { mentorId, proposalSnapshot } = dto;
 
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
     // Verify eligibility
     const eligibility = await this.checkClaimEligibility(teamId, mentorId);
     if (!eligibility.eligible) {
@@ -396,6 +339,10 @@ export class MentorClaimsService {
       };
     }
 
+    if (!unlockStatus.unlocked) return {
+      hasClaim: true, canSwap: false, sessionsRemaining: 0, mentorClaimUnlocked: false,
+      unlockingStageName: unlockStatus.stageName, unlockingStageReason: unlockStatus.reason,
+    };
     const sessionsRemaining = this.MAX_SESSIONS_PER_CLAIM - claim.sessionCount;
 
     // Calculate next session deadline
@@ -411,7 +358,9 @@ export class MentorClaimsService {
       canSwap: !claim.swapUsed && claim.sessionCount >= 1,
       sessionsRemaining,
       nextSessionDeadline,
-      mentorClaimUnlocked: true, // If they have a claim, it's unlocked
+      mentorClaimUnlocked: unlockStatus.unlocked,
+      unlockingStageName: unlockStatus.stageName,
+      unlockingStageReason: unlockStatus.reason,
     };
   }
 
@@ -456,6 +405,8 @@ export class MentorClaimsService {
     dto: SwapMentorDto,
     participantId: string,
   ): Promise<MentorClaimResponseDto> {
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
+    await assertMentorAccess(this.teamRepository.manager, teamId);
     const { newMentorId, reason } = dto;
 
     // Get current claim
@@ -558,6 +509,7 @@ export class MentorClaimsService {
     if (claim.status !== MentorClaimStatus.ACTIVE) {
       throw new BadRequestException("Cannot book session on inactive claim");
     }
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [claim.teamId]);
     const access = await this.isMentorClaimUnlockedForTeam(claim.teamId, claim.team.cohortId);
     if (!access.unlocked) throw new ForbiddenException(access.reason);
 
@@ -743,6 +695,9 @@ export class MentorClaimsService {
       throw new NotFoundException("Session not found");
     }
 
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [session.teamId]);
+    await assertMentorAccess(this.teamRepository.manager, session.teamId);
+
     if (session.status === ScheduledSessionStatus.COMPLETED) {
       throw new BadRequestException("Cannot update completed session");
     }
@@ -908,6 +863,9 @@ export class MentorClaimsService {
     claimId: string,
     query?: ClaimSessionsQueryDto,
   ): Promise<ScheduledSessionResponseDto[]> {
+    const claim = await this.claimRepository.findOneBy({ id: claimId });
+    if (!claim) throw new NotFoundException("Claim not found");
+    await assertMentorAccess(this.teamRepository.manager, claim.teamId);
     const qb = this.sessionRepository
       .createQueryBuilder("session")
       .leftJoinAndSelect("session.mentor", "mentor")
@@ -968,6 +926,9 @@ export class MentorClaimsService {
     if (!session) {
       throw new NotFoundException("Session not found");
     }
+
+    await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [session.teamId]);
+    await assertMentorAccess(this.teamRepository.manager, session.teamId);
 
     if (session.status !== ScheduledSessionStatus.SCHEDULED) {
       throw new BadRequestException("Session cannot be confirmed in current status");

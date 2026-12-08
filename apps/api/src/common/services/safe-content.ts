@@ -23,10 +23,10 @@ export function sanitizeRichContent(value: any, rich = false): any {
 }
 
 /** Strip credentials at every nesting level; only auth responses may issue tokens. */
-export function redactSensitive(value: any, allowSessionTokens = false, depth = 0): any {
+export function redactSensitive(value: any, allowSessionTokens: boolean | readonly string[] = false, depth = 0): any {
   if (!value || typeof value !== "object" || value instanceof Date || Buffer.isBuffer(value)) return value;
   if (Array.isArray(value)) return value.map(item => redactSensitive(item, false, depth + 1));
   return Object.fromEntries(Object.entries(value)
-    .filter(([key]) => !SECRET_FIELDS.test(key.replace(/[_-]/g, "")) || (allowSessionTokens && depth === 0 && ["accessToken", "refreshToken"].includes(key)))
+    .filter(([key]) => !SECRET_FIELDS.test(key.replace(/[_-]/g, "")) || (depth === 0 && ["accessToken", "refreshToken"].includes(key) && (allowSessionTokens === true || (Array.isArray(allowSessionTokens) && allowSessionTokens.includes(key)))))
     .map(([key, item]) => [key, redactSensitive(item, false, depth + 1)]));
 }
