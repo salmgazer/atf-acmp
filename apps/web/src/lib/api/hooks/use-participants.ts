@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { toast } from "sonner";
 import type { CohortDeadlines } from "./use-cohorts";
-import type { BuilderAnswers, ParticipantLearningProfile, ParticipantMatchingProfile, BuildDeployAbility, MatchingRole, MatchingSector, MatchingTeamStatus, PARTICIPANT_PROFILE_IMPORT_FIELDS, PARTICIPANT_LEARNING_FIELDS } from "@acmp/shared";
+import type { ParticipantBriefUndertakingStatus, BuilderAnswers, ParticipantLearningProfile, ParticipantMatchingProfile, BuildDeployAbility, MatchingRole, MatchingSector, MatchingTeamStatus, PARTICIPANT_PROFILE_IMPORT_FIELDS, PARTICIPANT_LEARNING_FIELDS } from "@acmp/shared";
 
 // Types
 export type ParticipantStatus =
@@ -16,6 +16,7 @@ export type ParticipantStatus =
   | "inactive";
 
 export interface Participant extends ParticipantLearningProfile {
+  briefUndertaking?: ParticipantBriefUndertakingStatus;
   id: string;
   participantId: string;
   email: string;
@@ -265,10 +266,11 @@ export function useParticipant(id: string) {
   });
 }
 
-export function useCurrentParticipant() {
+export function useCurrentParticipant(options: { enabled?: boolean; refetchInterval?: number | false } = {}) {
   return useQuery({
     queryKey: participantKeys.current(),
     queryFn: () => api.get<Participant>("/participants/me"),
+    ...options,
   });
 }
 

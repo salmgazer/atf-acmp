@@ -22,6 +22,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = "Internal server error";
     let errors: any[] | undefined;
+    let code: string | undefined;
     let retryAfterSeconds: number | undefined;
 
     if (exception instanceof HttpException) {
@@ -34,6 +35,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         const responseObj = exceptionResponse as Record<string, any>;
         message = responseObj.message || message;
         errors = responseObj.errors;
+        if (typeof responseObj.code === "string" && /^[A-Z_]{1,64}$/.test(responseObj.code)) code = responseObj.code;
         if (status === HttpStatus.TOO_MANY_REQUESTS && Number.isInteger(responseObj.retryAfterSeconds) && responseObj.retryAfterSeconds > 0) retryAfterSeconds = responseObj.retryAfterSeconds;
       }
     } else if (isTeamNameConflict(exception)) {
@@ -61,6 +63,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const errorResponse = {
       statusCode: status,
       message,
+      ...(code && { code }),
       ...(errors && { errors }),
       ...(retryAfterSeconds && { retryAfterSeconds }),
       timestamp: new Date().toISOString(),

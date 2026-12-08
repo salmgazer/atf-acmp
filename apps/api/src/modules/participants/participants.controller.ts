@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
   ParseUUIDPipe,
+  Header,
   HttpCode,
   HttpStatus,
   Request,
@@ -102,6 +103,7 @@ export class ParticipantsController {
   }
 
   @Get("me")
+  @Header("Cache-Control", "private, no-store")
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get current participant profile" })
@@ -113,7 +115,7 @@ export class ParticipantsController {
     if (user.role !== "participant") {
       return null;
     }
-    return this.participantsService.findOne(user.id);
+    return this.participantsService.findCurrentParticipant(user.id);
   }
 
   @Post("me/profile-picture")

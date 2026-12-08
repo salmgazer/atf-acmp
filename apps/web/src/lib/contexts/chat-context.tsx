@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { io, Socket } from "socket.io-client";
+import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
 import { useAuthStore } from "@/lib/stores/auth-store";
 
 // Staff roles that should exclude team channel notifications
@@ -36,6 +37,10 @@ interface ChatProviderProps {
 
 export function ChatProvider({ children }: ChatProviderProps) {
   const { token, isAuthenticated, user } = useAuthStore();
+  const { data: participant } = useCurrentParticipant({ enabled: isAuthenticated && user?.role === "participant" && !user.impersonation });
+  const undertakingPending = user?.role === "participant" && !user.impersonation && (!participant || participant.briefUndertaking?.required === true);
+  const undertakingPendingRef = useRef(undertakingPending);
+  undertakingPendingRef.current = undertakingPending;
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [totalUnreadCount, setTotalUnreadCount] = useState(0);
@@ -62,7 +67,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
   // Function to fetch and set unread count
   const refreshUnreadCount = useCallback(async () => {
     const currentToken = tokenRef.current;
-    if (!currentToken) return;
+    if (!currentToken || undertakingPendingRef.current) return;
 
     try {
       const response = await fetch(
@@ -97,13 +102,13 @@ export function ChatProvider({ children }: ChatProviderProps) {
 
   // Fetch initial unread count
   useEffect(() => {
-    if (!isAuthenticated || !token) return;
+    if (!isAuthenticated || !token || undertakingPending) return;
     refreshUnreadCount();
-  }, [isAuthenticated, token, refreshUnreadCount]);
+  }, [isAuthenticated, token, refreshUnreadCount, undertakingPending]);
 
   // Setup WebSocket connection
   useEffect(() => {
-    if (!token || !isAuthenticated || user?.impersonation) return;
+    if (!token || !isAuthenticated || user?.impersonation || undertakingPending) return;
 
     // Avoid reconnecting if already connected
     if (socketRef.current?.connected) {
@@ -164,7 +169,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [token, isAuthenticated, user?.impersonation, queryClient]);
+  }, [token, isAuthenticated, user?.impersonation, queryClient, undertakingPending]);
 
   return (
     <ChatContext.Provider value={{

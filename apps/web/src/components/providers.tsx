@@ -8,6 +8,7 @@ import { Toaster } from "sonner";
 import { ChatProvider } from "@/lib/contexts/chat-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PushNotificationManager } from "@/components/push-notification-manager";
+import { ParticipantUndertakingGate } from "@/components/participants/participant-undertaking-gate";
 import { ParticipantViewBoundary } from "@/components/participants/participant-view-banner";
 
 interface ProvidersProps {
@@ -42,7 +43,7 @@ export function Providers({ children }: ProvidersProps) {
         <TooltipProvider>
           <ChatProvider>
             <PushNotificationManager />
-            <ParticipantViewBoundary>{children}</ParticipantViewBoundary>
+            <ParticipantViewBoundary><ParticipantUndertakingGate>{children}</ParticipantUndertakingGate></ParticipantViewBoundary>
           </ChatProvider>
         </TooltipProvider>
         <Toaster position="top-right" richColors closeButton />
