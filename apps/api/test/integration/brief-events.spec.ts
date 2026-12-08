@@ -62,6 +62,27 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   async function member(t: Team, p: Participant, status = TeamMemberStatus.CONFIRMED) { return db.getRepository(TeamMember).save({ teamId: t.id, participantId: p.id, status }); }
   const actor = (p: Participant) => ({ id: p.id, email: p.email, role: "participant", cohortId: p.cohortId });
 
+  it("returns no partner events for an assigned team-created brief without an organization", async () => {
+    const sharedBrief = await db.getRepository(Brief).save({ title: "Shared team problem", description: "Description", problemStatement: "Problem", expectedOutcomes: "Outcomes", cohortId: cohort.id, source: "team", shareWithTeams: true, status: BriefStatus.APPROVED });
+    const p = await person(); await member(await team(sharedBrief.id), p);
+    const empty = { events: [], canManage: false, canHost: false, zoomConfigured: false };
+    expect(await service.list(sharedBrief.id, actor(p))).toEqual(empty);
+    expect(await service.list(sharedBrief.id, { id: randomUUID(), role: "program_manager" })).toEqual(empty);
+    expect(await service.list(sharedBrief.id, { id: randomUUID(), role: "viewer" })).toEqual(empty);
+    expect(zoom.createMeeting).not.toHaveBeenCalled();
+    expect(email.sendCalendarInvitation).not.toHaveBeenCalled();
+  });
+  it("keeps event writes and organization access restricted for team-created briefs", async () => {
+    const ownBrief = await db.getRepository(Brief).save({ title: "Private team problem", description: "Description", problemStatement: "Problem", expectedOutcomes: "Outcomes", cohortId: cohort.id, source: "team", status: BriefStatus.APPROVED });
+    await expect(service.list(ownBrief.id, owner)).rejects.toThrow("another organization");
+    await expect(service.list(ownBrief.id, { id: randomUUID(), role: "mentor" })).rejects.toThrow("cannot access brief events");
+    await expect(service.create(ownBrief.id, input, { id: randomUUID(), role: "program_manager" })).rejects.toThrow("Brief not found");
+    await expect(service.create(ownBrief.id, input, actor(await person()))).rejects.toThrow("Brief not found");
+    await expect(service.list(randomUUID(), { id: randomUUID(), role: "program_manager" })).rejects.toThrow("Brief not found");
+    expect(zoom.createMeeting).not.toHaveBeenCalled();
+    expect(await db.getRepository(BriefEvent).countBy({ briefId: ownBrief.id })).toBe(0);
+  });
+
   it("creates a Zoom event and invites only confirmed members of all assigned active teams", async () => {
     const a = await person(), b = await person(), pending = await person(), unrelated = await person(), disqualified = await person();
     await member(await team(), a); await member(await team(), b);
