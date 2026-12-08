@@ -28,7 +28,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const [before] = await db.query('SELECT * FROM teams WHERE id=$1', [team]);
     const members = await db.query('SELECT * FROM team_members WHERE team_id=$1 ORDER BY id', [team]);
     db.migrations = all; await db.runMigrations();
-    expect((await db.query('SELECT * FROM teams WHERE id=$1', [team]))[0]).toEqual({ ...before, recruitment_open: true });
+    expect((await db.query('SELECT * FROM teams WHERE id=$1', [team]))[0]).toEqual({ ...before, recruitment_open: true, brief_assignment_id: null });
     expect(await db.query('SELECT * FROM team_members WHERE team_id=$1 ORDER BY id', [team])).toEqual(members);
     await db.query('UPDATE teams SET recruitment_open=false WHERE id=$1', [team]);
     expect(await db.runMigrations()).toEqual([]);

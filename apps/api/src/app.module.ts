@@ -11,6 +11,7 @@ import { JwtAuthGuard } from "./auth/guards/jwt-auth.guard";
 import { ParticipantViewGuard } from "./auth/participant-view.guard";
 import { ParticipantViewInterceptor, ParticipantViewQueryGuard } from "./auth/participant-view.interceptor";
 import { ResourceAccessGuard } from "./common/guards/resource-access.guard";
+import { BriefUndertakingGuard } from "./common/guards/brief-undertaking.guard";
 import { RolesGuard } from "./auth/guards/roles.guard";
 import { EmailModule } from "./email/email.module";
 import { HealthModule } from "./health/health.module";
@@ -117,6 +118,7 @@ import { dataSourceOptions } from "./database/data-source";
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: ResourceAccessGuard },
+    { provide: APP_GUARD, useClass: BriefUndertakingGuard },
     { provide: APP_INTERCEPTOR, useClass: ParticipantViewInterceptor },
     { provide: APP_INTERCEPTOR, useClass: SafeContentInterceptor },
     // Global exception filter
