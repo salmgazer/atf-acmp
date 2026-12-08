@@ -1,4 +1,5 @@
 import { rejectedBriefsForTeams } from "@/common/services/brief-rejections";
+import { participantBriefUndertaking } from "@/common/services/brief-undertaking";
 import { applyTeamStageTiming } from "@/common/services/team-stage-timing";
 import { TeamMember, TeamMemberStatus } from "@/database/entities/team.entity";
 import { Stage } from "@/database/entities/stage.entity";
@@ -57,6 +58,10 @@ import {
 @Injectable()
 export class ParticipantsService {
   private readonly logger = new Logger(ParticipantsService.name);
+
+  async findCurrentParticipant(id: string) {
+    return Object.assign(await this.findOne(id), { briefUndertaking: await participantBriefUndertaking(this.participantRepository.manager, id) });
+  }
 
   constructor(
     @InjectRepository(Participant)

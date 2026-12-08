@@ -128,6 +128,12 @@ export class ChatGateway
       const expiry = setTimeout(() => client.disconnect(true), Math.max(0, payload.exp * 1000 - Date.now()));
       expiry.unref();
       client.once("disconnect", () => clearTimeout(expiry));
+      // Recheck idle participants too; a new assignment needs fresh acceptance.
+      if (payload.role === "participant") {
+        const consentCheck = setInterval(async () => { if (!await this.verifyToken(token)) client.disconnect(true); }, 30000);
+        consentCheck.unref();
+        client.once("disconnect", () => clearInterval(consentCheck));
+      }
       client.use(async (_packet, next) => {
         const current = await this.verifyToken(token);
         if (current && client.user && this.getSenderTypeFromRole(current.role) === client.user.type && current.sub === client.user.id) {
@@ -333,6 +339,7 @@ export class ChatGateway
       const principal = await this.principalStrategy.validate(claims);
       // Do not impersonate presence, typing, receipts or messages over sockets.
       if (principal.impersonation) return null;
+      if (principal.role === "participant" && await this.chatService.requiresBriefUndertaking(principal.id)) return null;
       return { ...principal, sub: principal.mentorId || principal.organizationId || principal.id, principalId: principal.id, exp: claims.exp };
     } catch (error) {
       return null;

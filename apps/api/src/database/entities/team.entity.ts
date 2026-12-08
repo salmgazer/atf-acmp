@@ -56,6 +56,8 @@ export enum RemovalRequestStatus {
 }
 
 @Entity("teams")
+@Check("team_brief_assignment_context", "(brief_id IS NULL AND brief_assignment_id IS NULL) OR (brief_id IS NOT NULL AND brief_assignment_id IS NOT NULL)")
+@Index("team_current_brief_assignment", ["briefAssignmentId"], { unique: true, where: "brief_assignment_id IS NOT NULL" })
 @Check("teams_brief_preference_check", "brief_preference IN ('partner', 'own')")
 @Index('team_cohort_group', ['cohortId', 'group'])
 @Index(["cohortId", "status"])
@@ -92,6 +94,10 @@ export class Team extends BaseEntity {
 
   @Column({ name: "brief_id", nullable: true })
   briefId?: string;
+
+  /** Database-generated identity for this assignment; changes whenever the brief is replaced. */
+  @Column({ name: "brief_assignment_id", type: "uuid", nullable: true })
+  briefAssignmentId: string | null;
 
   @Column({ name: "brief_preference", type: "varchar", length: 16, default: TeamBriefPreference.PARTNER })
   briefPreference: TeamBriefPreference;

@@ -120,6 +120,7 @@ const createApiClient = (): AxiosInstance => {
       return response;
     },
     async (error) => {
+      if (typeof window !== "undefined" && error.response?.data?.code === "BRIEF_UNDERTAKING_REQUIRED") window.dispatchEvent(new Event("brief-undertaking-required"));
       if (participantViewMode()) {
         if (error.response?.status === 401) { window.dispatchEvent(new Event("participant-view-ended")); return Promise.reject(new Error("This participant view has ended. Use Return to staff to continue.")); }
         return Promise.reject(error);

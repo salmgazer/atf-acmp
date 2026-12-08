@@ -1,5 +1,6 @@
 "use client";
 import { TeamBriefRejectionHistory } from "@/components/briefs/reject-assigned-brief";
+import { TeamUndertakings } from "@/components/teams/team-undertakings";
 import { StaffTeamWorkflow } from "@/components/teams/staff-team-workflow";
 
 import { TeamEligibility } from "@/components/teams/team-eligibility";
@@ -341,6 +342,7 @@ function TeamDetailContent({ id }: { id: string }) {
         </div>
 
         <StaffTeamWorkflow teamId={team.id} />
+        <TeamUndertakings teamId={team.id} />
         <TeamEligibility team={team} canManage={hasStaffPermission(staffRole, "manage")} />
 
         {/* Disqualification Alert */}
