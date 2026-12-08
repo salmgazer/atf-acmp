@@ -2,6 +2,26 @@ import { ChatGateway } from './chat.gateway';
 import { SenderType } from '@/database/entities/chat.entity';
 
 describe('Chat staff permissions', () => {
+  it('blocks sockets while an assigned participant has not accepted the undertaking', async () => {
+    const chat = { requiresBriefUndertaking: jest.fn(async () => true), getUserChannels: jest.fn() };
+    const gateway = new ChatGateway(chat as any, { verifyAsync: async () => ({}) } as any, { validate: async () => ({ id: 'participant', role: 'participant' }) } as any, {} as any, { getOrThrow: () => 'test-secret' } as any);
+    const client = { id: 'pending-socket', handshake: { auth: { token: 'test-token' } }, emit: jest.fn(), disconnect: jest.fn(), join: jest.fn() };
+    await gateway.handleConnection(client as any);
+    expect(chat.requiresBriefUndertaking).toHaveBeenCalledWith('participant'); expect(client.disconnect).toHaveBeenCalled(); expect(client.join).not.toHaveBeenCalled(); expect(chat.getUserChannels).not.toHaveBeenCalled();
+  });
+  it('rechecks an idle socket and disconnects it if a replacement brief needs consent', async () => {
+    jest.useFakeTimers();
+    try {
+      let pending = false;
+      const chat = { requiresBriefUndertaking: jest.fn(async () => pending), getUserChannels: jest.fn(async () => []) };
+      const gateway = new ChatGateway(chat as any, { verifyAsync: async () => ({ exp: Math.floor(Date.now()/1000)+3600 }) } as any, { validate: async () => ({ id: 'participant', role: 'participant', sessionId: 'session' }) } as any, {} as any, { getOrThrow: () => 'test-secret' } as any);
+      const client = { id: 'participant-socket', handshake: { auth: { token: 'test-token' } }, data: {}, emit: jest.fn(), disconnect: jest.fn(), join: jest.fn(), once: jest.fn(), use: jest.fn() };
+      await gateway.handleConnection(client as any); expect(client.disconnect).not.toHaveBeenCalled(); expect(chat.getUserChannels).toHaveBeenCalled();
+      pending = true; await jest.advanceTimersByTimeAsync(30000); expect(client.disconnect).toHaveBeenCalledWith(true);
+      for (const [, callback] of client.once.mock.calls as unknown as [string, () => void][]) callback();
+    } finally { jest.clearAllTimers(); jest.useRealTimers(); }
+  });
+
   it('refuses participant-view sockets before presence, channel joining or messaging', async () => {
     const chat = { getUserChannels: jest.fn(), createMessage: jest.fn() };
     const gateway = new ChatGateway(chat as any, { verifyAsync: async () => ({}) } as any, { validate: async () => ({ impersonation: { viewId: 'view' } }) } as any, {} as any, { getOrThrow: () => 'test-secret' } as any);

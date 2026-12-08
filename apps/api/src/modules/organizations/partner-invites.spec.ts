@@ -62,7 +62,7 @@ describe("Partner bulk invitation batches", () => {
       expect(query.andWhere).toHaveBeenCalledWith(partnerOnboardingSql("organization.id", onboarding));
     }
     for (const dto of [OrganizationQueryDto, ResendEligiblePartnerInvitesDto]) {
-      expect((await validate(plainToInstance(dto, { cohortId: first, onboarding: "invalid" }))).length).toBeGreaterThan(0);
+      expect((await validate(plainToInstance<OrganizationQueryDto | ResendEligiblePartnerInvitesDto, object>(dto, { cohortId: first, onboarding: "invalid" }))).length).toBeGreaterThan(0);
     }
   });
   it("requires email delivery configuration and limits concurrent batches across replicas", async () => {

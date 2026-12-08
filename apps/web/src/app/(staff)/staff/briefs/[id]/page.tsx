@@ -454,7 +454,7 @@ function BriefReviewContent({ id }: { id: string }) {
                 <div>
                   <p className="font-medium">{brief.organization?.name}</p>
                   <Link
-                    href={`/staff/organizations/${brief.organizationId}`}
+                    href={`/staff/partners/${brief.organizationId}`}
                     className="text-sm text-primary hover:underline"
                   >
                     View Partner

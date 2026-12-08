@@ -18,6 +18,7 @@ import {
 } from "@/database/entities/chat.entity";
 import { Team } from "@/database/entities/team.entity";
 import { OneSignalService } from "@/modules/notifications/onesignal.service";
+import { participantBriefUndertaking } from "@/common/services/brief-undertaking";
 import { isUUID } from "class-validator";
 
 export interface CreateChannelDto {
@@ -69,6 +70,10 @@ export class ChatService {
     private readonly teamRepository: Repository<Team>,
     private readonly oneSignalService: OneSignalService
   ) {}
+
+  async requiresBriefUndertaking(participantId: string): Promise<boolean> {
+    return (await participantBriefUndertaking(this.channelRepository.manager, participantId)).required;
+  }
 
   // ============ Channel Operations ============
 
