@@ -1,3 +1,4 @@
+import { isParticipantView } from "@/auth/participant-view-context";
 import {
   Injectable,
   NotFoundException,
@@ -321,7 +322,7 @@ export class NotificationsService {
         emailEnabled: true,
         pushEnabled: true,
       });
-      preferences = await this.preferenceRepository.save(preferences);
+      if (!isParticipantView()) preferences = await this.preferenceRepository.save(preferences);
     }
 
     return preferences;

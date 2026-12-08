@@ -2,6 +2,14 @@ import { ChatGateway } from './chat.gateway';
 import { SenderType } from '@/database/entities/chat.entity';
 
 describe('Chat staff permissions', () => {
+  it('refuses participant-view sockets before presence, channel joining or messaging', async () => {
+    const chat = { getUserChannels: jest.fn(), createMessage: jest.fn() };
+    const gateway = new ChatGateway(chat as any, { verifyAsync: async () => ({}) } as any, { validate: async () => ({ impersonation: { viewId: 'view' } }) } as any, {} as any, { getOrThrow: () => 'test-secret' } as any);
+    const client = { id: 'view-socket', handshake: { auth: { token: 'limited-token' } }, emit: jest.fn(), disconnect: jest.fn(), join: jest.fn() };
+    await gateway.handleConnection(client as any);
+    expect(client.disconnect).toHaveBeenCalled(); expect(client.join).not.toHaveBeenCalled();
+    expect(chat.getUserChannels).not.toHaveBeenCalled(); expect(chat.createMessage).not.toHaveBeenCalled();
+  });
   function fixture() {
     const chat = { getUserChannels: jest.fn(async () => []), findChannel: jest.fn(async () => ({ type: 'staff' })), createMessage: jest.fn(async () => ({ id: 'message' })), isChannelMember: jest.fn(async () => true) };
     const gateway = new ChatGateway(chat as any, {} as any, {} as any, {} as any, {} as any);

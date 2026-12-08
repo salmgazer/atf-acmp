@@ -40,6 +40,8 @@ export class ActivityInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const request = context.switchToHttp().getRequest();
+    // Support viewing must not appear as participant engagement or activity.
+    if (request.user?.impersonation) return next.handle();
     const response = context.switchToHttp().getResponse();
     const startTime = Date.now();
 

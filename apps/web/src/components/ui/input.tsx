@@ -2,11 +2,14 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 type InputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, type, ...props }, ref) => {
+    const view = useAuthStore(state => state.user?.impersonation);
+    const filter = type === "search" || /search/i.test(String(props.placeholder || ""));
     return (
       <input
         type={type}
@@ -16,6 +19,8 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         )}
         ref={ref}
         {...props}
+        readOnly={props.readOnly || (!!view && !filter)}
+        disabled={props.disabled || (!!view && ["file", "checkbox", "radio"].includes(type || ""))}
       />
     );
   }

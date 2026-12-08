@@ -1,4 +1,5 @@
 import { evaluateTeamRules, TEAM_WORKFLOW_STEPS } from "@acmp/shared";
+import { isParticipantView } from "@/auth/participant-view-context";
 import { EntityManager } from "typeorm";
 import { BadRequestException } from "@nestjs/common";
 import { Cohort } from "@/database/entities/cohort.entity";
@@ -19,8 +20,10 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
   const cohort = team.cohort || await manager.findOne(Cohort, { where: { id: team.cohortId } });
   if (cohort?.stageTimingMode !== "rolling") return new Map();
   const operation = async (db: EntityManager) => {
-    await db.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [team.id]);
-    await db.query("SELECT id FROM cohorts WHERE id=$1 FOR SHARE", [team.cohortId]);
+    if (!isParticipantView()) {
+      await db.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [team.id]);
+      await db.query("SELECT id FROM cohorts WHERE id=$1 FOR SHARE", [team.cohortId]);
+    }
     const current = await db.findOneOrFail(Team, { where: { id: team.id }, relations: ["cohort", "brief", "members", "members.participant"] });
     if (current.cohort.stageTimingMode !== "rolling") return new Map<string, TeamClock>();
     const stages = (await db.find(Stage, { where: { cohortId: team.cohortId }, order: { number: "ASC" } })).filter(stage => stage.workflowKey);
@@ -77,7 +80,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     for (const record of records) {
       const stage = stages.find(item => item.id === record.stageId)!;
       const saved = old.find(row => row.stageId === stage.id && row.contextBriefId === record.contextBriefId);
-      if ((record.startedAt || saved) && (!saved || !unchanged(saved, record))) {
+      if (!isParticipantView() && (record.startedAt || saved) && (!saved || !unchanged(saved, record))) {
         const conflict = record.contextBriefId ? "(team_id,stage_id,context_brief_id) WHERE context_brief_id IS NOT NULL" : "(team_id,stage_id) WHERE context_brief_id IS NULL";
         await db.query(`INSERT INTO team_stage_timings(team_id,stage_id,context_brief_id,started_at,due_at,completed_at,allowance_days)
           VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT ${conflict} DO UPDATE SET
@@ -91,7 +94,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     }
     return result;
   };
-  return manager.queryRunner?.isTransactionActive ? operation(manager) : manager.transaction(operation);
+  return isParticipantView() || manager.queryRunner?.isTransactionActive ? operation(manager) : manager.transaction(operation);
 }
 
 export async function applyTeamStageTiming(manager: EntityManager, stage: Stage, team: Team): Promise<Stage> {

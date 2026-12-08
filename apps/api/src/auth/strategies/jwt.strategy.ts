@@ -8,6 +8,7 @@ import { Role } from "../../database/entities/user.entity";
 export interface JwtPayload {
   sub: string;
   sid?: string;
+  participantViewId?: string;
   role: string;
   iat: number;
   exp: number;
@@ -29,6 +30,7 @@ export interface AuthenticatedUser {
   mentorId?: string;
   organizationId?: string;
   mustChangePassword?: boolean;
+  impersonation?: { viewId: string; staffId: string; staffName: string; expiresAt: string };
 }
 
 @Injectable()
@@ -41,15 +43,24 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!payload.sub || !payload.sid) throw new UnauthorizedException("Please sign in again");
     const session = await this.db.getRepository("RefreshToken").findOne({ where: { id: payload.sid, isRevoked: false, expiresAt: MoreThan(new Date()) } });
     const participant = payload.role === Role.PARTICIPANT;
-    if (!session || (participant ? session.participantId : session.userId) !== payload.sub) throw new UnauthorizedException("Session has ended");
+    let impersonation: AuthenticatedUser["impersonation"];
+    if (payload.participantViewId) {
+      const view = await this.db.getRepository("ParticipantViewSession").findOne({ where: { id: payload.participantViewId } });
+      if (!participant || !session?.userId || !view || view.staffId !== session.userId || view.staffSessionId !== session.id || view.participantId !== payload.sub || view.endedAt || view.deletedAt || new Date(view.expiresAt).getTime() <= Date.now()) throw new UnauthorizedException("Participant view has ended");
+      const staff = await this.db.getRepository("User").findOne({ where: { id: view.staffId } });
+      if (!staff?.isActive || staff.mustChangePassword || ![Role.SUPER_ADMIN, Role.PROGRAM_MANAGER].includes(staff.role)) throw new UnauthorizedException("Staff access to this participant view has ended");
+      impersonation = { viewId: view.id, staffId: staff.id, staffName: `${staff.firstName || ""} ${staff.lastName || ""}`.trim() || staff.email, expiresAt: new Date(view.expiresAt).toISOString() };
+    } else if (!session || (participant ? session.participantId : session.userId) !== payload.sub) throw new UnauthorizedException("Session has ended");
     const account = await this.db.getRepository(participant ? "Participant" : "User").findOne({ where: { id: payload.sub }, ...(participant ? { relations: ["cohort"] } : {}) });
     if (!account || (participant ? account.status === "inactive" || account.programmeOptedOut : !account.isActive)) throw new UnauthorizedException("Account is deactivated");
+    if (impersonation && !account.cohort) throw new UnauthorizedException("Participant cohort is no longer accessible");
     const principal: AuthenticatedUser = {
       id: account.id, sessionId: session.id, email: account.email,
       role: participant ? Role.PARTICIPANT : account.role,
       firstName: account.firstName, lastName: account.lastName,
       avatarUrl: account.avatarUrl || account.profileImageUrl,
       mustChangePassword: account.mustChangePassword, isActive: true,
+      ...(impersonation ? { impersonation } : {}),
     };
     let cohort = account.cohort;
     if (participant) {

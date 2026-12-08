@@ -331,6 +331,8 @@ export class ChatGateway
       const secret = this.configService.getOrThrow<string>("jwt.secret");
       const claims = await this.jwtService.verifyAsync(token, { secret });
       const principal = await this.principalStrategy.validate(claims);
+      // Do not impersonate presence, typing, receipts or messages over sockets.
+      if (principal.impersonation) return null;
       return { ...principal, sub: principal.mentorId || principal.organizationId || principal.id, principalId: principal.id, exp: claims.exp };
     } catch (error) {
       return null;
