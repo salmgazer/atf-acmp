@@ -1,4 +1,5 @@
 "use client";
+import { formatUtcDeadline } from "@/lib/utc-deadline";
 
 import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/lib/stores/auth-store";
@@ -298,7 +299,7 @@ export function SubmissionForm({ stageId }: SubmissionFormProps) {
                 <h1 className="text-lg font-bold leading-tight">{stage.name}</h1>
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground mt-0.5">
                   <Calendar className="h-3.5 w-3.5 shrink-0" />
-                  <span>Due {format(deadline, "MMM d, yyyy")}</span>
+                  <span>Due <time dateTime={deadline.toISOString()}>{formatUtcDeadline(deadline)}</time></span>
                 </div>
               </div>
             </div>

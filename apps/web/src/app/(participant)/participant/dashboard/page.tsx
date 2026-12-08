@@ -25,7 +25,7 @@ import {
   ChevronRight,
   Lock
 } from "lucide-react";
-import { format, isPast, isFuture, differenceInDays } from "date-fns";
+import { isPast, isFuture, differenceInDays } from "date-fns";
 
 type TeamRole = "lead" | "co_lead" | "member";
 
@@ -67,13 +67,7 @@ function getDaysRemaining(deadline: string | Date | undefined): number | null {
  */
 function formatDeadline(deadline: string | Date | undefined): string {
   if (!deadline) return "Not set";
-  const date = new Date(deadline);
-  if (isPast(date)) return "Passed";
-  const days = differenceInDays(date, new Date());
-  if (days === 0) return "Today";
-  if (days === 1) return "Tomorrow";
-  if (days <= 7) return `${days} days left`;
-  return formatUtcDeadline(date);
+  return formatUtcDeadline(deadline);
 }
 
 /**
@@ -377,7 +371,7 @@ function DashboardContent() {
                     <div>
                       <div className="font-medium text-sm">{stage.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        Due: {format(new Date(stage.deadline), "MMM d, yyyy")}
+                        Due: <time dateTime={stage.deadline}>{formatUtcDeadline(stage.deadline)}</time>
                       </div>
                     </div>
                   </div>
