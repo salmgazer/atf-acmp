@@ -3,7 +3,7 @@ import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 const event = { id: "event-1", briefId: "event-brief", title: "Partner discussion", description: "Discuss team questions and next steps", startAt: "2030-06-01T10:00:00Z", endAt: "2030-06-01T11:00:00Z", timezone: "Africa/Accra", durationMinutes: 60, status: "scheduled", zoomJoinUrl: "https://zoom.us/j/123", revision: 0, attendeeCount: 4, deliveryPending: false };
 const brief = { id: "event-brief", title: "Event testing brief", description: "Brief description", problemStatement: "Problem", expectedOutcomes: "Outcomes", status: "approved", cohortId: "cohort-1", organizationId: "org-1", organization: { name: "Partner organization" }, maxTeams: 3, teamsCount: 1, revisionCount: 0, tags: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" };
 
-async function setup(context: BrowserContext, page: Page, options: { participant?: boolean; empty?: boolean; configured?: boolean; contact?: boolean } = {}) {
+async function setup(context: BrowserContext, page: Page, options: { participant?: boolean; empty?: boolean; configured?: boolean; contact?: boolean; teamBrief?: boolean; eventFailure?: boolean } = {}) {
   const portal = options.participant ? "participant" : "partner";
   const user = { id: "test-user", email: "user@example.test", firstName: "Test", lastName: "User", role: options.participant ? "participant" : "organization", onboardingComplete: true };
   const events = options.empty ? [] : [{ ...event }];
@@ -20,9 +20,10 @@ async function setup(context: BrowserContext, page: Page, options: { participant
     let data: unknown = [];
     if (path.endsWith("/auth/me")) data = user;
     else if (path.endsWith("/participants/me")) data = { ...user, participantId: "ATF-001", cohortId: "cohort-1", skills: [], interests: [] };
-    else if (path.endsWith("/briefs/event-brief")) data = brief;
+    else if (path.endsWith("/briefs/event-brief")) data = options.teamBrief ? { ...brief, source: "team", shareWithTeams: true, organizationId: null, organization: null } : brief;
     else if (path.endsWith("/teams")) data = { data: [], total: 0, totalPages: 1 };
     else if (path.endsWith("/brief-events/brief/event-brief")) {
+      if (options.eventFailure || options.teamBrief) { await route.fulfill({ status: options.teamBrief ? 404 : 503, json: { message: options.teamBrief ? "Brief not found" : "Temporarily unavailable" } }); return; }
       if (method === "POST") { const created = { ...event, ...body }; events.push(created); data = created; }
       else data = { events, canManage: !options.participant && !options.contact, host: { name: "Designated Brief Contact", email: "host@example.test", source: "brief" }, canHost: !options.participant, zoomConfigured: !options.participant && options.configured !== false };
     } else if (path.endsWith("/brief-events/event-1") && method === "PATCH") { Object.assign(events[0], body); data = events[0]; }
@@ -71,6 +72,26 @@ test("assigned participants can join Zoom and download an invitation without hos
   const downloading = page.waitForEvent("download");
   await section.getByRole("button", { name: "Add to calendar" }).click();
   expect((await downloading).suggestedFilename()).toBe("brief-event.ics");
+});
+
+for (const mobile of [false, true]) test(`a shared team brief without a partner has no false event error on ${mobile ? "mobile" : "desktop"}`, async ({ context, page }) => {
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const { requests } = await setup(context, page, { participant: true, teamBrief: true });
+  await page.goto("/participant/briefs/event-brief");
+  await expect(page.getByRole("heading", { name: brief.title, exact: true })).toBeVisible();
+  await expect(page.getByText("Brief description", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unable to load brief events. Please refresh the page.")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Brief events", exact: true })).toHaveCount(0);
+  expect(requests.filter(request => request.path.includes("/brief-events/"))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a real partner event-loading failure stays visible without hiding the brief", async ({ context, page }) => {
+  await setup(context, page, { participant: true, eventFailure: true });
+  await page.goto("/participant/briefs/event-brief");
+  await expect(page.getByText("Unable to load brief events. Please refresh the page.")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("Brief description", { exact: true })).toBeVisible();
 });
 
 test("organization hosting requests a protected host URL only when clicked", async ({ context, page }) => {
