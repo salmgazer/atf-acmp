@@ -8,6 +8,7 @@ import { Toaster } from "sonner";
 import { ChatProvider } from "@/lib/contexts/chat-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PushNotificationManager } from "@/components/push-notification-manager";
+import { ParticipantViewBoundary } from "@/components/participants/participant-view-banner";
 
 interface ProvidersProps {
   children: ReactNode;
@@ -41,7 +42,7 @@ export function Providers({ children }: ProvidersProps) {
         <TooltipProvider>
           <ChatProvider>
             <PushNotificationManager />
-            {children}
+            <ParticipantViewBoundary>{children}</ParticipantViewBoundary>
           </ChatProvider>
         </TooltipProvider>
         <Toaster position="top-right" richColors closeButton />

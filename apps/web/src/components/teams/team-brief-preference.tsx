@@ -26,7 +26,7 @@ export function TeamBriefPreferenceControl({ team, isLead }: { team: Team; isLea
       </select>
       <p className="text-sm text-muted-foreground">{choice === TeamBriefPreference.OWN ? "Your team will be excluded from partner brief assignment. Save your preference, then submit your problem brief for ATF review from the six steps page." : "Staff can assign your team an approved partner brief in a separate assignment run."}</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button onClick={save} disabled={update.isPending || choice === current}>{update.isPending ? "Saving…" : "Save brief preference"}</Button>
+      <Button participantWrite onClick={save} disabled={update.isPending || choice === current}>{update.isPending ? "Saving…" : "Save brief preference"}</Button>
     </> : <p className="text-sm text-muted-foreground">{current === TeamBriefPreference.OWN ? "This team plans to create its own brief and is excluded from partner brief assignment." : "This team receives a partner brief."} {team.briefId ? "Contact staff to unassign the current brief before switching to your own brief." : "Only the team lead can change this preference."}</p>}
   </section>;
 }

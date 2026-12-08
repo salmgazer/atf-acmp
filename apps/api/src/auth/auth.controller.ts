@@ -260,6 +260,7 @@ export class AuthController {
       id: user.id,
       email: user.email,
       role: user.role,
+      ...(user.impersonation ? { impersonation: user.impersonation } : {}),
     };
     
     // Include participant data if this is a participant

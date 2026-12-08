@@ -1,4 +1,5 @@
 "use client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useCallback, useState } from "react";
@@ -241,6 +242,7 @@ interface UseChatSocketOptions {
 }
 
 export function useChatSocket(options: UseChatSocketOptions) {
+  const view = useAuthStore(state => state.user?.impersonation);
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -251,7 +253,7 @@ export function useChatSocket(options: UseChatSocketOptions) {
   callbacksRef.current = options;
 
   useEffect(() => {
-    if (!options.token) return;
+    if (!options.token || view) return;
     
     // Avoid reconnecting if already connected with same token
     if (socketRef.current?.connected) {
@@ -342,7 +344,7 @@ export function useChatSocket(options: UseChatSocketOptions) {
     return () => {
       socket.disconnect();
     };
-  }, [options.token, queryClient]);
+  }, [options.token, queryClient, view]);
 
   const joinChannel = useCallback((channelId: string) => {
     socketRef.current?.emit("join_channel", { channelId });

@@ -1,4 +1,5 @@
 import type { StateStorage } from "zustand/middleware";
+import { participantViewActive, readViewAuth, writeViewAuth, removeViewAuth } from "./participant-view-storage";
 
 export const AUTH_STORAGE_KEY = "acmp-auth-store";
 export const AUTH_STORAGE_VERSION = 0;
@@ -6,20 +7,24 @@ const portals = ["staff", "participant", "partner", "mentor"];
 const roles = ["super_admin", "program_manager", "evaluator", "viewer", "participant", "organization", "mentor"];
 
 export function readAuthItem(key: string): string | null {
+  if (participantViewActive()) return readViewAuth(key);
   try { return typeof window === "undefined" ? null : window.localStorage.getItem(key); }
   catch { return null; }
 }
 
 export function writeAuthItem(key: string, value: string): boolean {
+  if (participantViewActive()) return writeViewAuth(key, value);
   try { window.localStorage.setItem(key, value); return true; }
   catch { return false; }
 }
 
 export function removeAuthItem(key: string): void {
+  if (participantViewActive()) { removeViewAuth(key); return; }
   try { window.localStorage.removeItem(key); } catch { /* Storage can be blocked by browser settings. */ }
 }
 
 export function writeAuthCookie(value: string): void {
+  if (participantViewActive()) return;
   try { document.cookie = value; } catch { /* A blocked cookie must not prevent local recovery. */ }
 }
 
@@ -33,6 +38,7 @@ function restoreAuthCookies(portal: string): boolean {
 }
 
 export function clearBrowserAuth(): void {
+  if (participantViewActive()) return;
   for (const key of [AUTH_STORAGE_KEY, "auth_token", "refresh_token"]) removeAuthItem(key);
   writeAuthCookie("auth_token=; path=/; max-age=0");
   writeAuthCookie("auth_portal=; path=/; max-age=0");
@@ -60,7 +66,7 @@ export const authSessionStorage: StateStorage = {
       // Saved storage can outlive the middleware marker cookie. Restore the
       // marker so the API can validate/renew the session instead of bouncing
       // between the login page and dashboard. Blocked cookies require sign-in.
-      if (!restoreAuthCookies(state.portal)) {
+      if (!participantViewActive() && !restoreAuthCookies(state.portal)) {
         clearBrowserAuth(); return null;
       }
       return raw;

@@ -27,6 +27,7 @@ export function PushNotificationManager() {
 
   // Initialize OneSignal and handle user login/logout
   useEffect(() => {
+    if (user?.impersonation) return;
     if (!isOneSignalConfigured()) {
       return;
     }

@@ -2,11 +2,13 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 type TextareaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement>;
 
 const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className, ...props }, ref) => {
+    const view = useAuthStore(state => state.user?.impersonation);
     return (
       <textarea
         className={cn(
@@ -15,6 +17,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
         )}
         ref={ref}
         {...props}
+        readOnly={props.readOnly || !!view}
       />
     );
   }

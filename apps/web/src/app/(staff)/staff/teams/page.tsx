@@ -1,4 +1,5 @@
 "use client";
+import { ViewAsParticipant } from "@/components/participants/view-as-participant";
 import { FormationSettingsPanel, FormationPolicySummary } from "@/components/teams/formation-settings";
 import { BUILDER_STATUS_LABELS, type FormationSettings } from "@acmp/shared";
 import { InactiveTeams } from "@/components/teams/staff-team-workflow";
@@ -82,6 +83,7 @@ const statusTabs: { value: TeamStatus | "all"; label: string }[] = [
 ];
 
 function TeamRow({ team }: { team: Team }) {
+  const lead = team.members?.find(member => member.role === "lead" && member.status === "confirmed" && member.participant);
   const confirmedCount = team.members?.filter(member => member.status === "confirmed").length ?? team.memberCount ?? 0;
   const pendingCount = team.members?.filter(member => member.status === "pending").length || 0;
   const config = statusConfig[team.status];
@@ -140,6 +142,7 @@ function TeamRow({ team }: { team: Team }) {
         >
           <Eye className="h-4 w-4" />
         </Link>
+        {lead && <ViewAsParticipant participantId={lead.participantId} name={`${lead.participant.firstName} ${lead.participant.lastName}`} />}
       </td>
     </tr>
   );

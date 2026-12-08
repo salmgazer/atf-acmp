@@ -5,6 +5,7 @@ import { StaffTeamWorkflow } from "@/components/teams/staff-team-workflow";
 import { TeamEligibility } from "@/components/teams/team-eligibility";
 import { hasStaffPermission, normalizeTeamCountry } from "@acmp/shared";
 import { useAuthStore } from "@/lib/stores/auth-store";
+import { ViewAsParticipant } from "@/components/participants/view-as-participant";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { use, useState } from "react";
 import Link from "next/link";
@@ -141,6 +142,7 @@ function MemberCard({
                 <RoleIcon className="mr-1 h-3 w-3" />
                 {config.label}
               </Badge>
+              <ViewAsParticipant participantId={member.participantId} name={`${member.participant.firstName} ${member.participant.lastName}`} />
             </div>
             <div className="flex items-center gap-3 mt-1 text-sm text-muted-foreground">
               <span className="flex items-center gap-1">
