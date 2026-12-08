@@ -2,11 +2,13 @@
 import { useEffect, useRef } from "react";
 import { useMarkAsRead } from "@/lib/api/hooks/use-chat";
 import { useChatContext } from "@/lib/contexts/chat-context";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 export const CHAT_IDLE_MS = 2 * 60_000;
 
 /** A connection or an open background tab does not mean messages were seen. */
 export function useChatReadReceipt(channelId: string, messageId: string | undefined, loaded: boolean, end: React.RefObject<HTMLDivElement | null>) {
+  const view = useAuthStore(state => state.user?.impersonation);
   const { mutate } = useMarkAsRead();
   const { setActiveChannelId, refreshUnreadCount } = useChatContext();
   const interaction = useRef(Date.now());
@@ -14,6 +16,7 @@ export function useChatReadReceipt(channelId: string, messageId: string | undefi
   const pending = useRef<string | null>(null);
 
   useEffect(() => {
+    if (view) return;
     let inView = false, disposed = false;
     const key = `${channelId}:${messageId}`;
     const sync = () => {
@@ -45,5 +48,5 @@ export function useChatReadReceipt(channelId: string, messageId: string | undefi
       for (const event of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) window.removeEventListener(event, activity, { capture: true });
       setActiveChannelId(null);
     };
-  }, [channelId, messageId, loaded, end, mutate, setActiveChannelId, refreshUnreadCount]);
+  }, [channelId, messageId, loaded, end, mutate, setActiveChannelId, refreshUnreadCount, view]);
 }

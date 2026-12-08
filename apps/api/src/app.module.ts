@@ -8,6 +8,8 @@ import { DEFAULT_RATE_LIMITS, RateLimitGuard } from "./common/guards/rate-limit.
 import { ScheduleModule } from "@nestjs/schedule";
 import { AuthModule } from "./auth/auth.module";
 import { JwtAuthGuard } from "./auth/guards/jwt-auth.guard";
+import { ParticipantViewGuard } from "./auth/participant-view.guard";
+import { ParticipantViewInterceptor, ParticipantViewQueryGuard } from "./auth/participant-view.interceptor";
 import { ResourceAccessGuard } from "./common/guards/resource-access.guard";
 import { RolesGuard } from "./auth/guards/roles.guard";
 import { EmailModule } from "./email/email.module";
@@ -110,9 +112,12 @@ import { dataSourceOptions } from "./database/data-source";
     UploadModule,
   ],
   providers: [
+    ParticipantViewQueryGuard,
+    { provide: APP_GUARD, useClass: ParticipantViewGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: ResourceAccessGuard },
+    { provide: APP_INTERCEPTOR, useClass: ParticipantViewInterceptor },
     { provide: APP_INTERCEPTOR, useClass: SafeContentInterceptor },
     // Global exception filter
     {

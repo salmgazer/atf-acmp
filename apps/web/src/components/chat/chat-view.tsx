@@ -1,4 +1,5 @@
 "use client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ export function ChatView({
   defaultChannelId,
   className,
 }: ChatViewProps) {
+  const view = useAuthStore(state => state.user?.impersonation);
   const [selectedChannelId, setSelectedChannelId] = useState<string | undefined>(undefined);
   const [hasUserSelected, setHasUserSelected] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -175,7 +177,7 @@ export function ChatView({
 
             {/* Input - fixed at bottom */}
             <div className="absolute bottom-0 left-0 right-0 bg-background border-t">
-              <MessageInput
+              {view ? <p className="p-4 text-sm text-muted-foreground">Messages can be viewed only during participant impersonation.</p> : <MessageInput
                 channelId={selectedChannelId}
                 replyTo={replyTo}
                 editingMessage={editingMessage}
@@ -183,7 +185,7 @@ export function ChatView({
                 onCancelReply={() => setReplyTo(null)}
                 onCancelEdit={() => setEditingMessage(null)}
                 onTyping={handleTyping}
-              />
+              />}
             </div>
           </>
         ) : (

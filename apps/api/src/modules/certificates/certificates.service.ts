@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { isParticipantView } from "@/auth/participant-view-context";
 import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, In } from "typeorm";
@@ -334,6 +335,7 @@ export class CertificatesService {
   }
 
   async recordDownload(certificateId: string): Promise<void> {
+    if (isParticipantView()) return;
     await this.certificateRepo.update(
       { certificateId },
       {

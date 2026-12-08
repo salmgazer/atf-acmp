@@ -1,5 +1,6 @@
 import { useAuthStore } from "@/lib/stores/auth-store";
 import { readAuthItem } from "@/lib/stores/auth-session-storage";
+import { participantViewActive } from "@/lib/stores/participant-view-storage";
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { toast } from "sonner";
 import { rateLimitError } from "./rate-limit";
@@ -7,6 +8,7 @@ import { rateLimitError } from "./rate-limit";
 // API configuration
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 const API_TIMEOUT = Number(process.env.NEXT_PUBLIC_API_TIMEOUT) || 30000;
+const participantViewMode = () => participantViewActive() || !!useAuthStore.getState().user?.impersonation;
 
 // Flag to prevent multiple 401 redirect attempts - reset after 5 seconds
 let isRedirecting = false;
@@ -49,6 +51,7 @@ export interface PaginatedResponse<T> {
  * This is a local implementation to avoid circular imports
  */
 async function tryRefreshToken(): Promise<string | null> {
+  if (participantViewMode()) return null;
   try {
     // Use a fresh axios instance to avoid interceptors
     const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true, timeout: API_TIMEOUT });
@@ -87,6 +90,9 @@ const createApiClient = (): AxiosInstance => {
   // Request interceptor
   client.interceptors.request.use(
     async (config) => {
+      if (participantViewMode() && !["get", "head", "options"].includes((config.method || "get").toLowerCase()) && config.url !== "/auth/participant-view/end") {
+        throw new Error("This participant view is read-only. Return to staff to make changes.");
+      }
       // Let Axios set the correct Content-Type for FormData
       if (config.data instanceof FormData) {
         delete config.headers["Content-Type"];
@@ -94,7 +100,8 @@ const createApiClient = (): AxiosInstance => {
 
       // Get auth token from localStorage if available
       if (typeof window !== "undefined") {
-        const token = readAuthItem("auth_token") || useAuthStore.getState().token;
+        const state = useAuthStore.getState();
+        const token = state.user?.impersonation ? state.token : readAuthItem("auth_token") || state.token;
         if (token) {
           config.headers.Authorization = `Bearer ${token}`;
         }
@@ -113,6 +120,10 @@ const createApiClient = (): AxiosInstance => {
       return response;
     },
     async (error) => {
+      if (participantViewMode()) {
+        if (error.response?.status === 401) { window.dispatchEvent(new Event("participant-view-ended")); return Promise.reject(new Error("This participant view has ended. Use Return to staff to continue.")); }
+        return Promise.reject(error);
+      }
       const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
       // Handle 401 Unauthorized

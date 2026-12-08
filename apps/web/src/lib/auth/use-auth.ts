@@ -6,6 +6,7 @@ import { useAuthStore, canAccessPortal, getLoginPath, getDashboardPath, type Por
 import { signOut, refreshAccessToken } from "@/lib/auth";
 import { api } from "@/lib/api/client";
 import { rateLimitRetrySeconds } from "@/lib/api/rate-limit";
+import { participantViewActive } from "@/lib/stores/participant-view-storage";
 
 interface UseAuthOptions {
   portal: Portal;
@@ -60,6 +61,7 @@ export function useAuth(options?: UseAuthOptions) {
           router.push(getDashboardPath(portal));
         }
       } catch (error: any) {
+        if (participantViewActive()) return;
         if (rateLimitRetrySeconds(error) !== null) return;
         // Token verification failed - try to refresh the token
         if (error?.response?.status === 401 || error?.message?.includes("401") || error?.message?.includes("Session expired")) {

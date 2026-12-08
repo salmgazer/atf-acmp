@@ -2,6 +2,7 @@
 
 import { StaffOnly, useStaffPermission } from "@/components/auth/staff-only";
 import { useAuthStore } from "@/lib/stores/auth-store";
+import { ViewAsParticipant } from "@/components/participants/view-as-participant";
 import { isAxiosError } from "axios";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -148,6 +149,7 @@ function ParticipantRow({ participant, selected, onSelect, onResend, busy }: {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem asChild><Link href={`/staff/participants/${participant.id}`}><Eye className="mr-2 h-4 w-4" />View participant</Link></DropdownMenuItem>
+            <ViewAsParticipant menu participantId={participant.id} name={`${participant.firstName} ${participant.lastName}`} />
             <StaffOnly permission="manage"><DropdownMenuItem disabled={busy || !canResendParticipantInvite(participant)} onClick={onResend}>
               <Send className="mr-2 h-4 w-4" />Resend invite
             </DropdownMenuItem></StaffOnly>

@@ -1,4 +1,5 @@
 "use client";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 import { BuilderProfileFields, builderAnswers } from "@/components/participants/builder-profile";
 import { validateBuilderProfile, recordedProgrammingLanguages } from "@acmp/shared";
@@ -68,6 +69,7 @@ function Choices({ title, value, onChange, options, description }: { title: stri
   return <fieldset className="space-y-3"><legend className="text-sm font-medium">{title}</legend>{description && <p className="text-sm text-muted-foreground">{description}</p>}<RadioGroup aria-label={title} value={value} onValueChange={onChange} className="gap-2">{options.map(option => <label htmlFor={`${id}-${option.value}`} key={option.value} className={cn("flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm", value === option.value && "border-primary bg-primary/5")}><RadioGroupItem id={`${id}-${option.value}`} value={option.value} />{option.label}</label>)}</RadioGroup></fieldset>;
 }
 function OnboardingContent() {
+  const view = useAuthStore(state => state.user?.impersonation);
   const router = useRouter();
   const { data: participant, isLoading, isError, error: profileError, refetch } = useCurrentParticipant();
   const { seconds: retrySeconds, capture: captureRateLimit } = useRateLimitCooldown();
@@ -81,7 +83,7 @@ function OnboardingContent() {
     if (participant.onboardingComplete && participant.preference?.matchingProfileCompletedAt) { router.replace("/participant/dashboard"); return; }
     if (draft) { if (!participant.mustChangePassword && step === 1) setStep(2); return; }
     let initial = initialDraft(participant), nextStep = participant.mustChangePassword ? 1 : 2;
-    if (storageKey) try {
+    if (storageKey && !view) try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
       if (saved?.expires > Date.now() && saved.version === 2) {
         const parsed = draftSchema.safeParse(saved.draft);
@@ -91,11 +93,11 @@ function OnboardingContent() {
     const imported = initialDraft(participant).profile;
     for (const [field] of profileFields) if (isParticipantReadOnlyField(field)) initial.profile[field] = imported[field];
     setDraft(initial); setStep(nextStep);
-  }, [participant, draft, router, step, storageKey]);
+  }, [participant, draft, router, step, storageKey, view]);
   useEffect(() => {
-    if (!storageKey || !draft || step === 1 || finished || participant?.preference?.matchingProfileCompletedAt) return;
+    if (view || !storageKey || !draft || step === 1 || finished || participant?.preference?.matchingProfileCompletedAt) return;
     try { sessionStorage.setItem(storageKey, JSON.stringify({ version: 2, draft, step, expires: Date.now() + 86400000 })); } catch { /* A draft is optional. */ }
-  }, [storageKey, draft, step, finished, participant?.preference?.matchingProfileCompletedAt]);
+  }, [storageKey, draft, step, finished, participant?.preference?.matchingProfileCompletedAt, view]);
   const changePassword = async (values: PasswordData) => {
     if (!participant || retrySeconds) return;
     try { await password.mutateAsync({ currentPassword: participant.participantId, newPassword: values.newPassword }); await refetch(); setStep(2); } catch (failure) { if (!captureRateLimit(failure)) toast.error(failure instanceof Error ? failure.message : "Could not change your password. Please try again."); }

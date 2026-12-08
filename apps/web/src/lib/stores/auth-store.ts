@@ -14,6 +14,7 @@ export type Role =
 export type Portal = "staff" | "partner" | "participant" | "mentor";
 
 export interface AuthUser {
+  impersonation?: { viewId: string; staffId: string; staffName: string; expiresAt: string };
   id: string;
   email: string;
   role: Role;

@@ -1,6 +1,7 @@
 import { apiClient, withSessionRenewal } from "@/lib/api/client";
 import { useAuthStore, type AuthUser, type Portal } from "@/lib/stores/auth-store";
 import { rateLimitError } from "@/lib/api/rate-limit";
+import { participantViewActive, endParticipantView } from "@/lib/stores/participant-view-storage";
 
 interface LoginResponse {
   accessToken: string;
@@ -32,6 +33,7 @@ export async function signInWithEmail(
  * Sign out and clear local state
  */
 export async function signOut(): Promise<void> {
+  if (participantViewActive()) { await endParticipantView(); return; }
   try {
 await apiClient.post("/auth/logout", {});
   } catch (error) {
@@ -48,6 +50,7 @@ await apiClient.post("/auth/logout", {});
  * Refresh access token using refresh token
  */
 export async function refreshAccessToken(): Promise<string | null> {
+  if (participantViewActive()) return null;
 try {
     const response = await apiClient.post<LoginResponse>("/auth/refresh", {});
 

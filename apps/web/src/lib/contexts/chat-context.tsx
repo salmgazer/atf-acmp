@@ -103,7 +103,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
 
   // Setup WebSocket connection
   useEffect(() => {
-    if (!token || !isAuthenticated) return;
+    if (!token || !isAuthenticated || user?.impersonation) return;
 
     // Avoid reconnecting if already connected
     if (socketRef.current?.connected) {
@@ -164,7 +164,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [token, isAuthenticated, queryClient]);
+  }, [token, isAuthenticated, user?.impersonation, queryClient]);
 
   return (
     <ChatContext.Provider value={{
