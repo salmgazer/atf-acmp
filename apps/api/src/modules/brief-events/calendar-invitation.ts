@@ -6,6 +6,7 @@ export interface CalendarInvitationInput {
   startAt: Date;
   endAt: Date;
   joinUrl: string;
+  joinLabel?: string;
   organizer: string;
   attendee: string;
   cancelled: boolean;
@@ -37,7 +38,7 @@ export function calendarInvitation(input: CalendarInvitationInput): { method: "R
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ATF//ACMP Brief Events//EN", "CALSCALE:GREGORIAN", `METHOD:${method}`, "BEGIN:VEVENT",
     `UID:brief-event-${input.eventId}@acmp.atf.africa`, `SEQUENCE:${input.sequence}`, `DTSTAMP:${timestamp(input.updatedAt)}`,
     `DTSTART:${timestamp(input.startAt)}`, `DTEND:${timestamp(input.endAt)}`, `SUMMARY:${escapeText(input.title)}`,
-    `DESCRIPTION:${escapeText(input.description + "\n\nJoin Zoom: " + input.joinUrl)}`, `LOCATION:${escapeText(input.joinUrl)}`,
+    `DESCRIPTION:${escapeText(input.description + "\n\n" + (input.joinLabel || "Join Zoom") + ": " + input.joinUrl)}`, `LOCATION:${escapeText(input.joinUrl)}`,
     `ORGANIZER:mailto:${input.organizer}`, `ATTENDEE;RSVP=TRUE:mailto:${input.attendee}`, `STATUS:${input.cancelled ? "CANCELLED" : "CONFIRMED"}`,
     "END:VEVENT", "END:VCALENDAR"];
   return { method, content: lines.map(foldLine).join("\r\n") + "\r\n" };

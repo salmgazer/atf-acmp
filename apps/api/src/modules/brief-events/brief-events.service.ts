@@ -218,10 +218,16 @@ export class BriefEventsService {
     return this.config.get<string>("RESEND_FROM_EMAIL") || this.config.get<string>("SMTP_FROM_EMAIL") || this.config.get<string>("email.fromEmail") || "noreply@atf.africa";
   }
 
-  private invitation(event: BriefEvent, attendee: Pick<BriefEventAttendee, "sequence" | "email" | "active">, brief: Brief) {
+  private hostEntryUrl(event: BriefEvent): string {
+    const portal = this.config.get<string>("FRONTEND_URL", "http://localhost:3000").replace(/\/$/, "");
+    return `${portal}/partners/events/${event.id}/host`;
+  }
+
+  private invitation(event: BriefEvent, attendee: Pick<BriefEventAttendee, "sequence" | "email" | "active">, brief: Brief, asHost = false) {
     return calendarInvitation({ eventId: event.id, sequence: attendee.sequence, title: event.title,
-      description: `${brief.organization.name} — ${brief.title}\n\n${event.description}`,
-      startAt: event.startAt, endAt: event.endAt, joinUrl: event.zoomJoinUrl, organizer: this.organizerEmail(),
+      description: `${brief.organization.name} — ${brief.title}\n\n${event.description}${asHost ? "\n\nYou are the designated partner host. Sign in with your invited email and select Start as host. ATF staff do not need to attend." : ""}`,
+      startAt: event.startAt, endAt: event.endAt, joinUrl: asHost ? this.hostEntryUrl(event) : event.zoomJoinUrl,
+      joinLabel: asHost ? "Start as host" : undefined, organizer: this.organizerEmail(),
       attendee: attendee.email, cancelled: !attendee.active || event.status === "cancelled", updatedAt: event.updatedAt });
   }
 
@@ -232,7 +238,8 @@ export class BriefEventsService {
     const access = await this.access(brief, actor);
     if (!access.canView) throw new ForbiddenException("Only assigned team members can access this event");
     const attendee = actor.role === "participant" ? await this.db.getRepository(BriefEventAttendee).findOneBy({ eventId: id, participantId: actor.id }) : null;
-    return this.invitation(event, attendee || { sequence: event.revision, email: actor.email || brief.organization.email, active: event.status === "scheduled" } as BriefEventAttendee, brief).content;
+    return this.invitation(event, attendee || { sequence: event.revision, email: actor.email || brief.organization.email, active: event.status === "scheduled" } as BriefEventAttendee, brief,
+      actor.role === "organization" && access.canHost).content;
   }
 
   private scheduleSync(id: string) {
@@ -335,11 +342,12 @@ export class BriefEventsService {
       if (invite.emailSequence >= invite.sequence) continue;
       const cancelled = !invite.active || event.status === "cancelled";
       const subject = `${cancelled ? "Host invitation cancelled" : invite.sequence ? "Host invitation updated" : "Host invitation"}: ${event.title}`;
-      const portal = this.config.get<string>("FRONTEND_URL", "http://localhost:3000").replace(/\/$/, "");
       const time = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: event.timezone }).format(event.startAt);
-      const text = `${brief.organization.name}\nBrief: ${brief.title}\n${event.title}\n${time} (${event.timezone})\n\n${event.description}\n\n${cancelled ? "You are no longer hosting this event." : `You are the designated host. Sign in with ${invite.email} and use the protected Host event button: ${portal}/partners/briefs/${brief.id}#events`}`;
+      const hostUrl = this.hostEntryUrl(event);
+      const text = `${brief.organization.name}\nBrief: ${brief.title}\n${event.title}\n${time} (${event.timezone})\n\n${event.description}\n\n${cancelled ? "You are no longer hosting this event." : `You are the designated host. Sign in with ${invite.email} and select Start as host: ${hostUrl}\nThis opens Zoom with host controls. ATF staff do not need to attend.`}`;
       try {
-        await this.email.sendCalendarInvitation(invite.email, subject, `<p style="white-space:pre-wrap">${escapeHtml(text)}</p>`, text, this.invitation(event, invite, brief));
+        const action = cancelled ? "" : `<p><a href="${escapeHtml(hostUrl)}">Start as host</a></p>`;
+        await this.email.sendCalendarInvitation(invite.email, subject, `<p style="white-space:pre-wrap">${escapeHtml(text)}</p>${action}`, text, this.invitation(event, invite, brief, true));
         await repo.update(invite.id, { emailSequence: invite.sequence });
       } catch { errors.push("Host invitations are pending"); }
     }
