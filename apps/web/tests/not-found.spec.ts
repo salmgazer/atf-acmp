@@ -28,7 +28,7 @@ test('the error and home navigation are available without JavaScript', async ({ 
   } finally { await context.close(); }
 });
 
-for (const theme of ['light', 'dark']) test(`the 404 fits a mobile screen in ${theme} mode`, async ({ page }) => {
+for (const theme of ['light', 'dark']) test(`the 404 fits a mobile screen in ${theme} mode`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(theme => localStorage.setItem('theme', theme), theme);
   await page.route('**/*onesignal*', route => route.abort());
@@ -37,7 +37,7 @@ for (const theme of ['light', 'dark']) test(`the 404 fits a mobile screen in ${t
   await expect(page.locator('html')).toHaveClass(new RegExp(theme));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByRole('link', { name: 'Back to home', exact: true })).toBeInViewport();
-  await page.screenshot({ path: `/private/tmp/acmp-not-found-mobile-${theme}.png` });
+  await page.screenshot({ path: testInfo.outputPath(`not-found-mobile-${theme}.png`) });
 });
 
 for (const entry of [

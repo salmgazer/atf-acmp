@@ -6,7 +6,7 @@
 - [x] Confirmed participants of all assigned, non-disqualified teams receive calendar invitation emails, in-app notifications and push notifications.
 - [x] Teams assigned later receive invitations automatically; departed participants receive cancellations.
 - [x] Rescheduling and cancellation update the same calendar invitation.
-- [x] Protected hosting is available to organization owners/admins and program managers.
+- [x] Protected hosting is available to the designated brief/partner contact and program managers.
 - [x] Pending deliveries persist in PostgreSQL and retry after failures or application restarts.
 - [x] Pass Zoom settings from GitHub environment variables/secrets to the staging and production API deployments.
 - [x] Configure the shared Zoom account variables and encrypted client secret in both GitHub environments.
@@ -17,9 +17,13 @@
 
 Open **Partners → Briefs → a brief → Brief events → Schedule event**. Enter the event title, discussion agenda, date/time and duration. Times are entered in the organizer's browser timezone and stored as UTC timestamps with the event timezone for display.
 
-The organization can use **Host event** to start the meeting; participants use **Join Zoom**. Staff can manage events on the staff brief detail page. Participant brief pages show events only when the participant has confirmed membership in a team currently assigned to that brief. Read-only organization members and other staff roles cannot manage or host events.
+The brief's designated partner contact uses the primary **Start as host** action to open Zoom with host controls; ATF staff do not need to attend. The brief main contact is selected first, with the partner main contact as fallback. A designated contact can host even when their partner membership is read-only, without gaining event-management permissions. Participants and other partner contacts use **Join Zoom** as attendees. Staff program managers can host through their authorized staff view.
 
-Host links are fetched fresh from Zoom after authorization, returned with `Cache-Control: private, no-store`, and never stored in the event, exposed in lists, or included in emails. The shared host uses a waiting room and does not allow participants to join before a host starts the meeting.
+Host invitation emails and their calendar attachments point to `/partners/events/:id/host`, where the partner signs in and explicitly selects **Start as host**. Host calendar downloads use this protected portal URL too. The API rechecks the current designated contact on every start, so a forwarded invitation or former contact does not gain host access. The portal navigates in the same tab to avoid pop-up blocking. Participant invitations and calendars retain the ordinary Zoom attendee link.
+
+Zoom host links are fetched fresh after authorization, returned with `Cache-Control: private, no-store`, and never stored in the event, exposed in lists, or included in emails. Meetings remain owned by ATF's shared Zoom account; the designated partner uses the authorized start link to operate as host. This avoids requiring a separate paid ATF-account Zoom license for every external partner. Creating a Zoom `alternative_hosts` entry for arbitrary external email addresses would require licensed users on the same Zoom account.
+
+New meetings retain their waiting room until the designated partner starts/admitting attendees; automatic cloud recording remains enabled. The six existing production meetings repaired on December 9, 2026 separately have approved hostless joining and disabled waiting rooms, with their existing links/passcodes preserved. Rescheduling does not overwrite those repaired access settings.
 
 ## Local configuration
 

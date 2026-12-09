@@ -3,7 +3,7 @@ import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 const event = { id: "event-1", briefId: "event-brief", title: "Partner discussion", description: "Discuss team questions and next steps", startAt: "2030-06-01T10:00:00Z", endAt: "2030-06-01T11:00:00Z", timezone: "Africa/Accra", durationMinutes: 60, status: "scheduled", zoomJoinUrl: "https://zoom.us/j/123", revision: 0, attendeeCount: 4, deliveryPending: false };
 const brief = { id: "event-brief", title: "Event testing brief", description: "Brief description", problemStatement: "Problem", expectedOutcomes: "Outcomes", status: "approved", cohortId: "cohort-1", organizationId: "org-1", organization: { name: "Partner organization" }, maxTeams: 3, teamsCount: 1, revisionCount: 0, tags: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" };
 
-async function setup(context: BrowserContext, page: Page, options: { participant?: boolean; empty?: boolean; configured?: boolean; contact?: boolean; teamBrief?: boolean; eventFailure?: boolean } = {}) {
+async function setup(context: BrowserContext, page: Page, options: { participant?: boolean; empty?: boolean; configured?: boolean; contact?: boolean; teamBrief?: boolean; eventFailure?: boolean; nonHost?: boolean; hostFailure?: boolean } = {}) {
   const portal = options.participant ? "participant" : "partner";
   const user = { id: "test-user", email: "user@example.test", firstName: "Test", lastName: "User", role: options.participant ? "participant" : "organization", onboardingComplete: true };
   const events = options.empty ? [] : [{ ...event }];
@@ -25,10 +25,13 @@ async function setup(context: BrowserContext, page: Page, options: { participant
     else if (path.endsWith("/brief-events/brief/event-brief")) {
       if (options.eventFailure || options.teamBrief) { await route.fulfill({ status: options.teamBrief ? 404 : 503, json: { message: options.teamBrief ? "Brief not found" : "Temporarily unavailable" } }); return; }
       if (method === "POST") { const created = { ...event, ...body }; events.push(created); data = created; }
-      else data = { events, canManage: !options.participant && !options.contact, host: { name: "Designated Brief Contact", email: "host@example.test", source: "brief" }, canHost: !options.participant, zoomConfigured: !options.participant && options.configured !== false };
+      else data = { events, canManage: !options.participant && !options.contact, host: { name: "Designated Brief Contact", email: "host@example.test", source: "brief" }, canHost: !options.participant && !options.nonHost, zoomConfigured: !options.participant && options.configured !== false };
     } else if (path.endsWith("/brief-events/event-1") && method === "PATCH") { Object.assign(events[0], body); data = events[0]; }
     else if (path.endsWith("/brief-events/event-1/cancel")) { Object.assign(events[0], { status: "cancelled", zoomJoinUrl: null }); data = events[0]; }
-    else if (path.endsWith("/brief-events/event-1/start")) data = { startUrl: "https://zoom.us/s/123?zak=protected-host-token" };
+    else if (path.endsWith("/brief-events/event-1/start")) {
+      if (options.hostFailure) { await route.fulfill({ status: 403, json: { message: "Only the brief's designated host can start this event" } }); return; }
+      data = { startUrl: "https://zoom.us/s/123?zak=protected-host-token" };
+    }
     else if (path.endsWith("/brief-events/event-1/calendar")) { await route.fulfill({ contentType: "text/calendar", body: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n" }); return; }
     else if (path.endsWith("/unread-count")) data = { count: 0 };
     await route.fulfill({ json: data });
@@ -67,7 +70,7 @@ test("assigned participants can join Zoom and download an invitation without hos
   const section = page.getByRole("region", { name: "Brief events", exact: true });
   await expect(section.getByText(event.description)).toBeVisible();
   await expect(section.getByRole("link", { name: "Join Zoom" })).toHaveAttribute("href", event.zoomJoinUrl);
-  await expect(section.getByRole("button", { name: "Host event" })).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Start as host" })).toHaveCount(0);
   await expect(section.getByRole("button", { name: "Schedule event" })).toHaveCount(0);
   const downloading = page.waitForEvent("download");
   await section.getByRole("button", { name: "Add to calendar" }).click();
@@ -94,17 +97,55 @@ test("a real partner event-loading failure stays visible without hiding the brie
   await expect(page.getByText("Brief description", { exact: true })).toBeVisible();
 });
 
-test("organization hosting requests a protected host URL only when clicked", async ({ context, page }) => {
+for (const mobile of [false, true]) test(`designated partners enter as hosts without pop-ups on ${mobile ? "mobile" : "desktop"}`, async ({ context, page }) => {
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
   const { requests } = await setup(context, page);
   await context.route("https://zoom.us/**", route => route.fulfill({ contentType: "text/html", body: "<p>Mock Zoom host</p>" }));
   await page.goto("/partners/briefs/event-brief");
-  const host = page.getByRole("region", { name: "Brief events", exact: true }).getByRole("button", { name: "Host event", exact: true });
+  const section = page.getByRole("region", { name: "Brief events", exact: true });
+  const host = section.getByRole("button", { name: "Start as host", exact: true });
   await expect(host).toBeVisible();
+  await expect(section.getByRole("link", { name: "Join Zoom" })).toHaveCount(0);
   expect(requests.some(request => request.path.endsWith("/start"))).toBe(false);
-  const popup = page.waitForEvent("popup");
   await host.click();
-  await expect(await popup).toHaveURL(/zoom\.us\/s\/123/);
+  await expect(page).toHaveURL(/zoom\.us\/s\/123/);
+  expect(context.pages()).toHaveLength(1);
   expect(requests.filter(request => request.method === "POST" && request.path.endsWith("/start"))).toHaveLength(1);
+});
+
+test("a partner who is not the designated host keeps the attendee link", async ({ context, page }) => {
+  const { requests } = await setup(context, page, { nonHost: true });
+  await page.goto("/partners/briefs/event-brief");
+  const section = page.getByRole("region", { name: "Brief events", exact: true });
+  await expect(section.getByRole("link", { name: "Join Zoom" })).toHaveAttribute("href", event.zoomJoinUrl);
+  await expect(section.getByRole("button", { name: "Start as host" })).toHaveCount(0);
+  expect(requests.some(request => request.path.endsWith("/start"))).toBe(false);
+});
+
+test("the host calendar link opens a protected portal page and launches only after an explicit action", async ({ context, page }) => {
+  const { requests } = await setup(context, page, { contact: true });
+  await context.route("https://zoom.us/**", route => route.fulfill({ contentType: "text/html", body: "<p>Mock Zoom host</p>" }));
+  await page.goto("/partners/events/event-1/host");
+  await expect(page.getByRole("heading", { name: "Host your brief event" })).toBeVisible();
+  expect(requests.some(request => request.path.endsWith("/start"))).toBe(false);
+  await page.getByRole("button", { name: "Start as host", exact: true }).click();
+  await expect(page).toHaveURL(/zoom\.us\/s\/123/);
+  expect(requests.filter(request => request.method === "POST" && request.path.endsWith("/start"))).toHaveLength(1);
+});
+
+test("a signed-out host returns to the meeting entry after partner sign-in", async ({ page }) => {
+  await page.goto("/partners/events/event-1/host");
+  await expect(page).toHaveURL(/\/partners\/login\?/);
+  expect(new URL(page.url()).searchParams.get("returnTo")).toBe("/partners/events/event-1/host");
+});
+
+test("a host link cannot bypass the server's designated-host authorization", async ({ context, page }) => {
+  const { requests } = await setup(context, page, { nonHost: true, hostFailure: true });
+  await page.goto("/partners/events/event-1/host");
+  await page.getByRole("button", { name: "Start as host", exact: true }).click();
+  await expect(page.getByText("Only the brief's designated host can start this event").first()).toBeVisible();
+  await expect(page).toHaveURL(/\/partners\/events\/event-1\/host$/);
+  expect(requests.filter(request => request.path.endsWith("/start"))).toHaveLength(1);
 });
 
 test("event scheduling explains when shared Zoom configuration is missing", async ({ context, page }) => {
@@ -120,6 +161,6 @@ test("a designated brief contact can host without scheduling, editing or cancell
   await page.goto("/partners/briefs/event-brief");
   const section = page.getByRole("region", { name: "Brief events", exact: true });
   await expect(section.getByText("Event host: Designated Brief Contact (brief main contact)")).toBeVisible();
-  await expect(section.getByRole("button", { name: "Host event", exact: true })).toBeVisible();
+  await expect(section.getByRole("button", { name: "Start as host", exact: true })).toBeVisible();
   for (const action of ["Schedule event", "Edit event", "Cancel event"]) await expect(section.getByRole("button", { name: action, exact: true })).toHaveCount(0);
 });
