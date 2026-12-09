@@ -27,6 +27,7 @@ export function BriefEvents({ briefId }: { briefId: string }) {
   const [description, setDescription] = useState("");
   const [startAt, setStartAt] = useState("");
   const [durationMinutes, setDurationMinutes] = useState(60);
+  const [hostingId, setHostingId] = useState<string | null>(null);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   function showEditor(event?: BriefEvent) {
@@ -56,6 +57,7 @@ export function BriefEvents({ briefId }: { briefId: string }) {
         {data.canManage && <Button size="sm" disabled={!data.zoomConfigured} onClick={() => showEditor()}><CalendarPlus className="mr-2 h-4 w-4" />Schedule event</Button>}
       </div>
       {data.host && <p className="mt-2 text-sm text-muted-foreground">Event host: {data.host.name}{data.host.source === "partner" ? " (partner main contact)" : " (brief main contact)"}</p>}
+      {data.canHost && <p className="mt-2 text-sm text-muted-foreground">You are a host for this event. Use Start as host to open Zoom with host controls. ATF staff do not need to attend.</p>}
       {data.canManage && <p className="mt-2 text-sm text-muted-foreground">Confirmed participants in every team assigned to this brief receive calendar invitations, email, and push notifications. Teams assigned later are invited automatically.</p>}
       {data.canManage && !data.zoomConfigured && <p className="mt-3 rounded-md bg-muted p-3 text-sm">Event scheduling will be available once staff connects the shared ATF Zoom account.</p>}
       <div className="mt-4 space-y-4">
@@ -69,9 +71,12 @@ export function BriefEvents({ briefId }: { briefId: string }) {
               <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{event.description}</p>
               {data.canManage && <p className="mt-3 text-xs text-muted-foreground">{event.attendeeCount || 0} invited participants{event.deliveryPending ? " · Invitations or meeting updates are pending; ACMP will retry automatically." : ""}</p>}
               <div className="mt-4 flex flex-wrap gap-2">
-                {upcoming && event.zoomJoinUrl && <Button asChild size="sm"><a href={event.zoomJoinUrl} target="_blank" rel="noopener noreferrer"><Video className="mr-2 h-4 w-4" />Join Zoom</a></Button>}
+                {data.canHost && upcoming && <Button size="sm" disabled={hostingId !== null} onClick={async () => {
+                  setHostingId(event.id);
+                  try { await hostBriefEvent(event.id); } finally { setHostingId(null); }
+                }}>{hostingId === event.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Video className="mr-2 h-4 w-4" />}Start as host</Button>}
+                {!data.canHost && upcoming && event.zoomJoinUrl && <Button asChild size="sm"><a href={event.zoomJoinUrl} target="_blank" rel="noopener noreferrer"><Video className="mr-2 h-4 w-4" />Join Zoom</a></Button>}
                 <Button variant="outline" size="sm" onClick={() => downloadBriefEventCalendar(event.id).catch(() => toast.error("Could not download the calendar invitation"))}><Download className="mr-2 h-4 w-4" />Add to calendar</Button>
-                {data.canHost && upcoming && <Button size="sm" variant="outline" onClick={() => hostBriefEvent(event.id)}><Video className="mr-2 h-4 w-4" />Host event</Button>}
                 {data.canManage && upcoming && <>
                   <Button size="sm" variant="outline" onClick={() => showEditor(event)}><Pencil className="mr-2 h-4 w-4" />Edit event</Button>
                   <Button size="sm" variant="outline" onClick={() => setCancelling(event)}>Cancel event</Button>

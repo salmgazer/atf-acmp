@@ -103,14 +103,12 @@ export async function downloadBriefEventCalendar(id: string) {
 }
 
 export async function hostBriefEvent(id: string): Promise<void> {
-  const hostWindow = window.open("about:blank", "_blank");
-  if (!hostWindow) { toast.error("Allow pop-ups to start the Zoom meeting"); return; }
-  hostWindow.opener = null;
   try {
     const result = await api.post<{ startUrl: string }>(`/brief-events/${id}/start`);
-    hostWindow.location.replace(result.startUrl);
+    // Navigate from the explicit host action without requiring a pop-up. The API
+    // resolves the current designated partner and fetches a fresh Zoom host URL.
+    window.location.assign(result.startUrl);
   } catch (error) {
-    hostWindow.close();
     toast.error(error instanceof Error ? error.message : "Could not start the Zoom meeting");
   }
 }
