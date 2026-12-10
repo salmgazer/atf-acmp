@@ -1,4 +1,5 @@
 import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
+import { reconcileTeamBuildActivation } from "@/common/services/team-rules";
 import { Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { EvaluationsService } from "../evaluations/evaluations.service";
@@ -732,8 +733,6 @@ export class SubmissionsService {
       if (submission.content.briefId !== team.briefId) throw new BadRequestException("The team brief changed; a new proposal is required");
       if (!report.canStartChallenge) throw new BadRequestException(report.challengeIssues.map(issue => issue.message).join("; "));
       if (!submission.evaluatedAt || !submission.feedback?.proposalScores) throw new BadRequestException("Score the six proposal criteria before approving");
-      const warmupStage = await this.stageRepository.findOne({ where: { cohortId: team.cohortId, workflowKey: "warmup" } });
-      if (!warmupStage) await this.teamRepository.update(team.id, { challengeStartedAt: new Date(), status: "active" as any });
     }
     submission.status = SubmissionStatus.APPROVED;
     submission.approvedAt = new Date();
@@ -742,6 +741,7 @@ export class SubmissionsService {
 
     const savedSubmission = await this.submissionRepository.save(submission);
     // Notify team members
+    if (stage?.workflowKey === "proposal") await reconcileTeamBuildActivation(this.teamRepository.manager, submission.teamId, "proposal_approval");
     await this.notifyTeamOfApprovalResult(savedSubmission, true, dto.approvalNotes);
 
     return savedSubmission;

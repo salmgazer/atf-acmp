@@ -6,7 +6,10 @@ import { DataSource } from "typeorm";
 import { randomUUID } from "crypto";
 import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
 import { Participant, ParticipantPreference, ParticipantStatus } from "@/database/entities/participant.entity";
-import { Team, TeamMember, TeamRole, TeamMemberStatus } from "@/database/entities/team.entity";
+import { Team, TeamMember, TeamRole, TeamMemberStatus, TeamStatus } from "@/database/entities/team.entity";
+import { AuditLog } from "@/database/entities/audit-log.entity";
+import { participantViewContext } from "@/auth/participant-view-context";
+import { TeamBuildActivationService } from "@/modules/team-workflow/team-build-activation.service";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
 import { Stage, StageType, Submission, SubmissionHistory, SubmissionStatus } from "@/database/entities/stage.entity";
 import { User } from "@/database/entities/user.entity";
@@ -17,7 +20,7 @@ import { TeamWorkflowService } from "@/modules/team-workflow/team-workflow.servi
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
 import { assertProposalPassed } from "@/common/services/team-workflow";
-import { assertChallengeStarted } from "@/common/services/team-rules";
+import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { isQualifiedBuilder } from "@acmp/shared";
 jest.mock("@/modules/evaluations/warmup-deployment", () => ({ ...jest.requireActual("@/modules/evaluations/warmup-deployment"), inspectWarmupDeployment: jest.fn() }));
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
@@ -62,6 +65,12 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await processor.process({ id: job.id, data: { teamId: team.id, stageId: warmup.id, cohortId: cohort.id, evaluationJobId: job.id }, attemptsMade: 0, opts: { attempts: 1 } } as any);
     return db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
   }
+  async function passedButUnstarted() {
+    await submissions.submit(lead.id, payload());
+    await evaluate();
+    await db.getRepository(Team).update(team.id, { status: TeamStatus.FORMING, challengeStartedAt: null });
+  }
+  const activation = () => db.getRepository(Team).findOneByOrFail({ id: team.id });
   it("retains builder qualification pending confirmation, confirms Other language without a proficiency threshold and rejects stale writes", async () => {
     expect(isQualifiedBuilder(lead)).toBe(true);
     const saved = await participants.confirmBuilderProfile(lead.id, { ...answers(), expectedUpdatedAt: lead.updatedAt.toISOString() });
@@ -125,5 +134,73 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     });
     expect((await evaluate()).feedback).toBeNull();
     expect((await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id })).status).toBe("cancelled");
+  });
+
+  it("reports automatic activation without writing, and requires the warmup after learning checks pass", async () => {
+    const state = await teamBuildActivation(db.manager, await teamRuleContext(db.manager, team.id));
+    expect(state).toMatchObject({ mode: "automatic", ready: false, started: false });
+    expect(state.blockers.join(" ")).toContain("warmup");
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(false);
+    expect((await activation()).challengeStartedAt).toBeNull();
+  });
+  it("automatically catches up a team after staff correct learning eligibility, with a single audit entry", async () => {
+    await passedButUnstarted();
+    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: false });
+    await new TeamBuildActivationService(db).reconcilePendingTeams();
+    expect((await activation()).challengeStartedAt).toBeNull();
+    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: true });
+    const before = await db.getRepository(AuditLog).countBy({ entityId: team.id, description: "Automatically unlocked the build phase" });
+    await Promise.all([reconcileTeamBuildActivation(db.manager, team.id), reconcileTeamBuildActivation(db.manager, team.id)]);
+    const started = await activation();
+    expect(started.status).toBe(TeamStatus.ACTIVE); expect(started.challengeStartedAt).toBeInstanceOf(Date);
+    expect(await db.getRepository(AuditLog).countBy({ entityId: team.id, description: "Automatically unlocked the build phase" })).toBe(before + 1);
+    await new TeamBuildActivationService(db).reconcilePendingTeams();
+    expect((await activation()).challengeStartedAt).toEqual(started.challengeStartedAt);
+  });
+  it("the scheduled reconciliation activates an already-eligible existing team without a participant action", async () => {
+    await passedButUnstarted();
+    await new TeamBuildActivationService(db).reconcilePendingTeams();
+    expect(await activation()).toMatchObject({ status: TeamStatus.ACTIVE, challengeStartedAt: expect.any(Date) });
+  });
+  it("a valid build operation can catch up before the next scheduled reconciliation", async () => {
+    await passedButUnstarted();
+    await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
+    expect((await activation()).status).toBe(TeamStatus.ACTIVE);
+  });
+  it.each(["certificate", "proposal", "configuration", "brief", "opt_out", "disqualified", "archived", "inactive_warmup", "inactive_proposal"])("does not auto-activate when %s requirements no longer pass", async change => {
+    await passedButUnstarted();
+    if (change === "certificate") await db.getRepository(Participant).update(lead.id, { learningCertificateId: null as any });
+    if (change === "proposal") await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.REJECTED });
+    if (change === "configuration") await db.getRepository(Stage).update(warmup.id, { instructions: "Changed exercise" });
+    if (change === "brief") await db.getRepository(Team).update(team.id, { briefId: null as any });
+    if (change === "opt_out") await db.getRepository(Participant).update(lead.id, { programmeOptedOut: true });
+    if (change === "disqualified") await db.getRepository(Team).update(team.id, { status: TeamStatus.DISQUALIFIED });
+    if (change === "archived") await db.getRepository(Cohort).update(cohort.id, { status: CohortStatus.ARCHIVED });
+    if (change === "inactive_warmup") await db.getRepository(Stage).update(warmup.id, { isActive: false });
+    if (change === "inactive_proposal") await db.getRepository(Stage).update(proposalStage.id, { isActive: false });
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(false);
+    expect((await activation()).challengeStartedAt).toBeNull();
+  });
+  it("preserves advanced team states and the original activation timestamp", async () => {
+    await passedButUnstarted();
+    const started = new Date("2026-11-20T12:00:00Z");
+    await db.getRepository(Team).update(team.id, { status: TeamStatus.SUBMITTED, challengeStartedAt: started });
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(true);
+    expect(await activation()).toMatchObject({ status: TeamStatus.SUBMITTED, challengeStartedAt: started });
+  });
+  it("does not write or activate when staff are in a read-only participant view", async () => {
+    await passedButUnstarted();
+    expect(await participantViewContext.run(true, () => reconcileTeamBuildActivation(db.manager, team.id))).toBe(false);
+    expect((await activation()).challengeStartedAt).toBeNull();
+  });
+  it("keeps legacy activation manual while supporting approved proposals in five-step programmes", async () => {
+    await db.getRepository(Stage).softDelete(warmup.id);
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.APPROVED, approvedAt: new Date() });
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(true);
+    await db.getRepository(Team).update(team.id, { status: TeamStatus.FORMING, challengeStartedAt: null });
+    await db.getRepository(Stage).softDelete(proposalStage.id);
+    expect((await teamBuildActivation(db.manager, await teamRuleContext(db.manager, team.id))).mode).toBe("manual");
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(false);
+    expect((await activation()).challengeStartedAt).toBeNull();
   });
 });

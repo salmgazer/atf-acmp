@@ -4,16 +4,18 @@ const cohortId = 'atf-cohort', participantId = 'atf-lead', teamId = 'atf-team';
 const cohort = { id: cohortId, name: 'ATF cohort', status: 'active', groups: ['A'], countries: ['GH'], teamSizeMin: 3, teamSizeMax: 5, deadlines: {} };
 const participant = { id: participantId, participantId: 'LMS-LEAD', email: 'lead@example.test', firstName: 'Example', lastName: 'Lead', cohortId, country: 'Ghana', group: 'A', status: 'assigned', onboardingComplete: true, mustChangePassword: false, skills: ['Python'], interests: [], createdAt: '2026-11-07T00:00:00Z', updatedAt: '2026-11-07T00:00:00Z', programmeOptedOut: false, codeLabsCompleted: false };
 const baseReport = { canRegister: false, canStartChallenge: false, registrationIssues: [{ code: 'competition_country', message: 'Choose a competition country where at least one member lives' }], challengeIssues: [{ code: 'unregistered', message: 'Register the team before starting the challenge' }], guidance: ['Include at least one female member where possible', 'Include members from more than one institution where possible'], builderCount: 1, nonComputingCount: 2, sectorSpecialistCount: 1, impactLeadCount: 1, femaleCount: 0, institutionCount: 1, countries: ['Ghana'], competitionCountries: ['Ghana'], teamSize: 3, joinDeadline: '2026-11-13T23:59:59.999Z', certificateDeadline: '2026-11-27T23:59:59.999Z' };
-async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; member?: boolean; failRegister?: boolean; role?: string } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; member?: boolean; failRegister?: boolean; role?: string; automatic?: boolean } = {}) {
   const portal = options.staff ? 'staff' : 'participant', user = { ...participant, role: options.role || (options.staff ? 'program_manager' : 'participant') };
   await context.addCookies([{ name: 'auth_token', value: 'present', url: 'http://localhost:63781' }, { name: 'auth_portal', value: portal, url: 'http://localhost:63781' }]);
   await page.addInitScript(({ user, portal, cohortId }) => { localStorage.setItem('auth_token', 'test-token'); localStorage.setItem('acmp-auth-store', JSON.stringify({ state: { user, token: 'test-token', portal, isAuthenticated: true }, version: 0 })); localStorage.setItem('acmp-staff-cohort-store', JSON.stringify({ state: { globalCohortId: cohortId }, version: 0 })); }, { user, portal, cohortId });
-  let certified = false, preview: any = null;
+  let certified = false, programmeComplete = false, preview: any = null;
+  const requests: Array<{ path: string; method: string }> = [];
   const current = { ...participant };
   const team = { id: teamId, name: 'ATF practice team', cohortId, cohort, group: 'A', status: 'forming', inviteCode: 'ATF12345', createdAt: participant.createdAt, competitionCountry: null as string | null, registeredAt: null as string | null, challengeStartedAt: null as string | null, members: [participantId, 'specialist', 'impact'].map((id, index) => ({ id: 'member-' + index, participantId: id, teamId, role: index === 0 && !options.member ? 'lead' : 'member', status: 'confirmed', joinedAt: participant.createdAt, participant: { ...participant, id, firstName: index ? 'Teammate' : 'Example', lastName: String(index) } })) };
-  const report = () => ({ ...baseReport, canRegister: !!team.competitionCountry, registrationIssues: team.competitionCountry ? [] : baseReport.registrationIssues, canStartChallenge: !!team.registeredAt && certified, challengeIssues: !team.registeredAt ? baseReport.challengeIssues : certified ? [] : [{ code: 'certificate', message: 'Complete all 40 lessons and hold the learning certificate before starting' }] });
+  const report = () => ({ ...baseReport, ...(options.automatic ? { buildActivation: { mode: 'automatic', ready: !!team.registeredAt && certified && programmeComplete, started: !!team.challengeStartedAt, blockers: programmeComplete ? [] : ['Submit your proposal and pass the team warmup before building starts'] } } : {}), canRegister: !!team.competitionCountry, registrationIssues: team.competitionCountry ? [] : baseReport.registrationIssues, canStartChallenge: !!team.registeredAt && certified, challengeIssues: !team.registeredAt ? baseReport.challengeIssues : certified ? [] : [{ code: 'certificate', message: 'Complete all 40 lessons and hold the learning certificate before starting' }] });
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname, method = route.request().method();
+    requests.push({ path, method });
     let data: unknown = [];
     if (path.endsWith('/auth/me')) data = user;
     else if (path.endsWith('/participants/me') || path.endsWith('/participants/' + participantId)) data = current;
@@ -38,10 +40,10 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
     else if (path.endsWith('/unread-count')) data = { count: 0 };
     await route.fulfill({ json: data });
   });
-  return { certify: () => { certified = true; }, team };
+  return { certify: () => { certified = true; }, completeProgramme: () => { programmeComplete = true; }, activate: () => { team.challengeStartedAt = '2026-11-07T13:00:00Z'; team.status = 'active'; }, team, requests };
 }
 
-test('a lead selects a resident country and registers, then starts only after certificate checks pass', async ({ page, context }) => {
+test('a historical cohort lead registers, then starts only after certificate checks pass', async ({ page, context }) => {
   const state = await setup(page, context); await page.goto('/participant/team');
   await expect(page.getByRole('button', { name: 'Register team', exact: true })).toBeDisabled();
   await page.getByLabel('Competition country').selectOption('Ghana');
@@ -90,4 +92,23 @@ test('staff preview shows each proposed team and its builder/non-computing cover
   await expect(page.getByRole('cell', { name: /^Team 1/ })).toBeVisible();
   await expect(page.getByRole('cell', { name: '1 / 2', exact: true })).toBeVisible();
   await expect(page.getByText('Include members from more than one institution where possible', { exact: true })).toBeVisible();
+});
+
+
+for (const member of [false, true]) test(`the programme uses automatic activation for a ${member ? 'member' : 'lead'} without a Start challenge action`, async ({ page, context }) => {
+  const state = await setup(page, context, { automatic: true, member });
+  state.team.competitionCountry = 'Ghana';
+  state.team.registeredAt = '2026-11-07T12:00:00Z';
+  await page.goto('/participant/team');
+  await expect(page.getByRole('button', { name: 'Start challenge', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Registered · follow your programme stages', { exact: true })).toBeVisible();
+  state.certify(); await page.reload();
+  await expect(page.getByText('Submit your proposal and pass the team warmup before building starts', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start challenge', exact: true })).toHaveCount(0);
+  state.completeProgramme(); await page.reload();
+  await expect(page.getByText('Ready · activation is automatic', { exact: true })).toBeVisible();
+  state.activate(); await page.reload();
+  await expect(page.getByText('Build phase unlocked', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View programme stages', exact: true })).toHaveAttribute('href', '/participant/submissions');
+  expect(state.requests.filter(request => request.method === 'POST' && request.path.endsWith('/start-challenge'))).toEqual([]);
 });
