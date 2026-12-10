@@ -1,4 +1,4 @@
-import { teamRuleContext } from "@/common/services/team-rules";
+import { reconcileTeamBuildActivation } from "@/common/services/team-rules";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "./warmup-deployment";
 import { warmupConfigHash, proposalIsSubmitted } from "@/common/services/team-workflow";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -217,8 +217,7 @@ export class EvaluationProcessor extends WorkerHost {
     current.rejectionReason = passed ? undefined : summary;
     await this.submissionRepo.save(current);
     if (passed) {
-      const context = await teamRuleContext(manager, team.id);
-      if (context.report.canStartChallenge) await this.teamRepo.update(team.id, { challengeStartedAt: team.challengeStartedAt || new Date(), status: "active" as any });
+      await reconcileTeamBuildActivation(manager, team.id, "warmup_evaluation");
     }
     if (result) await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result);
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });

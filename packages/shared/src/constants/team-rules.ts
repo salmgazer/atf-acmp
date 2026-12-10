@@ -19,6 +19,7 @@ export interface TeamRuleCohort {
 }
 export interface TeamRuleIssue { code: string; message: string; participantId?: string }
 export interface TeamRuleReport {
+  buildActivation?: { mode: "automatic" | "manual"; ready: boolean; started: boolean; blockers: string[] };
   timingMode?: "fixed" | "rolling"; formationOpen?: boolean;
   builderCoverage?: ReturnType<typeof builderCoverage>; builderMinimum?: number; builderEligibility?: string;
   canRegister: boolean; canStartChallenge: boolean; registrationIssues: TeamRuleIssue[]; challengeIssues: TeamRuleIssue[];
