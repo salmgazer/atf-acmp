@@ -284,6 +284,7 @@ export function useMyTeam(participantId: string) {
       return team === "" ? null : team;
     },
     enabled: !!participantId,
+    refetchInterval: 30000,
   });
 }
 
@@ -855,6 +856,6 @@ export function useTeamEligibility(id: string) {
 export function useTeamRegistrationAction() {
   const cache = useQueryClient();
   return useMutation({ mutationFn: ({ id, competitionCountry, action }: { id: string; competitionCountry?: string; action: "register" | "start-challenge" }) => api.post<Team>(`/teams/${id}/${action}`, action === "register" ? { competitionCountry } : {}),
-    onSuccess: (_data, { action }) => { cache.invalidateQueries({ queryKey: ["teams"] }); cache.invalidateQueries({ queryKey: ["team-eligibility"] }); toast.success(action === "register" ? "Team registered" : "Challenge started"); },
+    onSuccess: (_data, { action }) => { cache.invalidateQueries({ queryKey: ["teams"] }); cache.invalidateQueries({ queryKey: ["team-eligibility"] }); cache.invalidateQueries({ queryKey: ["team-workflow"] }); toast.success(action === "register" ? "Team registered" : "Challenge started"); },
     onError: (error: Error) => toast.error(error.message || "Could not update team registration") });
 }

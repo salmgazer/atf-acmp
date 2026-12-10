@@ -7,9 +7,11 @@ import { builderRequirementForTeam, ATF_TEAM_MAX, canShareTeam, evaluateTeamRule
 import { Participant, ParticipantStatus } from "@/database/entities/participant.entity";
 import { Team, TeamMember, TeamMemberStatus, TeamRole, TeamStatus, TeamInvitation, InvitationStatus } from "@/database/entities/team.entity";
 import { RefreshToken } from "@/database/entities/refresh-token.entity";
-import { Cohort } from "@/database/entities/cohort.entity";
+import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
 import { Stage } from "@/database/entities/stage.entity";
 import { briefCountry } from "./brief-country-access";
+import { AuditAction, AuditLog } from "@/database/entities/audit-log.entity";
+import { isParticipantView } from "@/auth/participant-view-context";
 
 export async function teamRuleContext(manager: EntityManager, teamId: string) {
   const team = await manager.findOne(Team, { where: { id: teamId }, relations: ["cohort", "brief", "brief.organization", "members", "members.participant", "members.participant.preference"] });
@@ -35,6 +37,52 @@ export async function teamRuleContext(manager: EntityManager, teamId: string) {
     report.registrationIssues.push(issue); report.challengeIssues.push(issue); report.canRegister = false; report.canStartChallenge = false;
   }
   return { team, members, report, stageTimings };
+}
+
+/** Read-only assessment; disabling a programme stage cannot enable legacy activation. */
+export async function teamBuildActivation(manager: EntityManager, { team, report }: Pick<Awaited<ReturnType<typeof teamRuleContext>>, "team" | "report">) {
+  const proposal = await manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "proposal" } });
+  const mode = proposal ? "automatic" as const : "manual" as const;
+  const blockers = report.challengeIssues.map(issue => issue.message);
+  if (proposal) {
+    if (![CohortStatus.ACTIVE, CohortStatus.EVALUATION].includes(team.cohort.status)) blockers.push("The cohort must be ongoing before building can start");
+    if (!proposal.isActive) blockers.push("ATF must activate the proposal stage before building can start");
+    if (!team.brief || team.brief.cohortId !== team.cohortId) blockers.push("The approved brief must belong to the team's cohort");
+    const warmup = await manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "warmup" } });
+    if (warmup && !warmup.isActive) blockers.push("ATF must activate the warmup stage before building can start");
+    if (proposal.isActive && (!warmup || warmup.isActive)) {
+      try { await assertProposalPassed(manager, team); }
+      catch (error) {
+        if (!(error instanceof ForbiddenException)) throw error;
+        blockers.push(error.message);
+      }
+    }
+  }
+  return { mode, ready: report.canStartChallenge && !blockers.length,
+    started: !!team.challengeStartedAt && [TeamStatus.ACTIVE, TeamStatus.SUBMITTED, TeamStatus.EVALUATED].includes(team.status), blockers: [...new Set(blockers)] };
+}
+
+/** Recheck under the team lock, preserving advanced states and existing timestamps. */
+export async function reconcileTeamBuildActivation(manager: EntityManager, teamId: string, source = "reconciliation"): Promise<boolean> {
+  if (isParticipantView()) return false;
+  const operation = async (db: EntityManager) => {
+    await db.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
+    const context = await teamRuleContext(db, teamId);
+    const { team } = context;
+    if (![TeamStatus.FORMING, TeamStatus.ACTIVE, TeamStatus.SUBMITTED, TeamStatus.EVALUATED].includes(team.status)) return false;
+    const activation = await teamBuildActivation(db, context);
+    if (activation.mode !== "automatic" || !activation.ready) return false;
+    if (activation.started) return true;
+    const before = { status: team.status, challengeStartedAt: team.challengeStartedAt?.toISOString() || null };
+    const status = team.status === TeamStatus.FORMING ? TeamStatus.ACTIVE : team.status;
+    const challengeStartedAt = team.challengeStartedAt || new Date();
+    await db.update(Team, teamId, { status, challengeStartedAt });
+    await db.save(AuditLog, db.create(AuditLog, { action: AuditAction.STATUS_CHANGE, entityType: "Team", entityId: teamId,
+      description: "Automatically unlocked the build phase", before, after: { status, challengeStartedAt: challengeStartedAt.toISOString() },
+      metadata: { source, briefId: team.briefId, briefAssignmentId: team.briefAssignmentId, automatic: true } }));
+    return true;
+  };
+  return manager.queryRunner?.isTransactionActive ? operation(manager) : manager.transaction(operation);
 }
 export function assertJoiningWindow(cohort: Cohort) {
   if (cohort.status !== "active") throw new BadRequestException("Team formation requires an active cohort");
@@ -67,7 +115,12 @@ export async function clearTeamRegistration(manager: EntityManager, teamId: stri
   await manager.createQueryBuilder().update(Team).set({ registeredAt: null, challengeStartedAt: null, status: TeamStatus.FORMING }).where("id = :id AND status <> :disqualified", { id: teamId, disqualified: TeamStatus.DISQUALIFIED }).execute();
 }
 export async function assertChallengeStarted(manager: EntityManager, teamId: string) {
-  const { team, report } = await teamRuleContext(manager, teamId);
+  // Catch up a legitimate build submission before the next reconciliation tick.
+  await reconcileTeamBuildActivation(manager, teamId, "build_submission");
+  const context = await teamRuleContext(manager, teamId);
+  const { team, report } = context;
+  const activation = await teamBuildActivation(manager, context);
+  if (activation.mode === "automatic" && !activation.ready) throw new ForbiddenException(activation.blockers.join("; "));
   await assertProposalPassed(manager, team);
   if (!team.challengeStartedAt || ![TeamStatus.ACTIVE, TeamStatus.SUBMITTED, TeamStatus.EVALUATED].includes(team.status) || !report.canStartChallenge) {
     throw new ForbiddenException("The team must register and pass all learning certificate checks before starting challenge work. " + report.challengeIssues.map(issue => issue.message).join("; "));
