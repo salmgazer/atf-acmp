@@ -25,3 +25,13 @@ The migration runs through the existing deployment migration process. It backfil
 The AI assessment checks reachability and reviews page/source evidence. It does not execute interactive browser tests or guarantee bug-free functionality. The exercise URL must be configured before teams can submit; no external exercise requirements or dates are invented. New warmup deadlines inherit the later of the existing proposal/evaluation deadlines until staff configure them. The evaluation stage has no participant form. Existing proposal approvals remain recorded; the warmup gate applies to the six-step workflow.
 
 GitHub source reviews use public repositories. Set the optional `GH_REPO_READ_TOKEN` GitHub environment secret to a dedicated repository read token for higher throughput; the expiring Actions `GITHUB_TOKEN` must never be used as a runtime credential. Rejected credentials fall back to public access, warmup repositories must be public, transient provider failures retry, and each warmup review fetches fresh repository evidence.
+
+## Automatic build activation — December 10, 2026
+
+- [x] Programme teams follow their stages without a manual **Start challenge** action. Their eligibility card explains automatic activation and links to the programme stages. Historical cohorts without a proposal workflow stage retain manual activation.
+- [x] Proposal approval and successful warmup evaluation recheck current team, learning, approved brief, proposal and warmup requirements under the team lock. Inactive programme stages and archived cohorts cannot activate teams. A changed brief, changed warmup configuration or stale warmup evidence cannot satisfy the checks.
+- [x] Startup and minute-based reconciliation catch up existing eligible teams, including teams whose learning records were corrected later. Reconciliation uses bounded batches and a database advisory lock; build operations can also reconcile immediately before validating access.
+- [x] Activation retains existing start dates and advanced team states, writes a system audit entry once, and does not reset stage deadlines. Read-only participant views cannot activate teams or write data.
+- [x] Team and programme screens refresh automatically. The existing server endpoint remains compatible with older clients and historical cohorts; programme clients still pass all current checks.
+
+API 0.1.38 and web 0.1.45. No schema migration is required: activation uses the existing team status/start timestamp, programme records and audit log. Existing teams are reconciled by the application rather than by a data migration.

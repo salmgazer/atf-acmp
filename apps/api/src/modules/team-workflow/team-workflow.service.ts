@@ -15,7 +15,7 @@ import { Vertical } from "@/database/entities/vertical.entity";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
 import { assertProposalPassed, warmupIsPassed } from "@/common/services/team-workflow";
 import { JournalEntry } from "@/database/entities/journal.entity";
-import { teamRuleContext } from "@/common/services/team-rules";
+import { teamRuleContext, teamBuildActivation } from "@/common/services/team-rules";
 import { UploadService } from "@/common/services/upload.service";
 import { afterCommit, Transactional } from "@/common/decorators/transactional.decorator";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -53,6 +53,7 @@ export class TeamWorkflowService {
 
   async progress(teamId: string) {
     const { team, members, report, stageTimings: timing } = await teamRuleContext(this.manager, teamId);
+    const buildActivation = await teamBuildActivation(this.manager, { team, report });
     const stages = await this.manager.find(Stage, { where: { cohortId: team.cohortId }, order: { number: "ASC" } });
     const submissions = await this.manager.find(Submission, { where: { teamId } });
     const proposal = submissions.find(submission => stages.find(stage => stage.id === submission.stageId)?.workflowKey === "proposal");
@@ -80,7 +81,7 @@ export class TeamWorkflowService {
       ownBrief: ownBrief ? { id: ownBrief.id, title: ownBrief.title, status: ownBrief.status, reviewFeedback: ownBrief.reviewFeedback } : null,
       resourcesIssuedAt: team.programmeResourcesBriefId === team.briefId ? team.programmeResourcesIssuedAt : null,
       warmup: warmup ? { id: warmup.id, status: warmup.status, jobStatus: warmupJob?.status, result: warmup.feedback?.warmup, rejectionReason: warmup.rejectionReason } : null,
-      learningComplete, eligibilityIssues: report.challengeIssues,
+      learningComplete, eligibilityIssues: report.challengeIssues, buildActivation,
       inactiveFor14Days: passed && report.canStartChallenge && !final?.submittedAt && activity > 0 && Date.now() - activity >= 14 * 86400000,
       lastBuildActivityAt: activity ? new Date(activity).toISOString() : null,
       serverNow: new Date().toISOString(), timingMode: team.cohort.stageTimingMode || "fixed", formationOpen: team.cohort.formationOpen,
@@ -88,7 +89,7 @@ export class TeamWorkflowService {
         const stage = stages.find(item => item.workflowKey === step.key);
         const clock = stage && timing.get(stage.id);
         return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: clock ? !!clock.completedAt : completed[index],
-          status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && !report.canStartChallenge) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
+          status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
       }),
       proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes } : null,
     };

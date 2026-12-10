@@ -3,7 +3,7 @@ import { assertBriefNotRejected, briefRejectionIssue } from "@/common/services/b
 import { builderRequirementForTeam } from "@acmp/shared";
 import { validateTeamName } from "@/common/services/team-names";
 import { assertProposalPassed, isPoolBrief } from "@/common/services/team-workflow";
-import { assertParticipantTeamAdmission, assertMemberAdmission, teamRuleContext, clearTeamRegistration } from "@/common/services/team-rules";
+import { assertParticipantTeamAdmission, assertMemberAdmission, teamRuleContext, clearTeamRegistration, teamBuildActivation, reconcileTeamBuildActivation } from "@/common/services/team-rules";
 import { ATF_TEAM_MAX, canShareTeam, evaluateTeamRules, normalizeTeamCountry, TeamBriefPreference, isQualifiedBuilder, hasNonComputingStudy, GITHUB_USERNAME_PATTERN, type ParticipantPeerProfile } from "@acmp/shared";
 import { briefCountry, confirmedTeamCountries, isBriefCountryAllowed } from "@/common/services/brief-country-access";
 import { Transactional, afterCommit } from "@/common/decorators/transactional.decorator";
@@ -934,7 +934,10 @@ export class TeamsService {
     return team;
   }
 
-  async eligibility(id: string) { return (await teamRuleContext(this.teamRepository.manager, id)).report; }
+  async eligibility(id: string) {
+    const context = await teamRuleContext(this.teamRepository.manager, id);
+    return { ...context.report, buildActivation: await teamBuildActivation(this.teamRepository.manager, context) };
+  }
 
   @Transactional("team-registration")
   async registerTeam(id: string, competitionCountry: string) {
@@ -955,6 +958,11 @@ export class TeamsService {
     if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot start");
     if (!report.canStartChallenge) throw new BadRequestException(report.challengeIssues.map(issue => issue.message).join("; "));
     await assertProposalPassed(this.teamRepository.manager, team);
+    const activation = await teamBuildActivation(this.teamRepository.manager, { team, report });
+    if (activation.mode === "automatic") {
+      if (!await reconcileTeamBuildActivation(this.teamRepository.manager, id, "legacy_client")) throw new BadRequestException(activation.blockers.join("; ") || "Complete the programme requirements before building starts");
+      return this.findOne(id);
+    }
     if (!team.challengeStartedAt) await this.teamRepository.update(id, { challengeStartedAt: new Date(), status: TeamStatus.ACTIVE });
     return this.findOne(id);
   }
