@@ -1,7 +1,7 @@
 "use client";
 
 import { StaffOnly } from "@/components/auth/staff-only";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -89,6 +89,7 @@ const jobStatusConfig: Record<
 export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardProps) {
   const queryClient = useQueryClient();
   const [selectedStageId, setSelectedStageId] = useState<string>("");
+  const [activeTab, setActiveTab] = useState("evaluations");
   const [showTriggerDialog, setShowTriggerDialog] = useState(false);
   const [selectedEvaluations, setSelectedEvaluations] = useState<string[]>([]);
 
@@ -111,6 +112,13 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
   const jobs = jobsData?.data || [];
   const selectedStage = stages?.find(stage => stage.id === selectedStageId);
   const proposalSelected = selectedStage?.workflowKey === "proposal";
+  const queueAction = selectedStage && jobsData && jobs.length === 0 ? (
+    <StaffOnly permission="manage">
+      <Button className="mt-4" variant="outline" onClick={() => setShowTriggerDialog(true)}>
+        Queue eligible submissions
+      </Button>
+    </StaffOnly>
+  ) : null;
 
   const handleTriggerEvaluation = async () => {
     if (!selectedStageId) {
@@ -119,9 +127,10 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
     }
 
     try {
-      await triggerBatchMutation.mutateAsync({ cohortId, stageId: selectedStageId });
+      const result = await triggerBatchMutation.mutateAsync({ cohortId, stageId: selectedStageId });
       queryClient.invalidateQueries({ queryKey: ["evaluations"] });
       setShowTriggerDialog(false);
+      if (result.queued > 0) setActiveTab("jobs");
     } catch (error) {
       // Error handled by mutation
     }
@@ -239,7 +248,7 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
       )}
 
       {/* Tabs */}
-      <Tabs defaultValue="evaluations">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="evaluations">
             Evaluations ({evaluations.length})
@@ -269,6 +278,7 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
             isLoading={evaluationsLoading}
             selectedIds={selectedEvaluations}
             onSelectionChange={setSelectedEvaluations}
+            emptyAction={queueAction}
           />
         </TabsContent>
 
@@ -278,6 +288,7 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
             isLoading={jobsLoading}
             onRetry={handleRetry}
             onCancel={handleCancel}
+            emptyAction={queueAction}
           />
         </TabsContent>
       </Tabs>
@@ -347,11 +358,13 @@ function EvaluationsTable({
   isLoading,
   selectedIds,
   onSelectionChange,
+  emptyAction,
 }: {
   evaluations: Evaluation[];
   isLoading: boolean;
   selectedIds: string[];
   onSelectionChange: (ids: string[]) => void;
+  emptyAction?: ReactNode;
 }) {
   if (isLoading) {
     return (
@@ -366,7 +379,8 @@ function EvaluationsTable({
       <Card>
         <CardContent className="flex flex-col items-center justify-center py-12">
           <Bot className="h-12 w-12 text-muted-foreground mb-4" />
-          <p className="text-muted-foreground">No evaluations found</p>
+          <p className="text-muted-foreground">Completed evaluations appear here.</p>
+          {emptyAction}
         </CardContent>
       </Card>
     );
@@ -526,11 +540,13 @@ function JobsTable({
   isLoading,
   onRetry,
   onCancel,
+  emptyAction,
 }: {
   jobs: EvaluationJob[];
   isLoading: boolean;
   onRetry: (id: string) => void;
   onCancel: (id: string) => void;
+  emptyAction?: ReactNode;
 }) {
   if (isLoading) {
     return (
@@ -545,7 +561,8 @@ function JobsTable({
       <Card>
         <CardContent className="flex flex-col items-center justify-center py-12">
           <Clock className="h-12 w-12 text-muted-foreground mb-4" />
-          <p className="text-muted-foreground">No jobs found</p>
+          <p className="text-muted-foreground">Jobs appear here after staff queue submissions for evaluation.</p>
+          {emptyAction}
         </CardContent>
       </Card>
     );

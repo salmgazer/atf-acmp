@@ -112,6 +112,30 @@ test('evaluation jobs only show running for an active attempt', async ({ page, c
   await expect(page.getByRole('cell', { name: 'Running...', exact: true })).toHaveCount(1);
 });
 
+test('an empty proposal queue explains how to start the evaluation and shows the queued job', async ({ page, context }) => {
+  await staffSession(page, context, 'super_admin');
+  const proposalStage = { ...stage, name: 'Submit a proposal', number: 3, workflowKey: 'proposal' };
+  const job = { id: 'proposal-job', status: 'pending', progress: 0, attempts: 0, stage: proposalStage,
+    team: { name: 'Ready Team' }, createdAt: '2026-01-01T00:00:00Z' };
+  let queued = false;
+  await page.route('**/api/stages?**', route => route.fulfill({ json: [proposalStage] }));
+  await page.route('**/api/admin/evaluations/jobs?**', route => route.fulfill({ json: { data: queued ? [job] : [], total: Number(queued) } }));
+  await page.route('**/api/admin/evaluations/trigger', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ cohortId: cohorts[0].id, stageId: proposalStage.id });
+    queued = true;
+    await route.fulfill({ json: { queued: 1, skipped: 0 } });
+  });
+  await page.goto('/staff/evaluations');
+  await page.getByRole('combobox').filter({ hasText: 'All Stages' }).click();
+  await page.getByRole('option', { name: 'Stage 3: Submit a proposal' }).click();
+  await page.getByRole('tab', { name: 'Jobs (0)' }).click();
+  await expect(page.getByText('Jobs appear here after staff queue submissions for evaluation.')).toBeVisible();
+  await page.getByRole('button', { name: 'Queue eligible submissions' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Evaluate outstanding proposals' }).click();
+  await expect(page.getByRole('tab', { name: 'Jobs (1)' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('cell', { name: 'Ready Team' })).toBeVisible();
+});
+
 test('warmup results show the new quality score and preserve earlier pass decisions', async ({ page, context }) => {
   await staffSession(page, context, 'super_admin');
   const warmup = { ...stage, number: 4, name: 'Team warmup', workflowKey: 'warmup' };
