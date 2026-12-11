@@ -12,7 +12,8 @@ export interface TeamWorkflowProgress {
   canEdit: boolean; canSubmitOwnBrief: boolean; learningComplete?: boolean; inactiveFor14Days?: boolean;
   ownBrief?: { id: string; title: string; status: string; reviewFeedback?: string } | null;
   warmup?: { id: string; status: string; jobStatus?: string; rejectionReason?: string; result?: { passed: boolean; summary: string } } | null;
-  proposal?: { id: string; status: string; rejectionReason?: string; approvalNotes?: string; evaluationNotes?: string; aiReviewStatus?: string } | null;
+  automaticProposalReview?: boolean;
+  proposal?: { id: string; status: string; rejectionReason?: string; approvalNotes?: string; evaluationNotes?: string; aiReviewStatus?: string; decisionSource?: "ai" } | null;
   steps: Array<{ key: TeamWorkflowStep; number: number; name: string; stageId?: string; completed: boolean; status: string; deadline?: string | null; allowLateSubmissions?: boolean; timing?: StageClock; startDate?: string | null }>;
 }
 export interface OwnTeamBrief { id: string; status: string; reviewFeedback?: string; answers: FormAnswers; fileUrls: FileUrl[] }

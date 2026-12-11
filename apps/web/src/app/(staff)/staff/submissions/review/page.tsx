@@ -226,6 +226,7 @@ export default function SubmissionsReviewPage() {
       render: (_: unknown, row: AdminSubmission) => (
         <div className="flex items-center gap-2">
           {getStatusBadge(row.status)}
+          {row.feedback?.proposalDecisionSource === "ai" && <Badge variant="outline">AI decision</Badge>}
           {row.isLate && (
             <Badge variant="outline" className="text-orange-600 border-orange-300">Late</Badge>
           )}
@@ -250,7 +251,7 @@ export default function SubmissionsReviewPage() {
                 <Eye className="mr-2 h-4 w-4" />
                 View Details
               </DropdownMenuItem>
-              {row.stage?.workflowKey === "proposal" && <DropdownMenuItem asChild><Link href={`/staff/submissions/proposals/${row.id}`}>Score and review proposal</Link></DropdownMenuItem>}
+              {row.stage?.workflowKey === "proposal" && <DropdownMenuItem asChild><Link href={`/staff/submissions/proposals/${row.id}`}>{row.stage.requirements?.proposalAiAutoApproval ? "View proposal and AI decision" : "Score and review proposal"}</Link></DropdownMenuItem>}
               {canReview && row.stage?.workflowKey !== "proposal" && (
                 <>
                   <DropdownMenuSeparator />

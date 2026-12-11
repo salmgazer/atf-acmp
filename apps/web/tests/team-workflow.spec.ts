@@ -228,6 +228,26 @@ test("staff can use the AI assessment as a draft without approving the proposal"
   expect(writes[0].body).toMatchObject({ expectedVersion: 2, criterionScores: { problem: 3.5 } });
 });
 
+test("automatic proposal decisions are visible to staff without manual decision controls", async ({ page, context }) => {
+  const { stages, writes } = await setup(page, context, { staff: true });
+  await page.route(`**/api/admin/submissions/${submissionId}`, route => route.fulfill({ json: {
+    id: submissionId, teamId, stageId: stages[2].id,
+    stage: { ...stages[2], requiresAiEvaluation: true, requirements: { proposalAiAutoApproval: true } },
+    team: { id: teamId, name: "Synthetic team" }, status: "rejected", content: proposalAnswers, fileUrls: [], version: 2,
+    feedback: { proposalDecisionSource: "ai" },
+    rejectionReason: "Responsible AI (2/5): Explain how you will protect patient data.",
+  } }));
+  await page.route(`**/api/admin/evaluations/proposal/${submissionId}`, route => route.fulfill({ json: {
+    canQueue: false, job: { status: "completed", progress: 100 }, evaluation: { aiOverallScore: 90, proposalContext: { submissionVersion: 2 } },
+  } }));
+  await page.goto(`/staff/submissions/proposals/${submissionId}`);
+  await expect(page.getByText("Status: AI requested changes")).toBeVisible();
+  await expect(page.getByText("Responsible AI (2/5): Explain how you will protect patient data.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use AI scores as a draft" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Approve proposal" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { passed: true }]) test(`dashboard shows the full roadmap with only unlocked actions: ${JSON.stringify(options)}`, async ({ page, context }) => {
   const state = await setup(page, context, options);
   await page.goto("/participant/dashboard");

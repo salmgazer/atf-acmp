@@ -1,10 +1,10 @@
-import { reconcileTeamBuildActivation } from "@/common/services/team-rules";
+import { reconcileTeamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "./warmup-deployment";
 import { warmupConfigHash, proposalIsSubmitted } from "@/common/services/team-workflow";
-import { Transactional } from "@/common/decorators/transactional.decorator";
+import { afterCommit, Transactional } from "@/common/decorators/transactional.decorator";
 import { Not } from "typeorm";
 import { DocumentExtractionService, UnreadableEvaluationDocument } from "./document-extraction.service";
-import { DEFAULT_EVALUATION_CRITERIA } from "@/common/services/rubric-scoring";
+import { DEFAULT_EVALUATION_CRITERIA, scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { SubmissionStatus } from "@/database/entities/stage.entity";
 import { Processor, WorkerHost, OnWorkerEvent } from "@nestjs/bullmq";
 import { Logger } from "@nestjs/common";
@@ -17,13 +17,15 @@ import {
   EvaluationJobStatus,
 } from "@/database/entities/evaluation.entity";
 import { Submission } from "@/database/entities/stage.entity";
-import { Team } from "@/database/entities/team.entity";
+import { Team, TeamMember, TeamMemberStatus } from "@/database/entities/team.entity";
 import { Stage } from "@/database/entities/stage.entity";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
-import { PROPOSAL_FIELDS, type ProposalEvaluationContext } from "@acmp/shared";
-import { PROPOSAL_EVALUATION_RUBRIC, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
+import { PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, type ProposalEvaluationContext } from "@acmp/shared";
+import { PROPOSAL_EVALUATION_RUBRIC, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
 import { GeminiService, SubmissionData, CodeAnalysisData, GeminiEvaluationResult } from "./gemini.service";
 import { GitHubService } from "@/modules/github/github.service";
+import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
+import { AuditAction, AuditLog } from "@/database/entities/audit-log.entity";
 import {
   EVALUATION_QUEUE_NAME,
   EVALUATION_JOB_TYPES,
@@ -55,6 +57,7 @@ export class EvaluationProcessor extends WorkerHost {
     private geminiService: GeminiService,
     private githubService: GitHubService,
     private readonly documents: DocumentExtractionService,
+    private readonly notificationTriggers: NotificationTriggersService,
   ) {
     super();
   }
@@ -168,7 +171,7 @@ export class EvaluationProcessor extends WorkerHost {
   private async evaluateProposal(job: EvaluationJob, team: Team, stage: Stage, submission: Submission | null, started: number) {
     const context = submission && proposalEvaluationContext(stage, team, submission);
     const brief = context && await this.submissionRepo.manager.findOneBy(Brief, { id: context.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED });
-    if (!submission || submission.approvedAt || !context || !brief || !sameProposalEvaluation(job.proposalContext, context)) {
+    if (!submission || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status) || !context || !brief || !sameProposalEvaluation(job.proposalContext, context)) {
       await this.updateJobStatus(job.id, { status: EvaluationJobStatus.CANCELLED, error: "The proposal or brief changed before review" });
       return;
     }
@@ -185,7 +188,7 @@ export class EvaluationProcessor extends WorkerHost {
         documents.push(document);
       } catch (error) {
         if (!(error instanceof UnreadableEvaluationDocument)) throw error;
-        evidenceLimitations.push(`${file.name} could not be read. Check it during staff review.`);
+        evidenceLimitations.push(`${file.name} could not be read. Provide the relevant evidence in a readable document or in the proposal.`);
       }
     }
     const answers = PROPOSAL_FIELDS.filter(field => field.section !== "Declarations" && field.type !== "links");
@@ -213,10 +216,12 @@ export class EvaluationProcessor extends WorkerHost {
     const job = await this.evaluationJobRepo.findOne({ where: { id: jobId }, lock: { mode: "pessimistic_write" } });
     if (job?.status !== EvaluationJobStatus.PROCESSING) return;
     const team = await manager.findOneBy(Team, { id: teamId });
+    if (team) await manager.query("SELECT id FROM cohorts WHERE id = $1 FOR SHARE", [team.cohortId]);
     const stage = await manager.findOneBy(Stage, { id: stageId });
     const submission = await manager.findOneBy(Submission, { id: context.submissionId });
     const brief = await manager.findOneBy(Brief, { id: context.briefId, status: BriefStatus.APPROVED });
-    if (!team || !stage || !submission || submission.approvedAt || !sameProposalEvaluation(context, proposalEvaluationContext(stage, team, submission)) ||
+    if (!team || !stage || !submission || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status) ||
+      !sameProposalEvaluation(context, proposalEvaluationContext(stage, team, submission)) ||
       !brief || brief.updatedAt.getTime() !== briefUpdatedAt.getTime()) {
       await this.updateJobStatus(jobId, { status: EvaluationJobStatus.CANCELLED, error: "The proposal or brief changed during review" });
       return;
@@ -226,10 +231,52 @@ export class EvaluationProcessor extends WorkerHost {
       aiFeedback: result.feedback, aiStrengths: result.strengths, aiImprovements: result.improvements,
       aiEvaluatedAt: new Date(), finalScore: result.overallScore, isPublished: false });
     await this.evaluationRepo.save(evaluation);
+    if (stage.requirements?.proposalAiAutoApproval) {
+      await this.decideProposal(jobId, team, submission, result, evidenceLimitations);
+    }
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100,
       currentStep: null as any, error: null as any, processingTimeMs });
   }
 
+  private async decideProposal(jobId: string, team: Team, submission: Submission,
+    result: GeminiEvaluationResult, evidenceLimitations: string[]) {
+    const manager = this.submissionRepo.manager;
+    const score = scoreAgainstRubric(PROPOSAL_EVALUATION_RUBRIC.criteria, result.scores);
+    const scores = Object.fromEntries(result.scores.map(item => [item.criterionId, item]));
+    const gaps = PROPOSAL_REVIEW_CRITERIA.filter(item => scores[item.id].score < 3);
+    const { report } = await teamRuleContext(manager, team.id);
+    const approved = !gaps.length && report.canStartChallenge;
+    const now = new Date();
+    const before = { status: submission.status };
+    const changes = [
+      ...gaps.map(item => `${item.name} (${scores[item.id].score}/5): ${scores[item.id].explanation}`),
+      ...report.challengeIssues.map(issue => issue.message),
+      ...evidenceLimitations,
+    ];
+    const rejectionReason = approved ? undefined : changes.join("\n").slice(0, 5000);
+    Object.assign(submission, {
+      status: approved ? SubmissionStatus.APPROVED : SubmissionStatus.REJECTED,
+      score, evaluatedAt: now, evaluatedBy: null, evaluationNotes: result.feedback,
+      feedback: { proposalDecisionSource: "ai", proposalScores: Object.fromEntries(result.scores.map(item => [item.criterionId, item.score])),
+        strengths: result.strengths, improvements: result.improvements },
+      approvedAt: approved ? now : null, approvedBy: null, approvalNotes: approved ? "Approved by AI after all six criteria met the pass mark." : null,
+      rejectedAt: approved ? null : now, rejectedBy: null, rejectionReason: rejectionReason ?? null,
+    });
+    await this.submissionRepo.save(submission);
+    await manager.save(AuditLog, manager.create(AuditLog, {
+      action: approved ? AuditAction.APPROVAL : AuditAction.REJECTION, entityType: "Submission", entityId: submission.id,
+      description: approved ? "AI approved the proposal" : "AI requested proposal changes",
+      before, after: { status: submission.status, score },
+      metadata: { source: "proposal_ai", jobId, teamId: team.id, submissionVersion: submission.version, minimumCriterionScore: 3 },
+    }));
+    if (approved) await reconcileTeamBuildActivation(manager, team.id, "proposal_ai_approval");
+    const members = await manager.findBy(TeamMember, { teamId: team.id, status: TeamMemberStatus.CONFIRMED });
+    if (!members.length) return;
+    const notice = { teamMemberIds: members.map(member => member.participantId), teamId: team.id, stageName: "proposal" };
+    afterCommit(this, () => approved
+      ? this.notificationTriggers.onSubmissionApproved(notice)
+      : this.notificationTriggers.onSubmissionRejected({ ...notice, rejectionReason: rejectionReason!.slice(0, 1000) }));
+  }
 
   @OnWorkerEvent("completed")
   onCompleted(job: Job<EvaluationJobData>) {

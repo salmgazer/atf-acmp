@@ -31,6 +31,7 @@ export interface Submission {
   evaluationNotes?: string;
   feedback?: {
     proposalScores?: Record<string, number>;
+    proposalDecisionSource?: "ai";
     strengths?: string[];
     improvements?: string[];
     comments?: string;

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 export interface StageRequirements {
   exerciseUrl?: string;
   minimumConsultations?: number;
+  proposalAiAutoApproval?: boolean;
   documentRequired?: boolean;
   documentMaxSize?: number;
   documentTypes?: string[];

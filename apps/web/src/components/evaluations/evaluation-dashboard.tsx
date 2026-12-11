@@ -72,7 +72,7 @@ import {
 
 interface EvaluationDashboardProps {
   cohortId: string;
-  stages?: Array<{ id: string; name: string; number: number; workflowKey?: string | null }>;
+  stages?: Array<{ id: string; name: string; number: number; workflowKey?: string | null; automaticProposalReview?: boolean }>;
 }
 
 const jobStatusConfig: Record<
@@ -109,7 +109,8 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
 
   const evaluations = evaluationsData?.data || [];
   const jobs = jobsData?.data || [];
-  const proposalSelected = stages?.find(stage => stage.id === selectedStageId)?.workflowKey === "proposal";
+  const selectedStage = stages?.find(stage => stage.id === selectedStageId);
+  const proposalSelected = selectedStage?.workflowKey === "proposal";
 
   const handleTriggerEvaluation = async () => {
     if (!selectedStageId) {
@@ -315,7 +316,11 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
                 <span className="font-medium">{proposalSelected ? "Outstanding proposals" : "Submission evaluation"}</span>
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                {proposalSelected ? "AI reviews the current proposal and readable evidence against the approved brief. Staff make the approval decision." : "The evaluator reviews the submitted evidence using the selected stage’s criteria."}
+                {proposalSelected
+                  ? selectedStage?.automaticProposalReview
+                    ? "AI approves eligible teams that score at least 3 out of 5 on all six criteria. Other teams receive feedback and a request to revise."
+                    : "AI reviews the current proposal and readable evidence against the approved brief. Staff make the approval decision."
+                  : "The evaluator reviews the submitted evidence using the selected stage’s criteria."}
               </p>
             </div>
           </div>

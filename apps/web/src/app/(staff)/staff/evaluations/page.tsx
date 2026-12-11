@@ -112,6 +112,7 @@ export default function EvaluationsPage() {
                     name: s.name,
                     number: s.number,
                     workflowKey: s.workflowKey,
+                    automaticProposalReview: s.requirements?.proposalAiAutoApproval,
                   }))}
               />
             )

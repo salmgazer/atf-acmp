@@ -25,6 +25,13 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const [answers, setAnswers] = useState<FormAnswers>({}), [files, setFiles] = useState<FileUrl[]>([]), [videoUrl, setVideoUrl] = useState("");
   const [errors, setErrors] = useState<string[]>([]), [uploading, setUploading] = useState(false), [saved, setSaved] = useState(false);
   const current = kind === "brief" ? own.data : existing.data;
+  const proposalUpdate = workflow.data?.proposal;
+  const refetchSubmission = existing.refetch;
+  useEffect(() => {
+    if (kind === "proposal" && existing.data && proposalUpdate?.id === existing.data.id && proposalUpdate.status !== existing.data.status) {
+      void refetchSubmission();
+    }
+  }, [kind, existing.data, proposalUpdate?.id, proposalUpdate?.status, refetchSubmission]);
   useEffect(() => {
     const record = kind === "brief" ? own.data : existing.data;
     if (record) { setAnswers("answers" in record ? record.answers : record.content); setFiles(record.fileUrls || []); setVideoUrl("videoUrl" in record ? record.videoUrl || "" : ""); }
@@ -47,6 +54,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const readOnly = !!view || !canEdit || submitted || closed || notYetOpen;
   const fields = kind === "brief" ? TEAM_BRIEF_FIELDS : PROPOSAL_FIELDS;
   const repositoryUrl = submitted && existing.data?.githubUrl ? existing.data.githubUrl : team.githubRepoUrl;
+  const proposalDecision = kind === "proposal" && !forNewBrief ? existing.data : null;
   async function save(final: boolean) {
     setErrors([]); setSaved(false);
     const problems = kind === "build" ? [] : validateProgrammeForm(fields, answers, final);
@@ -69,6 +77,11 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
     <p className="text-sm text-muted-foreground">Team: {team.name}</p>
     {current?.status && <p className="rounded-lg bg-muted p-3 text-sm">Status: {current.status.replace(/_/g, " ")}</p>}
     {kind === "brief" && own.data?.reviewFeedback && <p className="rounded-lg border p-4">ATF feedback: {own.data.reviewFeedback}</p>}
+    {proposalDecision?.status === "approved" && proposalDecision.approvalNotes && <p className="rounded-lg border p-4">{proposalDecision.approvalNotes}</p>}
+    {proposalDecision?.status === "rejected" && proposalDecision.rejectionReason && <div className="space-y-2 rounded-lg border p-4">
+      <h2 className="font-semibold">Changes requested</h2>
+      <p className="whitespace-pre-wrap text-sm">{proposalDecision.rejectionReason}</p>
+    </div>}
     {notYetOpen && <p className="text-sm text-muted-foreground">This submission window has not opened yet.</p>}
     {closed && <p className="text-sm text-amber-600">The submission window is closed. Contact staff if changes are needed.</p>}
     {!canEdit && <p className="text-sm text-muted-foreground">{kind === "brief" ? "Only the team lead can edit this form." : "Only the team lead or co-lead can edit this form."}</p>}

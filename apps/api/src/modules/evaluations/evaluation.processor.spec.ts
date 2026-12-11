@@ -12,6 +12,7 @@ import { Submission, SubmissionStatus, Stage } from "@/database/entities/stage.e
 import { Team } from "@/database/entities/team.entity";
 import { GeminiService } from "./gemini.service";
 import { GitHubService } from "@/modules/github/github.service";
+import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
 import { EVALUATION_STEPS } from "./evaluation.constants";
 import { createMockRepository } from "../../../test/utils/test-utils";
 
@@ -133,6 +134,7 @@ describe("EvaluationProcessor", () => {
         { provide: getRepositoryToken(Stage), useValue: stageRepo },
         { provide: GeminiService, useValue: geminiService },
         { provide: GitHubService, useValue: githubService },
+        { provide: NotificationTriggersService, useValue: {} },
       ],
     }).compile();
 

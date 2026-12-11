@@ -66,6 +66,7 @@ export class TeamWorkflowService {
     const ownBrief = await this.manager.findOne(Brief, { where: { submittedByTeamId: teamId, source: "team" } });
     const problemChosen = !!team.registeredAt && !!team.briefId && team.brief?.status === BriefStatus.APPROVED;
     const proposalSubmitted = !!proposal?.submittedAt && proposal.status !== "draft" && proposal.status !== "rejected" && proposal.content.briefId === team.briefId;
+    const automaticProposalReview = !!proposalStage?.requirements?.proposalAiAutoApproval;
     const learningComplete = !report.challengeIssues.some(issue => ["certificate", "certificate_date", "certificate_deadline"].includes(issue.code)) && members.every(member => member.learningFinishedAllLessons && member.learningCertificateIssued && member.learningCertificateId?.trim());
     const warmupStage = stages.find(stage => stage.workflowKey === "warmup");
     const warmup = submissions.find(submission => submission.stageId === warmupStage?.id);
@@ -96,7 +97,8 @@ export class TeamWorkflowService {
         return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: clock ? !!clock.completedAt : completed[index],
           status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
       }),
-      proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes, aiReviewStatus: proposalJob?.status } : null,
+      automaticProposalReview,
+      proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes, aiReviewStatus: proposalJob?.status, decisionSource: proposal.feedback?.proposalDecisionSource } : null,
     };
   }
 

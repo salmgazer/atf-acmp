@@ -39,6 +39,12 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
   });
 
   useEffect(() => {
+    if (data?.stage?.requirements?.proposalAiAutoApproval && aiReview.data?.job?.status === "completed") {
+      void client.invalidateQueries({ queryKey: adminSubmissionKeys.detail(submissionId) });
+    }
+  }, [client, submissionId, data?.stage?.requirements?.proposalAiAutoApproval, aiReview.data?.job?.status]);
+
+  useEffect(() => {
     if (!data) return;
     setScores(data.feedback?.proposalScores || {});
     setNotes(data.evaluationNotes || "");
@@ -56,6 +62,8 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
   if (data.stage?.workflowKey !== "proposal") return <p>This is not a proposal submission.</p>;
 
   const canReview = ["submitted", "approved", "pending_approval", "evaluated", "late"].includes(data.status);
+  const automatic = !!data.stage.requirements?.proposalAiAutoApproval;
+  const aiDecided = data.feedback?.proposalDecisionSource === "ai";
   const busy = evaluate.isPending || approve.isPending || reject.isPending;
   const assessment = aiReview.data?.evaluation;
   const jobStatus = aiReview.data?.job?.status;
@@ -78,7 +86,8 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
 
   return <div className="space-y-6">
     <h1 className="text-2xl font-bold">Proposal review — {data.team?.name}</h1>
-    <p className="text-sm">Status: {data.status.replace(/_/g, " ")}</p>
+    <p className="text-sm">Status: {aiDecided ? data.status === "approved" ? "Approved by AI" : "AI requested changes" : data.status.replace(/_/g, " ")}</p>
+    {aiDecided && data.rejectionReason && <p className="whitespace-pre-wrap text-sm">{data.rejectionReason}</p>}
     <Link href={`/staff/teams/${data.teamId}`} className="block text-sm underline">View team profile and members</Link>
 
     {data.stage.requiresAiEvaluation && <section className="space-y-4 rounded-xl border bg-card p-5">
@@ -101,13 +110,13 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
         {!!assessment.aiImprovements?.length && <div className="text-sm"><p className="font-medium">Suggested improvements</p>
           <ul className="mt-1 list-disc space-y-1 pl-5">{assessment.aiImprovements.map((item, index) => <li key={index}>{item}</li>)}</ul>
         </div>}
-        <StaffOnly permission="review"><Button variant="outline" disabled={!canReview || busy} onClick={() => {
+        {!automatic && <StaffOnly permission="review"><Button variant="outline" disabled={!canReview || busy} onClick={() => {
           setScores(Object.fromEntries(aiScores.map(item => [item.criterionId, item.score])));
           setNotes((assessment.aiFeedback || "").slice(0, 2000));
-        }}>Use AI scores as a draft</Button></StaffOnly>
+        }}>Use AI scores as a draft</Button></StaffOnly>}
       </> : aiReview.data && <p className="text-sm text-muted-foreground" role="status">
         {jobStatus === "pending" ? "AI review queued." : jobStatus === "processing" ? `AI review in progress (${aiReview.data.job?.progress ?? 0}%).`
-          : jobStatus === "failed" ? "AI review could not finish. Staff can review the proposal or queue it again."
+          : jobStatus === "failed" ? automatic ? "AI review could not finish. Queue it again to get a decision." : "AI review could not finish. Staff can review the proposal or queue it again."
             : "No AI assessment for this proposal version."}
       </p>}
       {aiReview.data?.canQueue && <StaffOnly permission="manage"><Button variant="outline" disabled={trigger.isPending} onClick={async () => {
@@ -119,7 +128,7 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
 
     <ProgrammeFields fields={PROPOSAL_FIELDS} answers={data.content} readOnly />
     <ProgrammeAttachments files={data.fileUrls || []} change={() => {}} readOnly />
-    <StaffOnly permission="review"><section className="space-y-4 rounded-xl border bg-card p-5">
+    {!automatic && <StaffOnly permission="review"><section className="space-y-4 rounded-xl border bg-card p-5">
       <h2 className="text-lg font-semibold">Reviewer assessment</h2>
       <p className="text-sm text-muted-foreground">Save the six criterion scores, then approve the proposal or request changes.</p>
       <fieldset disabled={!canReview || busy} className="space-y-4">
@@ -143,6 +152,6 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
       </fieldset>
       {(evaluate.isError || decisionError) && <p role="alert" className="text-sm text-destructive">{decisionError || evaluate.error?.message}</p>}
       {evaluate.isSuccess && <p role="status" className="text-sm">Criterion scores saved.</p>}
-    </section></StaffOnly>
+    </section></StaffOnly>}
   </div>;
 }

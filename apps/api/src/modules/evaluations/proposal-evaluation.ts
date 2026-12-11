@@ -14,7 +14,8 @@ export function proposalEvaluationContext(stage: Stage, team: Team, submission: 
   if (!stage.isActive || !stage.requiresAiEvaluation || stage.workflowKey !== "proposal" || stage.cohortId !== team.cohortId ||
     team.status === TeamStatus.DISQUALIFIED || !team.registeredAt || !team.briefId || !team.briefAssignmentId ||
     submission.teamId !== team.id || submission.stageId !== stage.id || !submission.submittedAt ||
-    (!PROPOSAL_REVIEW_STATUSES.includes(submission.status) && submission.status !== SubmissionStatus.APPROVED) ||
+    (!PROPOSAL_REVIEW_STATUSES.includes(submission.status) && submission.status !== SubmissionStatus.APPROVED &&
+      !(submission.status === SubmissionStatus.REJECTED && submission.feedback?.proposalDecisionSource === "ai")) ||
     submission.content?.briefId !== team.briefId) return;
   return { submissionId: submission.id, submissionVersion: submission.version, briefId: team.briefId,
     briefAssignmentId: team.briefAssignmentId, rubricVersion: PROPOSAL_REVIEW_RUBRIC_VERSION };

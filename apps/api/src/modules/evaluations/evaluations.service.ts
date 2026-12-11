@@ -128,7 +128,7 @@ export class EvaluationsService {
     if (!context || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status)) return;
     if (!await manager.existsBy(Brief, { id: context.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED })) return;
     const existing = await manager.findOneBy(Evaluation, { teamId: team.id, stageId: stage.id });
-    if (existing?.aiEvaluatedAt && sameProposalEvaluation(context, existing.proposalContext)) return;
+    if (existing?.aiEvaluatedAt && sameProposalEvaluation(context, existing.proposalContext) && !stage.requirements?.proposalAiAutoApproval) return;
     const pending = await manager.findOneBy(EvaluationJob, { teamId: team.id, stageId: stage.id,
       status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) });
     if (pending && sameProposalEvaluation(context, pending.proposalContext)) return;
@@ -150,7 +150,7 @@ export class EvaluationsService {
     ]);
     const current = sameProposalEvaluation(context, evaluation?.proposalContext) ? evaluation : null;
     return { evaluation: current, job: job ? { status: job.status, progress: job.progress } : null,
-      canQueue: !current && !submission.approvedAt && PROPOSAL_REVIEW_STATUSES.includes(submission.status) &&
+      canQueue: (!current || !!submission.stage.requirements?.proposalAiAutoApproval) && !submission.approvedAt && PROPOSAL_REVIEW_STATUSES.includes(submission.status) &&
         (!job || ![EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING].includes(job.status)) };
   }
 
@@ -277,7 +277,7 @@ export class EvaluationsService {
         SELECT 1 FROM submissions s JOIN briefs b ON b.id = team.brief_id AND b.deleted_at IS NULL AND b.status = 'approved'
         WHERE s.id::text = evaluation.proposal_context->>'submissionId' AND s.deleted_at IS NULL
           AND s.team_id = evaluation.team_id AND s.stage_id = evaluation.stage_id AND s.submitted_at IS NOT NULL
-          AND s.status NOT IN ('draft', 'rejected') AND team.status <> 'disqualified'
+          AND s.status <> 'draft' AND (s.status <> 'rejected' OR s.feedback->>'proposalDecisionSource' = 'ai') AND team.status <> 'disqualified'
           AND s.version::text = evaluation.proposal_context->>'submissionVersion'
           AND b.id::text = evaluation.proposal_context->>'briefId'
           AND s.content->>'briefId' = b.id::text
@@ -402,11 +402,14 @@ export class EvaluationsService {
   async getStageStats(cohortId: string, stageId: string): Promise<EvaluationStatsResponse> {
     const stage = await this.stageRepo.findOne({ where: { id: stageId, cohortId } });
     const isProposal = stage?.workflowKey === "proposal";
-    const submissions = await this.submissionRepo.count({
-      where: {
-        stageId,
-        status: In(isProposal ? [...PROPOSAL_REVIEW_STATUSES, SubmissionStatus.APPROVED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE]),
-      },
+    const submissions = isProposal ? await this.submissionRepo.createQueryBuilder("proposal")
+      .where("proposal.stageId = :stageId", { stageId })
+      .andWhere("(proposal.status IN (:...statuses) OR (proposal.status = :rejected AND proposal.feedback->>'proposalDecisionSource' = 'ai'))", {
+        statuses: [...PROPOSAL_REVIEW_STATUSES, SubmissionStatus.APPROVED],
+        rejected: SubmissionStatus.REJECTED,
+      })
+      .getCount() : await this.submissionRepo.count({
+      where: { stageId, status: In([SubmissionStatus.SUBMITTED, SubmissionStatus.LATE]) },
     });
 
     const evaluations = isProposal ? await this.currentEvaluations()
