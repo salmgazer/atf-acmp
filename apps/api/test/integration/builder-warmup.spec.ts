@@ -21,7 +21,7 @@ import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor"
 import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
-import { assertProposalPassed } from "@/common/services/team-workflow";
+import { assertProposalPassed, assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { isQualifiedBuilder } from "@acmp/shared";
 jest.mock("@/modules/evaluations/warmup-deployment", () => ({ ...jest.requireActual("@/modules/evaluations/warmup-deployment"), inspectWarmupDeployment: jest.fn() }));
@@ -124,6 +124,39 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(progress.steps.map(s => s.key)).toEqual(["team", "problem", "proposal", "warmup", "evaluation", "build"]);
     expect(progress.steps.map(s => s.completed)).toEqual([true, true, true, true, true, false]);
     expect((await db.getRepository(Submission).findOneByOrFail({ id: proposal.id })).approvedAt).toBeNull();
+  });
+
+  it("keeps a team awaiting AI proposal approval and starts the rolling warmup clock on approval", async () => {
+    const stages = await db.getRepository(Stage).find({ where: { cohortId: cohort.id }, order: { number: "ASC" } });
+    await db.getRepository(Cohort).update(cohort.id, { stageTimingMode: "rolling", rollingStartedAt: team.createdAt });
+    for (const [index, stage] of stages.entries()) {
+      await db.getRepository(Stage).update(stage.id, { previousStageId: stages[index - 1]?.id ?? null,
+        allowedDays: ["team", "evaluation"].includes(stage.workflowKey!) ? null : 7 });
+    }
+    const legacy = await workflow.progress(team.id);
+    expect(legacy.steps.find(step => step.key === "warmup")?.timing?.startedAt).toBeTruthy();
+
+    await db.getRepository(Stage).update(proposalStage.id, {
+      requiresAiEvaluation: true,
+      requiresManualApproval: true,
+      requirements: { proposalAiAutoApproval: true },
+    });
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.PENDING_APPROVAL });
+    const pending = await workflow.progress(team.id);
+    expect(pending.steps.find(step => step.key === "proposal")).toMatchObject({ completed: false, status: "awaiting_review" });
+    expect(pending.steps.find(step => step.key === "warmup")).toMatchObject({ status: "locked", timing: { startedAt: null, dueAt: null } });
+    await expect(assertProposalReadyForWarmup(db.manager, team)).rejects.toThrow("awaiting AI approval");
+    await expect(submissions.submit(lead.id, payload())).rejects.toThrow("Stage is not open");
+
+    const approvedAt = new Date();
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.APPROVED, approvedAt });
+    const approved = await workflow.progress(team.id);
+    expect(approved.steps.find(step => step.key === "proposal")).toMatchObject({ completed: true, timing: { completedAt: approvedAt.toISOString() } });
+    expect(approved.steps.find(step => step.key === "warmup")).toMatchObject({ status: "available", timing: {
+      startedAt: approvedAt.toISOString(),
+      dueAt: new Date(approvedAt.getTime() + 7 * 86400000).toISOString(),
+    } });
+    await expect(submissions.submit(lead.id, payload())).resolves.toMatchObject({ status: SubmissionStatus.SUBMITTED });
   });
   it("records a failed check with feedback and supports a revised submission without retaining its old result", async () => {
     (inspectWarmupDeployment as jest.Mock).mockRejectedValue(new WarmupEvidenceError("The deployment must serve a publicly accessible HTML web app (HTTP 200)"));

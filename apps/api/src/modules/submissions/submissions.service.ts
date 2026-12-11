@@ -4,7 +4,7 @@ import { Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { EvaluationsService } from "../evaluations/evaluations.service";
 import { EvaluationJob, EvaluationJobStatus } from "@/database/entities/evaluation.entity";
-import { assertProposalSubmitted } from "@/common/services/team-workflow";
+import { assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { afterCommit } from "@/common/decorators/transactional.decorator";
 import { assertProblemChosen, assertProposalPassed } from "@/common/services/team-workflow";
 import { PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, validateProgrammeForm } from "@acmp/shared";
@@ -457,7 +457,7 @@ export class SubmissionsService {
       const errors = validateProgrammeForm(PROPOSAL_FIELDS, content || {}, final);
       if (errors.length) throw new BadRequestException(errors.join("; "));
     } else if (stage.workflowKey === "warmup") {
-      await assertProposalSubmitted(this.teamRepository.manager, team);
+      await assertProposalReadyForWarmup(this.teamRepository.manager, team);
       const { report } = await assertProblemChosen(this.teamRepository.manager, team.id);
       if (!report.canStartChallenge) throw new BadRequestException(report.challengeIssues.map(issue => issue.message).join("; "));
       if (!stage.requirements.exerciseUrl) throw new BadRequestException("ATF has not configured the warmup exercise link yet");

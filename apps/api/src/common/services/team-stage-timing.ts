@@ -6,7 +6,7 @@ import { Cohort } from "@/database/entities/cohort.entity";
 import { Participant, ParticipantStatus } from "@/database/entities/participant.entity";
 import { Team, TeamMemberStatus } from "@/database/entities/team.entity";
 import { Stage, Submission, TeamStageTiming } from "@/database/entities/stage.entity";
-import { proposalIsSubmitted, warmupIsPassed } from "./team-workflow";
+import { proposalReadyAt, warmupIsPassed } from "./team-workflow";
 import { rollingSchedule, ScheduleRecord } from "./rolling-stage-schedule";
 
 type TeamClock = NonNullable<Stage["teamTiming"]>;
@@ -44,9 +44,12 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const learningComplete = members.length > 0 && members.every(member => member.learningFinishedAllLessons && member.learningCertificateIssued && member.learningCertificateId?.trim());
     const proposal = submission("proposal"), warmup = submission("warmup"), final = submission("build");
     const problemChosen = !!current.registeredAt && !!current.briefId && current.brief?.status === "approved";
-    const proposed = proposalIsSubmitted(proposal, current), passedWarmup = warmupIsPassed(warmup, byKey("warmup"), current);
+    const proposalStage = byKey("proposal")!;
+    const warmupStage = byKey("warmup")!;
+    const proposedAt = proposalReadyAt(proposal, current, proposalStage);
+    const passedWarmup = warmupIsPassed(warmup, warmupStage, current);
     const later = (...dates: Array<Date | null | undefined>) => new Date(Math.max(...dates.filter((date): date is Date => !!date).map(date => new Date(date).getTime())));
-    const proposalCompleted = proposed && learningComplete ? later(proposal!.submittedAt,
+    const proposalCompleted = proposedAt && learningComplete ? later(proposedAt,
       ...members.map(member => member.learningCompletedAt),
       ...members.map(member => member.learningCertificateDate ? new Date(member.learningCertificateDate) : null)) : null;
     const times: Record<string, Date | null> = {
@@ -66,7 +69,18 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     };
     enforceSequence();
     const old = await db.find(TeamStageTiming, { where: { teamId: team.id } });
-    const schedule = () => rollingSchedule(stages, events, old, current.cohort.rollingStartedAt || current.createdAt, current.briefId || null);
+    const schedule = () => {
+      let savedClocks = old;
+      if (proposalStage.requirements?.proposalAiAutoApproval) {
+        const completedAt = events.get(proposalStage.id);
+        // A warmup clock previously started at submission must start at approval instead.
+        savedClocks = old.filter(clock => clock.stageId !== warmupStage.id ||
+          (!!completedAt && (!clock.startedAt || clock.startedAt >= completedAt)))
+          .map(clock => clock.stageId === proposalStage.id && !!clock.completedAt &&
+            (!completedAt || clock.completedAt < completedAt) ? { ...clock, completedAt: null } : clock);
+      }
+      return rollingSchedule(stages, events, savedClocks, current.cohort.rollingStartedAt || current.createdAt, current.briefId || null);
+    };
     let records = schedule();
     const certification = records.find(record => record.stageId === byKey("proposal")?.id)?.dueAt?.toISOString() || null;
     const learningIssues = evaluateTeamRules({ ...current.cohort, teamRuleDeadlines: { joining: null, certification } }, members,

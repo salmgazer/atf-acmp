@@ -20,13 +20,13 @@ const unlockMessages: Record<WorkflowStep["key"], string> = {
   build: "Available after your proposal is submitted, the warmup passes AI evaluation and learning checks pass.",
 };
 
-export function workflowStepState(step: WorkflowStep) {
+export function workflowStepState(step: WorkflowStep, automaticProposalReview?: boolean) {
   const opensLater = !step.completed && !!step.startDate && Date.parse(step.startDate) > Date.now();
   const locked = !step.completed && (step.status === "locked" || opensLater);
   return {
     locked,
-    label: step.completed ? "Completed" : locked ? "Upcoming · Locked" : step.key === "evaluation" ? "Awaiting evaluation" : "In progress",
-    explanation: opensLater ? `Opens ${formatUtcDeadline(step.startDate)}` : unlockMessages[step.key],
+    label: step.completed ? "Completed" : locked ? "Upcoming · Locked" : step.key === "proposal" && step.status === "awaiting_review" ? "Awaiting AI approval" : step.key === "evaluation" ? "Awaiting evaluation" : "In progress",
+    explanation: opensLater ? `Opens ${formatUtcDeadline(step.startDate)}` : step.key === "warmup" && automaticProposalReview ? "Available after AI approves your proposal and all members complete learning." : unlockMessages[step.key],
   };
 }
 
@@ -48,7 +48,7 @@ export function ProgrammeRoadmap({ progress }: { progress: TeamWorkflowProgress 
     </div>
     <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {progress.steps.map(step => {
-        const state = workflowStepState(step);
+        const state = workflowStepState(step, progress.automaticProposalReview);
         const Icon = step.completed ? CheckCircle : state.locked ? Lock : Clock;
         return <li key={step.key} data-state={state.locked ? "locked" : step.completed ? "completed" : "current"} aria-current={!step.completed && !state.locked ? "step" : undefined} className={cn("flex min-w-0 flex-col gap-3 rounded-lg border p-4", state.locked ? "bg-muted/50 text-muted-foreground" : step.completed ? "bg-background" : "border-primary/40 bg-primary/5")}>
           <div className="flex items-center justify-between gap-2">

@@ -73,6 +73,24 @@ test("six steps use completion events, with no evaluation-stage participant subm
   expect(state.writes).toEqual([]);
 });
 
+test("the participant roadmap stays at proposal review until automatic approval", async ({ page, context }) => {
+  const state = await setup(page, context);
+  state.progress.automaticProposalReview = true;
+  state.progress.proposal.status = "pending_approval";
+  state.progress.steps[2].status = "awaiting_review";
+  await page.goto("/participant/dashboard");
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  const proposal = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) });
+  const warmup = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
+  await expect(proposal).toHaveAttribute("data-state", "current");
+  await expect(proposal).toContainText("Awaiting AI approval");
+  await expect(warmup).toHaveAttribute("data-state", "locked");
+  await expect(warmup).toContainText("Available after AI approves your proposal");
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByText("Team warmup opens after AI approves your proposal and your team completes the learning checks.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit warmup for AI evaluation" })).toHaveCount(0);
+});
+
 test("the dashboard roadmap and completed problem stage link directly to the assigned brief", async ({ page, context }) => {
   const state = await setup(page, context);
   await page.setViewportSize({ width: 390, height: 844 });

@@ -13,7 +13,7 @@ import { TeamBriefDetails } from "@/database/entities/team-brief-details.entity"
 import { Stage, Submission } from "@/database/entities/stage.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
-import { assertProposalPassed, warmupIsPassed } from "@/common/services/team-workflow";
+import { assertProposalPassed, proposalIsSubmitted, proposalReadyAt, warmupIsPassed } from "@/common/services/team-workflow";
 import { latestProposalEvaluationJob, proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
 import { JournalEntry } from "@/database/entities/journal.entity";
 import { teamRuleContext, teamBuildActivation } from "@/common/services/team-rules";
@@ -65,15 +65,16 @@ export class TeamWorkflowService {
     const final = submissions.find(submission => stages.find(stage => stage.id === submission.stageId)?.workflowKey === "build");
     const ownBrief = await this.manager.findOne(Brief, { where: { submittedByTeamId: teamId, source: "team" } });
     const problemChosen = !!team.registeredAt && !!team.briefId && team.brief?.status === BriefStatus.APPROVED;
-    const proposalSubmitted = !!proposal?.submittedAt && proposal.status !== "draft" && proposal.status !== "rejected" && proposal.content.briefId === team.briefId;
     const automaticProposalReview = !!proposalStage?.requirements?.proposalAiAutoApproval;
+    const proposalReady = !!proposalReadyAt(proposal, team, proposalStage);
+    const proposalAwaitingApproval = automaticProposalReview && !proposalReady && proposalIsSubmitted(proposal, team);
     const learningComplete = !report.challengeIssues.some(issue => ["certificate", "certificate_date", "certificate_deadline"].includes(issue.code)) && members.every(member => member.learningFinishedAllLessons && member.learningCertificateIssued && member.learningCertificateId?.trim());
     const warmupStage = stages.find(stage => stage.workflowKey === "warmup");
     const warmup = submissions.find(submission => submission.stageId === warmupStage?.id);
     const warmupJob = warmup && await this.manager.findOne(EvaluationJob, { where: { teamId, stageId: warmupStage!.id }, order: { createdAt: "DESC" } });
     const warmupPassed = warmupIsPassed(warmup, warmupStage, team);
-    const passed = warmupStage ? proposalSubmitted && warmupPassed : !!proposal?.approvedAt && ["approved", "evaluated"].includes(proposal.status) && proposal.content.briefId === team.briefId;
-    const completed = [true, problemChosen, proposalSubmitted && learningComplete, warmupStage ? warmupPassed : passed, passed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
+    const passed = warmupStage ? proposalReady && warmupPassed : !!proposal?.approvedAt && ["approved", "evaluated"].includes(proposal.status) && proposal.content.briefId === team.briefId;
+    const completed = [true, problemChosen, proposalReady && learningComplete, passed, passed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });
     const analysis = await this.manager.findOne(GitHubAnalysis, { where: { teamId }, order: { analyzedAt: "DESC" } });
     const lastPush = Date.parse(analysis?.metrics?.lastPushedAt || "");
@@ -95,7 +96,7 @@ export class TeamWorkflowService {
         const stage = stages.find(item => item.workflowKey === step.key);
         const clock = stage && timing.get(stage.id);
         return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: clock ? !!clock.completedAt : completed[index],
-          status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
+          status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" || (step.key === "proposal" && proposalAwaitingApproval) ? "awaiting_review" : "available" };
       }),
       automaticProposalReview,
       proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes, aiReviewStatus: proposalJob?.status, decisionSource: proposal.feedback?.proposalDecisionSource } : null,
