@@ -23,9 +23,13 @@ interface EvaluationDetailProps {
 }
 
 export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
-  const aiScore = evaluation.aiOverallScore ? Math.round(evaluation.aiOverallScore) : null;
-  const humanScore = evaluation.humanOverallScore ? Math.round(evaluation.humanOverallScore) : null;
-  const finalScore = evaluation.finalScore ? Math.round(evaluation.finalScore) : null;
+  const isWarmup = evaluation.stage?.workflowKey === "warmup";
+  const legacyWarmup = isWarmup && evaluation.aiScores?.length === 1
+    ? evaluation.aiScores.find(score => score.criterionId === "warmup_web_app")
+    : undefined;
+  const aiScore = evaluation.aiOverallScore != null ? Math.round(evaluation.aiOverallScore) : null;
+  const humanScore = evaluation.humanOverallScore != null ? Math.round(evaluation.humanOverallScore) : null;
+  const finalScore = evaluation.finalScore != null ? Math.round(evaluation.finalScore) : null;
 
   return (
     <div className="space-y-6">
@@ -36,9 +40,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Bot className="h-5 w-5 text-purple-600" />
-                <span className="font-medium">AI Score</span>
+                <span className="font-medium">{legacyWarmup ? "Warmup result" : isWarmup ? "Warmup quality score" : "AI Score"}</span>
               </div>
-              {aiScore !== null ? (
+              {legacyWarmup ? (
+                <Badge variant="outline">{legacyWarmup.score === 1 ? "Passed" : "Needs changes"}</Badge>
+              ) : aiScore !== null ? (
                 <span className="text-3xl font-bold text-purple-600">{aiScore}%</span>
               ) : (
                 <Badge variant="outline">Pending</Badge>
@@ -80,7 +86,9 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                 <Star className="h-5 w-5 text-amber-600" />
                 <span className="font-medium">Final Score</span>
               </div>
-              {finalScore !== null ? (
+              {legacyWarmup ? (
+                <span className="text-muted-foreground">—</span>
+              ) : finalScore !== null ? (
                 <span className="text-3xl font-bold text-primary">{finalScore}%</span>
               ) : (
                 <Badge variant="outline">Pending</Badge>
@@ -119,7 +127,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
       </Card>
 
       {/* AI Scores Breakdown */}
-      {evaluation.aiScores && evaluation.aiScores.length > 0 && (
+      {!legacyWarmup && evaluation.aiScores && evaluation.aiScores.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">

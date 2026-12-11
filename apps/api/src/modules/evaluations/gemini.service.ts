@@ -34,6 +34,7 @@ export interface SubmissionData {
   additionalContent?: Record<string, string>;
   evaluationPrompt?: string;
   strictScoring?: boolean;
+  integerRubricScores?: boolean;
 }
 
 export interface CodeAnalysisData {
@@ -115,7 +116,7 @@ export class GeminiService implements OnModuleInit {
 
     try {
       const result = await this.callGeminiWithRetry(prompt);
-      return this.parseEvaluationResponse(result, rubric, submission.strictScoring);
+      return this.parseEvaluationResponse(result, rubric, submission.strictScoring, submission.integerRubricScores);
     } catch (error) {
       this.logger.error("Failed to evaluate submission", error);
       throw error;
@@ -202,10 +203,11 @@ Return a JSON object with this exact structure:
 {
   "scores": [
     {
-      "criterionId": "string",
+      "criterionId": "string",${submission.integerRubricScores ? `
+      "score": integer,` : `
       "criterionName": "string",
       "score": number,
-      "maxScore": number,
+      "maxScore": number,`}
       "explanation": "string (2-3 sentences explaining the score)",
       "confidence": number (0.0-1.0)
     }
@@ -321,6 +323,7 @@ Return a JSON object with this exact structure:
     responseText: string,
     rubric: EvaluationRubric,
     strictScoring = false,
+    integerRubricScores = false,
   ): GeminiEvaluationResult {
     try {
       // Clean the response - remove markdown code blocks if present
@@ -336,22 +339,27 @@ Return a JSON object with this exact structure:
       }
 
       const parsed = JSON.parse(cleanedText.trim());
-      if (strictScoring && (!Array.isArray(parsed.scores) || !parsed.scores.every((score: any) =>
-        Number.isFinite(score?.score) && typeof score.explanation === "string" && !!score.explanation.trim()) ||
+      if ((strictScoring || integerRubricScores) && (!Array.isArray(parsed.scores) || !parsed.scores.every((score: any) =>
+        (integerRubricScores ? Number.isInteger(score?.score) : Number.isFinite(score?.score)) &&
+        typeof score.explanation === "string" && !!score.explanation.trim()) ||
         typeof parsed.overallFeedback !== "string" || !parsed.overallFeedback.trim() ||
         ![parsed.strengths, parsed.improvements].every(items => Array.isArray(items) && items.every(item => typeof item === "string")))) {
         throw new Error("AI review must include a numeric score and explanation for every criterion");
       }
 
       // Map scores to our format
-      const scores: AIScoreResult[] = parsed.scores.map((s: any) => ({
-        criterionId: s.criterionId,
-        criterionName: s.criterionName,
-        score: Number(s.score),
-        maxScore: Number(s.maxScore),
-        explanation: s.explanation || "",
-        confidence: Number(s.confidence) || 0.8,
-      }));
+      const scores: AIScoreResult[] = parsed.scores.map((s: any) => {
+        const criterion = integerRubricScores ? rubric.criteria.find(item => item.id === s.criterionId) : undefined;
+        if (integerRubricScores && !criterion) throw new Error("AI review returned an unknown criterion ID");
+        return {
+          criterionId: s.criterionId,
+          criterionName: criterion?.name ?? s.criterionName,
+          score: Number(s.score),
+          maxScore: criterion?.maxScore ?? Number(s.maxScore),
+          explanation: s.explanation || "",
+          confidence: Number(s.confidence) || 0.8,
+        };
+      });
 
       const overallScore = scoreAgainstRubric(rubric.criteria, scores);
 

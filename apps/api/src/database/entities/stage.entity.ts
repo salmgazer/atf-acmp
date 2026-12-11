@@ -239,7 +239,7 @@ export class Submission extends BaseEntity {
 
   @Column({ type: "jsonb", nullable: true })
   feedback?: {
-    warmup?: { passed: boolean; summary: string; deploymentUrl: string; repositoryUrl: string; submissionVersion: number; briefId: string; checkedAt: string; configHash: string };
+    warmup?: { passed: boolean; summary: string; qualityScore?: number; deploymentUrl: string; repositoryUrl: string; submissionVersion: number; briefId: string; checkedAt: string; configHash: string };
     proposalScores?: Record<string, number>;
     proposalDecisionSource?: "ai";
     strengths?: string[];

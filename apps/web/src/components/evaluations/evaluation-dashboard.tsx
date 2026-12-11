@@ -79,7 +79,7 @@ const jobStatusConfig: Record<
   EvaluationJobStatus,
   { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: any }
 > = {
-  pending: { label: "Pending", variant: "outline", icon: Clock },
+  pending: { label: "Queued", variant: "outline", icon: Clock },
   processing: { label: "Processing", variant: "secondary", icon: Loader2 },
   completed: { label: "Completed", variant: "default", icon: CheckCircle },
   failed: { label: "Failed", variant: "destructive", icon: XCircle },
@@ -415,8 +415,12 @@ function EvaluationsTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {evaluations.map((evaluation) => (
-            <TableRow key={evaluation.id}>
+          {evaluations.map((evaluation) => {
+            const legacyWarmup = evaluation.stage?.workflowKey === "warmup" && evaluation.aiScores?.length === 1
+              ? evaluation.aiScores.find(score => score.criterionId === "warmup_web_app")
+              : undefined;
+
+            return <TableRow key={evaluation.id}>
               <StaffOnly permission="manage"><TableCell>
                 <input
                   type="checkbox"
@@ -433,7 +437,9 @@ function EvaluationsTable({
                 {evaluation.stage ? `Stage ${evaluation.stage.number}` : "-"}
               </TableCell>
               <TableCell>
-                {evaluation.aiOverallScore !== undefined ? (
+                {legacyWarmup ? (
+                  <Badge variant="outline">{legacyWarmup.score === 1 ? "Passed" : "Needs changes"}</Badge>
+                ) : evaluation.aiOverallScore != null ? (
                   <Badge variant="outline" className="text-purple-600">
                     <Bot className="mr-1 h-3 w-3" />
                     {Math.round(evaluation.aiOverallScore)}%
@@ -443,7 +449,7 @@ function EvaluationsTable({
                 )}
               </TableCell>
               <TableCell>
-                {evaluation.humanOverallScore !== undefined ? (
+                {evaluation.humanOverallScore != null ? (
                   <Badge variant="outline" className="text-blue-600">
                     <User className="mr-1 h-3 w-3" />
                     {Math.round(evaluation.humanOverallScore)}%
@@ -453,7 +459,7 @@ function EvaluationsTable({
                 )}
               </TableCell>
               <TableCell>
-                {!evaluation.proposalContext && evaluation.finalScore !== undefined ? (
+                {!legacyWarmup && !evaluation.proposalContext && evaluation.finalScore != null ? (
                   <span className="font-bold">{Math.round(evaluation.finalScore)}%</span>
                 ) : (
                   "-"
@@ -498,8 +504,8 @@ function EvaluationsTable({
                   </DropdownMenuContent>
                 </DropdownMenu>
               </TableCell>
-            </TableRow>
-          ))}
+            </TableRow>;
+          })}
         </TableBody>
       </Table>
     </Card>
@@ -602,9 +608,12 @@ function JobsTable({
             {sortedJobs.map((job) => {
               const status = jobStatusConfig[job.status];
               const StatusIcon = status.icon;
+              const isProcessing = job.status === "processing";
+              const isCompleted = job.status === "completed";
+              const isWaitingToRetry = job.status === "pending" && job.attempts > 0;
 
               return (
-                <TableRow key={job.id} className={job.status === "processing" ? "bg-blue-50/50 dark:bg-blue-950/20" : ""}>
+                <TableRow key={job.id} className={isProcessing ? "bg-blue-50/50 dark:bg-blue-950/20" : ""}>
                   <TableCell className="font-medium">
                     {job.team?.name || "Unknown"}
                   </TableCell>
@@ -613,28 +622,34 @@ function JobsTable({
                   </TableCell>
                   <TableCell>
                     <Badge variant={status.variant}>
-                      <StatusIcon className={`mr-1 h-3 w-3 ${job.status === "processing" ? "animate-spin" : ""}`} />
-                      {status.label}
+                      <StatusIcon className={`mr-1 h-3 w-3 ${isProcessing ? "animate-spin" : ""}`} />
+                      {isWaitingToRetry ? "Waiting to retry" : status.label}
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-2">
-                      <div className="w-20 bg-secondary rounded-full h-2">
-                        <div
-                          className={`h-2 rounded-full transition-all ${job.status === "completed" ? "bg-green-600" : job.status === "failed" ? "bg-destructive" : "bg-primary"}`}
-                          style={{ width: `${job.progress}%` }}
-                        />
+                    {isProcessing || isCompleted ? (
+                      <div className="flex items-center gap-2">
+                        <div className="w-20 bg-secondary rounded-full h-2">
+                          <div
+                            className={`h-2 rounded-full transition-all ${isCompleted ? "bg-green-600" : "bg-primary"}`}
+                            style={{ width: `${job.progress}%` }}
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground w-8">{job.progress}%</span>
                       </div>
-                      <span className="text-xs text-muted-foreground w-8">{job.progress}%</span>
-                    </div>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        {job.status === "failed" && job.progress > 0 ? `Stopped at ${job.progress}%` : "—"}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
-                    {job.processingTimeMs ? (
-                      <span className="text-xs">{(job.processingTimeMs / 1000).toFixed(1)}s</span>
-                    ) : job.startedAt ? (
+                    {isProcessing ? (
                       <span className="text-xs text-muted-foreground">Running...</span>
+                    ) : isCompleted && job.processingTimeMs != null ? (
+                      <span className="text-xs">{(job.processingTimeMs / 1000).toFixed(1)}s</span>
                     ) : (
-                      <span className="text-xs text-muted-foreground">-</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">

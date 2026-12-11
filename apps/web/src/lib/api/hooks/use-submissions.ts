@@ -30,6 +30,7 @@ export interface Submission {
   evaluatedAt?: string;
   evaluationNotes?: string;
   feedback?: {
+    warmup?: { passed: boolean; qualityScore?: number; summary: string };
     proposalScores?: Record<string, number>;
     proposalDecisionSource?: "ai";
     strengths?: string[];
