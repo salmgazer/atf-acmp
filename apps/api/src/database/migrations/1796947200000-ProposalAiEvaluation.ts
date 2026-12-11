@@ -6,8 +6,7 @@ export class ProposalAiEvaluation1796947200000 implements MigrationInterface {
     await queryRunner.query("ALTER TABLE evaluation_jobs ADD COLUMN proposal_context jsonb");
   }
 
-  async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query("ALTER TABLE evaluation_jobs DROP COLUMN proposal_context");
-    await queryRunner.query("ALTER TABLE evaluations DROP COLUMN evidence_limitations, DROP COLUMN proposal_context");
+  async down(): Promise<void> {
+    throw new Error("Proposal AI review history and its submission context must be preserved. Roll back the application without reverting this migration.");
   }
 }
