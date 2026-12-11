@@ -201,6 +201,33 @@ test("read-only staff can inspect proposals but cannot score or approve", async 
   await expect(page.getByRole("button", { name: "Approve proposal" })).toHaveCount(0);
 });
 
+test("staff can use the AI assessment as a draft without approving the proposal", async ({ page, context }) => {
+  const { stages, writes } = await setup(page, context, { staff: true });
+  await page.route(`**/api/admin/submissions/${submissionId}`, route => route.fulfill({ json: {
+    id: submissionId, teamId, stageId: stages[2].id, stage: { ...stages[2], requiresAiEvaluation: true },
+    team: { id: teamId, name: "Synthetic team" }, status: "pending_approval", content: proposalAnswers,
+    fileUrls: [], version: 2,
+  } }));
+  await page.route(`**/api/admin/evaluations/proposal/${submissionId}`, route => route.fulfill({ json: {
+    canQueue: false, job: { status: "completed", progress: 100 }, evaluation: {
+      aiOverallScore: 70, aiFeedback: "Explain how you will measure missed appointments.",
+      evidenceLimitations: ["survey.pdf could not be read"], proposalContext: { submissionVersion: 2 },
+      aiScores: ["problem", "solution", "feasibility", "responsible_ai", "impact", "capacity"].map(criterionId => ({
+        criterionId, score: 3.5, maxScore: 5, explanation: "The proposal cites a clinic pilot.",
+      })),
+    },
+  } }));
+  await page.goto(`/staff/submissions/proposals/${submissionId}`);
+  await expect(page.getByText("survey.pdf could not be read")).toBeVisible();
+  await page.getByRole("button", { name: "Use AI scores as a draft" }).click();
+  await expect(page.getByLabel("Understanding of the problem")).toHaveValue("3.5");
+  await expect(page.getByRole("button", { name: "Approve proposal", exact: true })).toBeDisabled();
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: "Save criterion scores" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].body).toMatchObject({ expectedVersion: 2, criterionScores: { problem: 3.5 } });
+});
+
 for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { passed: true }]) test(`dashboard shows the full roadmap with only unlocked actions: ${JSON.stringify(options)}`, async ({ page, context }) => {
   const state = await setup(page, context, options);
   await page.goto("/participant/dashboard");

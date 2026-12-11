@@ -23,6 +23,11 @@ import { UploadService } from "@/common/services/upload.service";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
 import { RolesGuard } from "@/auth/guards/roles.guard";
 import { TeamWorkflowController, AdminTeamWorkflowController } from "@/modules/team-workflow/team-workflow.controller";
+import { Evaluation, EvaluationJob } from "@/database/entities/evaluation.entity";
+import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
+import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
+import { UnreadableEvaluationDocument } from "@/modules/evaluations/document-extraction.service";
+import { PROPOSAL_EVALUATION_RUBRIC } from "@/modules/evaluations/proposal-evaluation";
 
 function completeAnswers(fields: readonly ProgrammeField[]): FormAnswers {
   return Object.fromEntries(fields.filter(field => !field.optional && !field.when).map(field => [field.name,
@@ -109,6 +114,80 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   }
   const proposalAnswers = () => ({ ...completeAnswers(PROPOSAL_FIELDS), aiWriting: "No" });
   const scores = { problem: 4, solution: 4, feasibility: 4, responsible_ai: 4, impact: 4, capacity: 4 };
+
+  function proposalEvaluator() {
+    const queue = { add: jest.fn().mockResolvedValue(undefined), getJob: jest.fn().mockResolvedValue(null) };
+    const evaluations = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission),
+      db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), queue as any, {} as any);
+    const submit = new SubmissionsService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(SubmissionHistory),
+      db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(User), triggers as any, uploads as any, evaluations);
+    const result = { scores: PROPOSAL_EVALUATION_RUBRIC.criteria.map(item => ({ criterionId: item.id, score: 4, maxScore: 5, explanation: "Evidence in the proposal" })),
+      overallScore: 80, feedback: "Specify how outcomes will be measured", strengths: ["Clear scope"], improvements: ["Set testing targets"] };
+    const ai = { isAvailable: () => true, evaluateSubmission: jest.fn().mockResolvedValue(result) };
+    const github = { parseGitHubUrl: jest.fn() };
+    const documents = { extract: jest.fn().mockRejectedValue(new UnreadableEvaluationDocument("Scanned PDF")) };
+    const processor = new EvaluationProcessor(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission),
+      db.getRepository(Team), db.getRepository(Stage), ai as any, github as any, documents as any);
+    const run = (job: EvaluationJob) => processor.process({ id: job.id, data: {
+      teamId: job.teamId, stageId: job.stageId, cohortId: job.cohortId, evaluationJobId: job.id,
+    }, attemptsMade: 0, opts: { attempts: 3 } } as any);
+    return { evaluations, submit, run, queue, ai, github, result };
+  }
+
+  it("queues AI before manual approval, records evidence gaps, and still requires an explicit staff decision", async () => {
+    await approveBrief();
+    const { evaluations, submit, run, queue, ai, github } = proposalEvaluator();
+    await submit.updateStage(stages[2].id, { requiresAiEvaluation: true });
+    await submit.saveDraft(members[0].id, { stageId: stages[2].id, content: { projectName: "Draft" } });
+    expect(queue.add).not.toHaveBeenCalled();
+    const proposal = await submit.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers(),
+      fileUrls: [{ url: "https://example.test/scan.pdf", name: "scan.pdf", type: "application/pdf", size: 100 }] });
+    const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id });
+    expect(job.proposalContext).toMatchObject({ submissionId: proposal.id, submissionVersion: proposal.version });
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect((await workflow.progress(team.id)).proposal?.aiReviewStatus).toBe("pending");
+    await run(job);
+    expect(ai.evaluateSubmission).toHaveBeenCalledWith(expect.objectContaining({ additionalContent: expect.objectContaining({ "Approved brief title": expect.any(String) }) }), PROPOSAL_EVALUATION_RUBRIC);
+    expect(github.parseGitHubUrl).not.toHaveBeenCalled();
+    const review = await evaluations.getProposalReview(proposal.id);
+    expect(review).toMatchObject({ job: { status: "completed" }, evaluation: { evidenceLimitations: [expect.stringContaining("scan.pdf")], isPublished: false }, canQueue: false });
+    expect((await workflow.progress(team.id)).proposal).toMatchObject({ status: "pending_approval", aiReviewStatus: "completed" });
+    expect((await evaluations.getEvaluations({ cohortId: cohort.id })).total).toBe(1);
+    expect((await evaluations.getStageStats(cohort.id, stages[2].id)).evaluated).toBe(1);
+    await expect(evaluations.publishEvaluations([review.evaluation!.id])).rejects.toThrow("proposal review decision");
+    await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: false });
+    expect((await submit.getSubmission(proposal.id)).status).toBe("pending_approval");
+    await expect(submit.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("six proposal criteria");
+    await submit.evaluateSubmission(proposal.id, randomUUID(), { criterionScores: scores, expectedVersion: proposal.version });
+    await submit.approveSubmission(proposal.id, randomUUID(), { approvalNotes: "Staff reviewed", expectedVersion: proposal.version });
+    await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: true });
+  });
+
+  it("batch queues the backlog once and replaces the AI job when a proposal changes mid-review", async () => {
+    await approveBrief();
+    const { evaluations, submit, run, ai, result } = proposalEvaluator();
+    const input = { stageId: stages[2].id, content: proposalAnswers() };
+    const original = await submit.submit(members[0].id, input);
+    expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(0);
+    await submit.updateStage(stages[2].id, { requiresAiEvaluation: true });
+    const batch = { cohortId: cohort.id, stageId: stages[2].id };
+    const first = await evaluations.triggerBatchEvaluation(batch);
+    expect(first.queued).toBe(1);
+    expect(await evaluations.triggerBatchEvaluation(batch)).toMatchObject({ queued: 0, skipped: 1 });
+    ai.evaluateSubmission.mockImplementationOnce(async () => {
+      await submit.rejectSubmission(original.id, randomUUID(), { rejectionReason: "Add detail" });
+      await submit.submit(members[0].id, { ...input, content: { ...input.content, summary: "Revised plan" } });
+      return result;
+    });
+    await run(first.jobs[0]);
+    const [oldJob, newJob] = await db.getRepository(EvaluationJob).find({ where: { teamId: team.id }, order: { createdAt: "ASC" } });
+    expect(oldJob.status).toBe("cancelled");
+    expect(newJob.proposalContext?.submissionVersion).toBe(original.version + 1);
+    expect((await evaluations.getEvaluations({ cohortId: cohort.id })).total).toBe(0);
+    await expect(submit.evaluateSubmission(original.id, randomUUID(), { criterionScores: scores, expectedVersion: original.version })).rejects.toThrow("proposal changed");
+    await run(newJob);
+    expect((await evaluations.getProposalReview(original.id)).evaluation?.proposalContext?.submissionVersion).toBe(original.version + 1);
+  });
 
   it("completes membership without a submission and locks downstream steps", async () => {
     const result = await workflow.progressForParticipant(members[0].id);

@@ -199,7 +199,7 @@ describe("EvaluationsService", () => {
       await expect(service.triggerSingleEvaluation({ teamId: "team-1", stageId: "stage-1" })).rejects.toThrow("Redis unavailable");
       const saved = evaluationJobRepo.save.mock.calls[0][0] as any;
       expect(saved.bullJobId).toBe(saved.id);
-      expect(evaluationJobRepo.update).toHaveBeenCalledWith(saved.id, expect.objectContaining({ status: EvaluationJobStatus.PENDING }));
+      expect(evaluationJobRepo.update).toHaveBeenCalledWith({ id: saved.id, status: EvaluationJobStatus.PENDING }, { error: "Queue enqueue failed: Redis unavailable" });
     });
     it("recovers a pending database job missing from Redis", async () => {
       evaluationJobRepo.find.mockResolvedValue([{ ...mockEvaluationJob }]);
@@ -463,6 +463,7 @@ describe("EvaluationsService", () => {
 
   describe("getQueueStatus", () => {
     it("should return queue status", async () => {
+      mockQueue.getPrioritizedCount = jest.fn().mockResolvedValue(0);
       const result = await service.getQueueStatus();
 
       expect(result.waiting).toBe(5);

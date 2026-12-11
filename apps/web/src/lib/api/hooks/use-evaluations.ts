@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../client";
 import { toast } from "sonner";
+import type { ProposalEvaluationContext } from "@acmp/shared";
 
 // ============ Types ============
 
@@ -45,6 +46,8 @@ export interface EvaluationMetrics {
 }
 
 export interface Evaluation {
+  proposalContext?: ProposalEvaluationContext;
+  evidenceLimitations?: string[];
   id: string;
   teamId: string;
   stageId: string;
@@ -76,6 +79,7 @@ export interface Evaluation {
     id: string;
     name: string;
     number: number;
+    workflowKey?: string;
   };
 }
 
@@ -230,12 +234,12 @@ export function useTriggerBatchEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: { cohortId: string; stageId: string; teamIds?: string[] }) => {
-      return api.post("/admin/evaluations/trigger", data);
+      return api.post<{ queued: number; skipped: number }>("/admin/evaluations/trigger", data);
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: evaluationKeys.jobs() });
       queryClient.invalidateQueries({ queryKey: evaluationKeys.queueStatus() });
-      toast.success("Batch evaluation triggered");
+      toast.success(`${result.queued} queued · ${result.skipped} skipped`);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to trigger evaluation");

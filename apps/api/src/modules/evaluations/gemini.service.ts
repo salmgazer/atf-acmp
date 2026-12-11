@@ -33,6 +33,7 @@ export interface SubmissionData {
   videoUrl?: string;
   additionalContent?: Record<string, string>;
   evaluationPrompt?: string;
+  strictScoring?: boolean;
 }
 
 export interface CodeAnalysisData {
@@ -114,7 +115,7 @@ export class GeminiService implements OnModuleInit {
 
     try {
       const result = await this.callGeminiWithRetry(prompt);
-      return this.parseEvaluationResponse(result, rubric);
+      return this.parseEvaluationResponse(result, rubric, submission.strictScoring);
     } catch (error) {
       this.logger.error("Failed to evaluate submission", error);
       throw error;
@@ -319,6 +320,7 @@ Return a JSON object with this exact structure:
   private parseEvaluationResponse(
     responseText: string,
     rubric: EvaluationRubric,
+    strictScoring = false,
   ): GeminiEvaluationResult {
     try {
       // Clean the response - remove markdown code blocks if present
@@ -334,6 +336,12 @@ Return a JSON object with this exact structure:
       }
 
       const parsed = JSON.parse(cleanedText.trim());
+      if (strictScoring && (!Array.isArray(parsed.scores) || !parsed.scores.every((score: any) =>
+        Number.isFinite(score?.score) && typeof score.explanation === "string" && !!score.explanation.trim()) ||
+        typeof parsed.overallFeedback !== "string" || !parsed.overallFeedback.trim() ||
+        ![parsed.strengths, parsed.improvements].every(items => Array.isArray(items) && items.every(item => typeof item === "string")))) {
+        throw new Error("AI review must include a numeric score and explanation for every criterion");
+      }
 
       // Map scores to our format
       const scores: AIScoreResult[] = parsed.scores.map((s: any) => ({
@@ -362,10 +370,7 @@ Return a JSON object with this exact structure:
         tokensUsed,
       };
     } catch (error) {
-      this.logger.error("Failed to parse evaluation response", {
-        error,
-        responseText: responseText.slice(0, 500),
-      });
+      this.logger.error("Failed to parse evaluation response", { error });
       throw new Error("Failed to parse AI evaluation response");
     }
   }

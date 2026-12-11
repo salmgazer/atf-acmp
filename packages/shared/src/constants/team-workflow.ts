@@ -9,6 +9,24 @@ export const TEAM_WORKFLOW_STEPS = [
 ] as const;
 export type TeamWorkflowStep = typeof TEAM_WORKFLOW_STEPS[number]["key"];
 export type FormAnswers = Record<string, unknown>;
+
+export const PROPOSAL_REVIEW_RUBRIC_VERSION = 1;
+export const PROPOSAL_REVIEW_CRITERIA = [
+  { id: "problem", name: "Understanding of the problem", description: "Explain the approved brief, intended users and what the team learned about their needs." },
+  { id: "solution", name: "Solution and AI fit", description: "Describe a useful workflow and justify the AI approach against simpler options." },
+  { id: "feasibility", name: "Feasibility and delivery", description: "Set realistic scope, milestones, testing, resource needs and delivery risk mitigations." },
+  { id: "responsible_ai", name: "Responsible AI", description: "Identify data access and permissions, risks to users and credible safeguards." },
+  { id: "impact", name: "Impact and post-challenge plan", description: "Identify beneficiaries, measurable targets and a credible plan for continuation." },
+  { id: "capacity", name: "Team capacity", description: "Show relevant skills, realistic time commitments and a plan to fill gaps." },
+] as const;
+
+export interface ProposalEvaluationContext {
+  submissionId: string;
+  submissionVersion: number;
+  briefId: string;
+  briefAssignmentId: string;
+  rubricVersion: number;
+}
 export interface ProgrammeField {
   name: string; section: string; label: string;
   type?: "text" | "email" | "number" | "select" | "checkbox" | "checks" | "milestones" | "indicators" | "links";

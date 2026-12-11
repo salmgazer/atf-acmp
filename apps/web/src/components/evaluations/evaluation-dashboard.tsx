@@ -72,7 +72,7 @@ import {
 
 interface EvaluationDashboardProps {
   cohortId: string;
-  stages?: Array<{ id: string; name: string; number: number }>;
+  stages?: Array<{ id: string; name: string; number: number; workflowKey?: string | null }>;
 }
 
 const jobStatusConfig: Record<
@@ -109,6 +109,7 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
 
   const evaluations = evaluationsData?.data || [];
   const jobs = jobsData?.data || [];
+  const proposalSelected = stages?.find(stage => stage.id === selectedStageId)?.workflowKey === "proposal";
 
   const handleTriggerEvaluation = async () => {
     if (!selectedStageId) {
@@ -286,7 +287,7 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
           <DialogHeader>
             <DialogTitle>Trigger AI Evaluation</DialogTitle>
             <DialogDescription>
-              Evaluate teams using their GitHub repositories
+              Queue eligible submissions for the selected stage
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -311,11 +312,10 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
             <div className="rounded-lg border bg-muted/50 p-3">
               <div className="flex items-center gap-2 text-sm">
                 <Bot className="h-4 w-4 text-primary" />
-                <span className="font-medium">Code Evaluation Mode</span>
+                <span className="font-medium">{proposalSelected ? "Outstanding proposals" : "Submission evaluation"}</span>
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Will evaluate all teams with a GitHub repository set, analyzing code quality,
-                commit history, documentation, and technical implementation.
+                {proposalSelected ? "AI reviews the current proposal and readable evidence against the approved brief. Staff make the approval decision." : "The evaluator reviews the submitted evidence using the selected stage’s criteria."}
               </p>
             </div>
           </div>
@@ -325,7 +325,7 @@ export function EvaluationDashboard({ cohortId, stages }: EvaluationDashboardPro
             </Button>
             <Button onClick={handleTriggerEvaluation} disabled={triggerBatchMutation.isPending || !selectedStageId}>
               {triggerBatchMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Start Code Evaluation
+              {proposalSelected ? "Evaluate outstanding proposals" : "Start AI evaluation"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -375,11 +375,13 @@ function EvaluationsTable({
     }
   };
 
+  const publishable = evaluations.filter(evaluation => !evaluation.proposalContext);
+  const allSelected = publishable.length > 0 && publishable.every(evaluation => selectedIds.includes(evaluation.id));
   const toggleAll = () => {
-    if (selectedIds.length === evaluations.length) {
+    if (allSelected) {
       onSelectionChange([]);
     } else {
-      onSelectionChange(evaluations.map((e) => e.id));
+      onSelectionChange(publishable.map((e) => e.id));
     }
   };
 
@@ -391,7 +393,8 @@ function EvaluationsTable({
             <StaffOnly permission="manage"><TableHead className="w-12">
               <input
                 type="checkbox"
-                checked={selectedIds.length === evaluations.length}
+                checked={allSelected}
+                disabled={publishable.length === 0}
                 onChange={toggleAll}
                 className="rounded"
               />
@@ -413,6 +416,7 @@ function EvaluationsTable({
                 <input
                   type="checkbox"
                   checked={selectedIds.includes(evaluation.id)}
+                  disabled={!!evaluation.proposalContext}
                   onChange={() => toggleSelection(evaluation.id)}
                   className="rounded"
                 />
@@ -444,7 +448,7 @@ function EvaluationsTable({
                 )}
               </TableCell>
               <TableCell>
-                {evaluation.finalScore !== undefined ? (
+                {!evaluation.proposalContext && evaluation.finalScore !== undefined ? (
                   <span className="font-bold">{Math.round(evaluation.finalScore)}%</span>
                 ) : (
                   "-"
@@ -460,7 +464,7 @@ function EvaluationsTable({
                 )}
               </TableCell>
               <TableCell>
-                {evaluation.isPublished ? (
+                {evaluation.proposalContext ? <Badge variant="outline">AI assessment</Badge> : evaluation.isPublished ? (
                   <Badge variant="default">Published</Badge>
                 ) : (
                   <Badge variant="outline">Draft</Badge>
@@ -475,17 +479,17 @@ function EvaluationsTable({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem asChild>
-                      <Link href={`/staff/evaluations/${evaluation.id}`}>
+                      <Link href={evaluation.proposalContext ? `/staff/submissions/proposals/${evaluation.proposalContext.submissionId}` : `/staff/evaluations/${evaluation.id}`}>
                         <Eye className="mr-2 h-4 w-4" />
                         View Details
                       </Link>
                     </DropdownMenuItem>
-                    <StaffOnly permission="review"><DropdownMenuItem asChild>
+                    {!evaluation.proposalContext && <StaffOnly permission="review"><DropdownMenuItem asChild>
                       <Link href={`/staff/evaluations/${evaluation.id}/score`}>
                         <Edit className="mr-2 h-4 w-4" />
                         Human Score
                       </Link>
-                    </DropdownMenuItem></StaffOnly>
+                    </DropdownMenuItem></StaffOnly>}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </TableCell>

@@ -8,6 +8,14 @@ import { Lock } from "lucide-react";
 import { AssignedBriefLink } from "@/components/briefs/assigned-brief-card";
 import { RejectAssignedBrief } from "@/components/briefs/reject-assigned-brief";
 import { StageExtensionControl } from "./stage-extension-control";
+
+const proposalAiStatus: Record<string, string> = {
+  pending: "AI assessment queued.",
+  processing: "AI assessment in progress.",
+  completed: "AI assessment complete. ATF will review your proposal.",
+  failed: "Your proposal is saved and awaiting staff review.",
+  cancelled: "Your proposal is awaiting staff review.",
+};
 export function TeamWorkflowOverview({ compact = false }: { compact?: boolean }) {
   const { data, isLoading, isError, refetch } = useTeamWorkflow();
   if (isLoading) return <p role="status">Loading your team&apos;s progress…</p>;
@@ -23,6 +31,7 @@ export function TeamWorkflowOverview({ compact = false }: { compact?: boolean })
       {step.key === "evaluation" && <p className="text-sm text-muted-foreground">No separate form is required. A submitted proposal and a successfully deployed warmup that passes AI evaluation unlock building. API credits and compute can then be issued by ATF.{data.proposal?.approvalNotes ? ` Feedback: ${data.proposal.approvalNotes}` : ""}</p>}
       {step.key === "build" && <><p className="text-sm text-muted-foreground">Build with mentor support, test with users and submit your MVP: existing GitHub repository, MP4 video, PowerPoint slides and accompanying documents.</p>{!state.locked && step.stageId && <Link href={`/participant/submissions/${step.stageId}`} className="text-sm underline">Open final submission</Link>}</>}
       {data.team && step.stageId && ["problem", "proposal", "warmup", "build"].includes(step.key) && <StageExtensionControl stageId={step.stageId} stageName={step.name} />}
+      {step.key === "proposal" && data.proposal?.aiReviewStatus && <p role="status" className="text-sm text-muted-foreground">{proposalAiStatus[data.proposal.aiReviewStatus]}</p>}
     </section>; })}
   </div>;
 }

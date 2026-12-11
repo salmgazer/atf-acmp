@@ -10,6 +10,7 @@ import { BaseEntity } from "./base.entity";
 import { Team } from "./team.entity";
 import { Stage } from "./stage.entity";
 import { Cohort } from "./cohort.entity";
+import type { ProposalEvaluationContext } from "@acmp/shared";
 
 export enum EvaluationJobStatus {
   PENDING = "pending",
@@ -62,6 +63,12 @@ export interface EvaluationMetrics {
 @Index(["cohortId", "stageId"])
 @Unique(["teamId", "stageId"])
 export class Evaluation extends BaseEntity {
+  @Column({ name: "proposal_context", type: "jsonb", nullable: true })
+  proposalContext?: ProposalEvaluationContext;
+
+  @Column({ name: "evidence_limitations", type: "jsonb", nullable: true })
+  evidenceLimitations?: string[];
+
   @Column({ name: "team_id" })
   teamId: string;
 
@@ -162,6 +169,9 @@ export class Evaluation extends BaseEntity {
 @Index(["createdAt"])
 @Index("evaluation_one_active_job", ["teamId", "stageId"], { unique: true, where: "status IN ('pending', 'processing') AND deleted_at IS NULL" })
 export class EvaluationJob extends BaseEntity {
+  @Column({ name: "proposal_context", type: "jsonb", nullable: true })
+  proposalContext?: ProposalEvaluationContext;
+
   @Column({ name: "team_id" })
   teamId: string;
 

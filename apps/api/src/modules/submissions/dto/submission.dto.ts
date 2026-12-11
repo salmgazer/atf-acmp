@@ -250,6 +250,7 @@ export class SubmitSubmissionDto {
 }
 
 export class EvaluateSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
   @IsOptional() @IsObject() criterionScores?: Record<string, number>;
   @IsOptional()
   @IsNumber()
@@ -398,6 +399,7 @@ export class SubmissionStatsDto {
 // ============ Approval DTOs ============
 
 export class ApproveSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
   @IsOptional()
   @IsString()
   @MaxLength(2000)
@@ -405,6 +407,7 @@ export class ApproveSubmissionDto {
 }
 
 export class RejectSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
   @IsString()
   @MaxLength(2000)
   rejectionReason: string;

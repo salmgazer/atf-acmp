@@ -111,6 +111,7 @@ export default function EvaluationsPage() {
                     id: s.id,
                     name: s.name,
                     number: s.number,
+                    workflowKey: s.workflowKey,
                   }))}
               />
             )

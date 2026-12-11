@@ -14,6 +14,7 @@ import { Stage, Submission } from "@/database/entities/stage.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
 import { assertProposalPassed, warmupIsPassed } from "@/common/services/team-workflow";
+import { latestProposalEvaluationJob, proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
 import { JournalEntry } from "@/database/entities/journal.entity";
 import { teamRuleContext, teamBuildActivation } from "@/common/services/team-rules";
 import { UploadService } from "@/common/services/upload.service";
@@ -56,7 +57,11 @@ export class TeamWorkflowService {
     const buildActivation = await teamBuildActivation(this.manager, { team, report });
     const stages = await this.manager.find(Stage, { where: { cohortId: team.cohortId }, order: { number: "ASC" } });
     const submissions = await this.manager.find(Submission, { where: { teamId } });
-    const proposal = submissions.find(submission => stages.find(stage => stage.id === submission.stageId)?.workflowKey === "proposal");
+    const proposalStage = stages.find(stage => stage.workflowKey === "proposal");
+    const proposal = submissions.find(submission => submission.stageId === proposalStage?.id);
+    const proposalContext = proposal && !proposal.approvedAt && proposalStage && team.brief?.status === BriefStatus.APPROVED
+      ? proposalEvaluationContext(proposalStage, team, proposal) : undefined;
+    const proposalJob = proposalContext && await latestProposalEvaluationJob(this.manager, team.id, proposalStage!.id, proposalContext);
     const final = submissions.find(submission => stages.find(stage => stage.id === submission.stageId)?.workflowKey === "build");
     const ownBrief = await this.manager.findOne(Brief, { where: { submittedByTeamId: teamId, source: "team" } });
     const problemChosen = !!team.registeredAt && !!team.briefId && team.brief?.status === BriefStatus.APPROVED;
@@ -91,7 +96,7 @@ export class TeamWorkflowService {
         return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: clock ? !!clock.completedAt : completed[index],
           status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" ? "awaiting_review" : "available" };
       }),
-      proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes } : null,
+      proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes, aiReviewStatus: proposalJob?.status } : null,
     };
   }
 
