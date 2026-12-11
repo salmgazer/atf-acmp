@@ -19,6 +19,8 @@ import { SubmissionsService } from "@/modules/submissions/submissions.service";
 import { TeamWorkflowService } from "@/modules/team-workflow/team-workflow.service";
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
+import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
+import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed } from "@/common/services/team-workflow";
 import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { isQualifiedBuilder } from "@acmp/shared";
@@ -41,7 +43,15 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   beforeEach(async () => {
     jest.clearAllMocks();
     (inspectWarmupDeployment as jest.Mock).mockResolvedValue({ url: "https://warmup.example.test/", html: "<html><main>Todo app</main></html>" });
-    ai.evaluateSubmission.mockResolvedValue({ scores: [{ criterionId: "warmup_web_app", score: 1, maxScore: 1, weight: 100, feedback: "Source and deployment support the app" }], overallScore: 100, feedback: "Warmup evidence passed", strengths: [], improvements: [] });
+    const scores = WARMUP_RUBRIC.criteria.map(criterion => ({
+      criterionId: criterion.id,
+      criterionName: criterion.name,
+      score: 2,
+      maxScore: criterion.maxScore,
+      explanation: "Source and deployment support this criterion",
+      confidence: 0.9,
+    }));
+    ai.evaluateSubmission.mockResolvedValue({ scores, overallScore: scoreAgainstRubric(WARMUP_RUBRIC.criteria, scores), feedback: "Warmup evidence passed", strengths: [], improvements: [] });
     jest.spyOn(processor as any, "analyzeGitHub").mockResolvedValue({ repoUrl: "https://github.com/example/warmup", sampleCode: ["function TodoApp() { return <main>Tasks</main> }"], languages: ["TypeScript"], commits: [], fileCount: 3, totalLines: 0 });
     cohort = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
     const stages: Stage[] = [];
@@ -107,7 +117,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(submitted.content).not.toHaveProperty("passed");
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(1);
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("warmup");
-    const result = await evaluate(); expect(result).toMatchObject({ status: "evaluated", feedback: { warmup: { passed: true } } });
+    const result = await evaluate(); expect(result).toMatchObject({ status: "evaluated", feedback: { warmup: { passed: true, qualityScore: 66.67 } } });
     await expect(assertProposalPassed(db.manager, team)).resolves.toBeUndefined();
     await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
     const progress = await workflow.progress(team.id);
