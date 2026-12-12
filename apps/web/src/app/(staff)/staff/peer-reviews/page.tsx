@@ -34,9 +34,9 @@ export default function PeerReviewsAdminPage() {
   return (
     <ProtectedRoute portal="staff">
       <StaffLayout>
-        <div className="container py-6 space-y-6">
+        <div className="space-y-5">
           <div>
-            <h1 className="text-3xl font-bold">Peer Reviews Management</h1>
+            <h1 className="staff-page-title">Peer Reviews Management</h1>
             <p className="text-muted-foreground">
               Configure rubrics and manage peer review assignments
             </p>

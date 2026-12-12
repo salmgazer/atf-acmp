@@ -1,263 +1,230 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { ParticipantLayout } from "@/components/layouts";
+import { Loader2, Menu, MessageSquare } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
-import { ChatSidebar } from "@/components/chat/chat-sidebar";
-import { MessageList } from "@/components/chat/message-list";
-import { MessageInput } from "@/components/chat/message-input";
 import { ChannelHeader } from "@/components/chat/channel-header";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { ChatEmailPreferences } from "@/components/chat/chat-email-preferences";
+import { ChatSidebar } from "@/components/chat/chat-sidebar";
+import { MessageInput } from "@/components/chat/message-input";
+import { MessageList } from "@/components/chat/message-list";
+import { ParticipantLayout } from "@/components/layouts";
 import { Button } from "@/components/ui/button";
-import { useAuthStore } from "@/lib/stores/auth-store";
-import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import {
-  useMyChannels,
   useChannel,
   useChatSocket,
-  useSendMessage,
   useEditMessage,
+  useMyChannels,
+  useSendMessage,
   type ChatMessage,
 } from "@/lib/api/hooks/use-chat";
-import { ChatEmailPreferences } from "@/components/chat/chat-email-preferences";
-import { Loader2, Menu, MessageSquare } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
+import { useAuthStore } from "@/lib/stores/auth-store";
 
 function ChatContent() {
   const searchParams = useSearchParams();
   const channelParam = searchParams.get("channelId") || searchParams.get("channel");
-  
-  const { token } = useAuthStore();
-  const { data: participant, isLoading: participantLoading } = useCurrentParticipant();
-  const { data: channels, isLoading: channelsLoading } = useMyChannels();
-  
-  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
-  const [hasAutoSelected, setHasAutoSelected] = useState(false);
+  const token = useAuthStore((state) => state.token);
+  const readOnly = Boolean(useAuthStore((state) => state.user?.impersonation));
+  const { data: participant, isLoading: participantLoading, refetch: refetchParticipant } = useCurrentParticipant();
+  const { data: channels, isLoading: channelsLoading, isError: channelsError, refetch: refetchChannels } = useMyChannels();
+
+  const [selection, setSelection] = useState<{ id: string; channelParam: string | null }>();
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [typingUsers, setTypingUsers] = useState<
-    Map<string, Array<{ userId: string; userName: string }>>
-  >(new Map());
+  const [typingUsers, setTypingUsers] = useState(
+    new Map<string, Array<{ userId: string; userName: string }>>()
+  );
+  const drafts = useRef(new Map<string, string>());
+  const channelMenuButton = useRef<HTMLButtonElement | null>(null);
+  const channelDrawer = useRef<HTMLDivElement>(null);
 
-  const { data: channel } = useChannel(selectedChannelId || "");
+  const availableChannels = channels?.map(({ channel }) => channel) ?? [];
+  const manuallySelected = selection?.channelParam === channelParam
+    ? availableChannels.find(({ id }) => id === selection.id)
+    : undefined;
+  const linkedChannel = channelParam
+    ? availableChannels.find(({ id, name }) =>
+      id === channelParam || name.toLowerCase().replace(/\s+/g, "-") === channelParam.toLowerCase()
+    )
+    : undefined;
+  const selectedChannel = manuallySelected
+    ?? linkedChannel
+    ?? availableChannels.find(({ type }) => type === "team")
+    ?? availableChannels.find(({ type, name }) => type === "announcement" && name.toLowerCase().includes("general"))
+    ?? availableChannels.find(({ type }) => type === "announcement")
+    ?? availableChannels[0];
+  const selectedChannelId = selectedChannel?.id;
+  const { data: channelDetails } = useChannel(selectedChannelId ?? "");
+  const channel = channelDetails ?? selectedChannel;
+  const channelReply = replyTo?.channelId === selectedChannelId ? replyTo : null;
+  const channelEdit = editingMessage?.channelId === selectedChannelId ? editingMessage : null;
   const sendMessage = useSendMessage();
   const editMessage = useEditMessage();
 
-  // Auto-select channel when channels load
-  useEffect(() => {
-    if (channels && channels.length > 0 && !hasAutoSelected && !selectedChannelId) {
-      // Priority 0: If channel param specified, find by name/slug
-      if (channelParam) {
-        const targetChannel = channels.find(
-          (c) => c.channel.id === channelParam || c.channel.name.toLowerCase().replace(/\s+/g, "-") === channelParam.toLowerCase()
-        );
-        if (targetChannel) {
-          setSelectedChannelId(targetChannel.channel.id);
-          setHasAutoSelected(true);
-          return;
-        }
-      }
-
-      // Priority 1: Team channel
-      const teamChannel = channels.find((c) => c.channel.type === "team");
-      if (teamChannel) {
-        setSelectedChannelId(teamChannel.channel.id);
-        setHasAutoSelected(true);
-        return;
-      }
-
-      // Priority 2: General Discussion
-      const generalChannel = channels.find(
-        (c) => c.channel.type === "announcement" && 
-               c.channel.name.toLowerCase().includes("general")
-      );
-      if (generalChannel) {
-        setSelectedChannelId(generalChannel.channel.id);
-        setHasAutoSelected(true);
-        return;
-      }
-
-      // Priority 3: First announcement channel
-      const announcementChannel = channels.find((c) => c.channel.type === "announcement");
-      if (announcementChannel) {
-        setSelectedChannelId(announcementChannel.channel.id);
-        setHasAutoSelected(true);
-        return;
-      }
-
-      // Fallback: First available channel
-      if (channels[0]) {
-        setSelectedChannelId(channels[0].channel.id);
-        setHasAutoSelected(true);
-      }
-    }
-  }, [channels, hasAutoSelected, selectedChannelId, channelParam]);
-
-  // WebSocket connection
-  const socket = useChatSocket({
-    token: token || "",
+  const { isConnected, joinChannel, leaveChannel, sendTyping, sendMessage: sendSocketMessage } = useChatSocket({
+    token: token ?? "",
     onTypingStarted: (channelId, userId, userName) => {
       if (userId === participant?.id) return;
-      setTypingUsers((prev) => {
-        const newMap = new Map(prev);
-        const current = newMap.get(channelId) || [];
-        if (!current.find((u) => u.userId === userId)) {
-          newMap.set(channelId, [...current, { userId, userName }]);
-        }
-        return newMap;
+      setTypingUsers((previous) => {
+        const current = previous.get(channelId) ?? [];
+        if (current.some((user) => user.userId === userId)) return previous;
+        return new Map(previous).set(channelId, [...current, { userId, userName }]);
       });
     },
     onTypingStopped: (channelId, userId) => {
-      setTypingUsers((prev) => {
-        const newMap = new Map(prev);
-        const current = newMap.get(channelId) || [];
-        newMap.set(channelId, current.filter((u) => u.userId !== userId));
-        return newMap;
+      setTypingUsers((previous) => {
+        const current = previous.get(channelId) ?? [];
+        return new Map(previous).set(channelId, current.filter((user) => user.userId !== userId));
       });
     },
   });
 
-  // Join channel when selected
   useEffect(() => {
-    if (selectedChannelId && socket.isConnected) {
-      socket.joinChannel(selectedChannelId);
-      return () => socket.leaveChannel(selectedChannelId);
-    }
-  }, [selectedChannelId, socket.isConnected]);
+    if (!selectedChannelId || !isConnected) return;
+    joinChannel(selectedChannelId);
+    return () => { leaveChannel(selectedChannelId); };
+  }, [selectedChannelId, isConnected, joinChannel, leaveChannel]);
+
+  const handleTyping = useCallback((isTyping: boolean) => {
+    if (selectedChannelId && !readOnly) sendTyping(selectedChannelId, isTyping);
+  }, [selectedChannelId, readOnly, sendTyping]);
+
+  const openChannels = (event: MouseEvent<HTMLButtonElement>) => {
+    channelMenuButton.current = event.currentTarget;
+    setSidebarOpen(true);
+  };
 
   const handleSelectChannel = (channelId: string) => {
-    setSelectedChannelId(channelId);
-    setHasAutoSelected(true);
-    setReplyTo(null);
-    setEditingMessage(null);
+    if (channelId !== selectedChannelId) {
+      setSelection({ id: channelId, channelParam });
+      setReplyTo(null);
+      setEditingMessage(null);
+    }
     setSidebarOpen(false);
   };
 
   const handleSendMessage = async (content: string, replyToId?: string) => {
-    if (!selectedChannelId) return;
-
-    if (editingMessage) {
+    if (!selectedChannelId || readOnly) return;
+    if (channelEdit) {
       await editMessage.mutateAsync({
         channelId: selectedChannelId,
-        messageId: editingMessage.id,
+        messageId: channelEdit.id,
         content,
       });
-      setEditingMessage(null);
-    } else {
-      try {
-        await socket.sendMessage(selectedChannelId, content, replyToId);
-      } catch {
-        await sendMessage.mutateAsync({
-          channelId: selectedChannelId,
-          dto: { content, replyToId },
-        });
-      }
+      return;
+    }
+    try {
+      await sendSocketMessage(selectedChannelId, content, replyToId);
+    } catch {
+      await sendMessage.mutateAsync({
+        channelId: selectedChannelId,
+        dto: { content, replyToId },
+      });
     }
   };
 
-  const handleTyping = (isTyping: boolean) => {
-    if (selectedChannelId) {
-      socket.sendTyping(selectedChannelId, isTyping);
-    }
-  };
-
-  const currentTypingUsers = selectedChannelId
-    ? typingUsers.get(selectedChannelId) || []
-    : [];
-
-  const isLoading = participantLoading || channelsLoading;
-
-  if (isLoading || !participant) {
+  if (participantLoading || channelsLoading) {
     return (
-      <div className="flex h-[calc(100vh-180px)] items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <div role="status" className="flex h-full items-center justify-center gap-3 text-sm text-muted-foreground">
+        <Loader2 aria-hidden className="size-5 motion-safe:animate-spin" /> Loading chat…
       </div>
     );
   }
 
-  if (!token) {
+  if (!participant || (channelsError && !channels)) {
     return (
-      <div className="flex h-[calc(100vh-180px)] items-center justify-center">
-        <p className="text-muted-foreground">Authentication required</p>
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="font-semibold">Chat couldn’t load</p>
+        <Button variant="outline" onClick={() => { void refetchParticipant(); void refetchChannels(); }}>
+          Try again
+        </Button>
       </div>
     );
   }
 
   return (
-    <div className="flex h-[calc(100vh-180px)]">
-      {/* Desktop Sidebar */}
-      <div className="hidden md:block w-72 flex-shrink-0">
-        <ChatSidebar
-          selectedChannelId={selectedChannelId || undefined}
-          onSelectChannel={handleSelectChannel}
-        />
-      </div>
+    <div className="flex h-full min-h-0 min-w-0">
+      <aside aria-label="Chat channels" className="hidden w-64 shrink-0 lg:block xl:w-[17.5rem]">
+        <ChatSidebar selectedChannelId={selectedChannelId} onSelectChannel={handleSelectChannel} />
+      </aside>
 
-      {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 relative">
+      <section aria-label="Conversation" className="flex min-w-0 flex-1 flex-col bg-card">
         {selectedChannelId && channel ? (
           <>
-            {/* Header */}
-            <div className="sticky top-0 z-10 bg-background">
-              <ChannelHeader
-                channel={channel}
-                isConnected={socket.isConnected}
-                onMenuClick={() => setSidebarOpen(true)}
-                actions={<ChatEmailPreferences initiallyOpen={searchParams.get("emailSettings") === "1"} />}
-              />
-            </div>
-
-            {/* Messages */}
-            <div className="flex-1 overflow-y-auto pb-20">
-              <MessageList
-                channelId={selectedChannelId}
-                currentUserId={participant.id}
-                currentUserType="participant"
-                onReply={setReplyTo}
-                onEdit={setEditingMessage}
-                typingUsers={currentTypingUsers}
-              />
-            </div>
-
-            {/* Input */}
-            <div className="absolute bottom-0 left-0 right-0 bg-background border-t">
+            <ChannelHeader
+              channel={channel}
+              isConnected={isConnected}
+              onMenuClick={openChannels}
+              menuClassName="lg:hidden"
+              readOnly={readOnly}
+              actions={!readOnly && <ChatEmailPreferences initiallyOpen={searchParams.get("emailSettings") === "1"} />}
+            />
+            <MessageList
+              key={selectedChannelId}
+              channelId={selectedChannelId}
+              currentUserId={participant.id}
+              currentUserType="participant"
+              onReply={(message) => { setEditingMessage(null); setReplyTo(message); }}
+              onEdit={(message) => { setReplyTo(null); setEditingMessage(message); }}
+              typingUsers={typingUsers.get(selectedChannelId)}
+              pauseReadReceipts={sidebarOpen}
+            />
+            {readOnly ? (
+              <p className="shrink-0 border-t px-4 py-3 text-sm text-muted-foreground">Read-only conversation</p>
+            ) : (
               <MessageInput
+                key={selectedChannelId}
                 channelId={selectedChannelId}
-                replyTo={replyTo}
-                editingMessage={editingMessage}
+                channelName={channel.name}
+                initialDraft={drafts.current.get(selectedChannelId)}
+                onDraftChange={(draft) => {
+                  if (draft) drafts.current.set(selectedChannelId, draft);
+                  else drafts.current.delete(selectedChannelId);
+                }}
+                replyTo={channelReply}
+                editingMessage={channelEdit}
                 onSend={handleSendMessage}
-                onCancelReply={() => setReplyTo(null)}
-                onCancelEdit={() => setEditingMessage(null)}
+                onCancelReply={() => setReplyTo((value) => value === channelReply ? null : value)}
+                onCancelEdit={() => setEditingMessage((value) => value === channelEdit ? null : value)}
                 onTyping={handleTyping}
               />
-            </div>
+            )}
           </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground">
-            <MessageSquare className="h-12 w-12 mb-4" />
-            <p className="text-lg font-medium">Select a channel to start chatting</p>
-            <p className="text-sm">Choose a channel from the sidebar</p>
-            <Button
-              variant="outline"
-              className="mt-4 md:hidden"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <Menu className="h-4 w-4 mr-2" />
-              View Channels
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+            <span className="rounded-2xl bg-sidebar-accent p-3.5 text-sidebar-accent-foreground">
+              <MessageSquare aria-hidden className="size-6" />
+            </span>
+            <p className="text-lg font-semibold">No channels yet</p>
+            <p className="text-sm text-muted-foreground">Your conversations will appear here when you join a channel.</p>
+            <Button variant="outline" className="mt-1 lg:hidden" onClick={openChannels}>
+              <Menu aria-hidden className="size-4" /> Browse channels
             </Button>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Mobile Sidebar Sheet */}
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-        <SheetContent side="left" className="p-0 w-80">
-          <ChatSidebar
-            selectedChannelId={selectedChannelId || undefined}
-            onSelectChannel={handleSelectChannel}
-          />
+        <SheetContent
+          ref={channelDrawer}
+          side="left"
+          className="w-[min(22rem,90vw)] p-0 motion-reduce:animate-none"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            channelDrawer.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            channelMenuButton.current?.focus();
+          }}
+        >
+          <SheetTitle className="sr-only">Chat channels</SheetTitle>
+          <SheetDescription className="sr-only">Search or select a conversation.</SheetDescription>
+          <ChatSidebar selectedChannelId={selectedChannelId} onSelectChannel={handleSelectChannel} inDrawer />
         </SheetContent>
       </Sheet>
     </div>
@@ -267,7 +234,7 @@ function ChatContent() {
 export default function ParticipantChatPage() {
   return (
     <ProtectedRoute portal="participant">
-      <ParticipantLayout>
+      <ParticipantLayout noPadding>
         <ChatContent />
       </ParticipantLayout>
     </ProtectedRoute>

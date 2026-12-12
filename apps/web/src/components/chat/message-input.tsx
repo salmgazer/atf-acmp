@@ -1,20 +1,10 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Loader2, Pencil, Reply, Send, Smile, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { type ChatMessage } from "@/lib/api/hooks/use-chat";
-import {
-  Send,
-  Paperclip,
-  Smile,
-  X,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
 
 const EMOJI_LIST = [
   "😀", "😂", "🥹", "😊", "🤔", "😅", "🙌", "👏",
@@ -24,6 +14,9 @@ const EMOJI_LIST = [
 
 interface MessageInputProps {
   channelId: string;
+  channelName?: string;
+  initialDraft?: string;
+  onDraftChange?: (value: string) => void;
   replyTo?: ChatMessage | null;
   editingMessage?: ChatMessage | null;
   onSend: (content: string, replyToId?: string) => Promise<void>;
@@ -35,6 +28,9 @@ interface MessageInputProps {
 
 export function MessageInput({
   channelId,
+  channelName,
+  initialDraft = "",
+  onDraftChange,
   replyTo,
   editingMessage,
   onSend,
@@ -43,231 +39,166 @@ export function MessageInput({
   onTyping,
   disabled,
 }: MessageInputProps) {
-  const [content, setContent] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
+  const [edit, setEdit] = useState<{ message: ChatMessage; value: string } | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const isTypingRef = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const typingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingCallback = useRef(onTyping);
 
-  // Set content when editing
+  useEffect(() => { typingCallback.current = onTyping; }, [onTyping]);
+
+  const content = editingMessage
+    ? (edit?.message === editingMessage ? edit.value : editingMessage.content)
+    : draft;
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (input) {
+      input.style.height = "auto";
+      input.style.height = `${input.scrollHeight}px`;
+    }
+  }, [content]);
+
   useEffect(() => {
-    if (editingMessage) {
-      setContent(editingMessage.content);
-      inputRef.current?.focus();
-    }
-  }, [editingMessage]);
+    if (replyTo || editingMessage) inputRef.current?.focus();
+  }, [replyTo, editingMessage]);
 
-  // Focus when replying
-  useEffect(() => {
-    if (replyTo) {
-      inputRef.current?.focus();
-    }
-  }, [replyTo]);
-
-  // Handle typing indicator
-  const handleTyping = useCallback(() => {
-    if (!isTypingRef.current) {
-      isTypingRef.current = true;
-      onTyping?.(true);
-    }
-
-    // Clear existing timeout
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
-
-    // Set new timeout to stop typing indicator
-    typingTimeoutRef.current = setTimeout(() => {
-      isTypingRef.current = false;
-      onTyping?.(false);
-    }, 2000);
-  }, [onTyping]);
-
-  // Cleanup typing timeout
   useEffect(() => {
     return () => {
-      if (typingTimeoutRef.current) {
-        clearTimeout(typingTimeoutRef.current);
-      }
-      if (isTypingRef.current) {
-        onTyping?.(false);
+      if (typingTimeout.current) {
+        clearTimeout(typingTimeout.current);
+        typingTimeout.current = null;
+        typingCallback.current?.(false);
       }
     };
-  }, [onTyping]);
+  }, [channelId]);
 
-  const handleSend = async () => {
-    const trimmedContent = content.trim();
-    if (!trimmedContent || isSending) return;
-
-    // Stop typing indicator
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
+  const changeContent = (value: string) => {
+    if (editingMessage) {
+      setEdit({ message: editingMessage, value });
+    } else {
+      setDraft(value);
+      onDraftChange?.(value);
     }
-    if (isTypingRef.current) {
-      isTypingRef.current = false;
+    setError("");
+    if (typingTimeout.current) clearTimeout(typingTimeout.current);
+    else onTyping?.(true);
+    typingTimeout.current = setTimeout(() => {
+      typingTimeout.current = null;
+      typingCallback.current?.(false);
+    }, 2000);
+  };
+
+  const cancel = () => {
+    if (editingMessage) {
+      setEdit(null);
+      onCancelEdit?.();
+    } else if (replyTo) {
+      onCancelReply?.();
+    }
+    setError("");
+  };
+
+  const send = async () => {
+    const trimmed = content.trim();
+    if (!trimmed || disabled || isSending) return;
+    if (typingTimeout.current) {
+      clearTimeout(typingTimeout.current);
+      typingTimeout.current = null;
       onTyping?.(false);
     }
-
     setIsSending(true);
+    setError("");
     try {
-      await onSend(trimmedContent, replyTo?.id);
-      setContent("");
-      onCancelReply?.();
-      onCancelEdit?.();
-    } catch (error) {
-      console.error("Failed to send message:", error);
+      await onSend(trimmed, replyTo?.id);
+      if (!editingMessage) {
+        setDraft("");
+        onDraftChange?.("");
+      }
+      cancel();
+    } catch {
+      setError(editingMessage ? "Changes couldn’t be saved. Try again." : "Message couldn’t be sent. Try again.");
     } finally {
       setIsSending(false);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // Send on Enter
-    if (e.key === "Enter") {
-      e.preventDefault();
-      handleSend();
-    }
-    // Cancel on Escape
-    if (e.key === "Escape") {
-      if (replyTo) {
-        onCancelReply?.();
-      }
-      if (editingMessage) {
-        onCancelEdit?.();
-        setContent("");
-      }
-    }
-  };
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setContent(e.target.value);
-    handleTyping();
-  };
-
   const insertEmoji = (emoji: string) => {
     const input = inputRef.current;
-    if (!input) {
-      setContent((prev) => prev + emoji);
-      return;
-    }
-
-    const start = input.selectionStart || 0;
-    const end = input.selectionEnd || 0;
-    const newContent = content.slice(0, start) + emoji + content.slice(end);
-    setContent(newContent);
-
-    // Set cursor position after emoji
-    setTimeout(() => {
-      input.focus();
-      input.selectionStart = input.selectionEnd = start + emoji.length;
-    }, 0);
-
+    if (!input) return;
+    const start = input.selectionStart;
+    changeContent(content.slice(0, start) + emoji + content.slice(input.selectionEnd));
     setShowEmojiPicker(false);
-    handleTyping();
-  };
-
-  const handleCancel = () => {
-    if (editingMessage) {
-      onCancelEdit?.();
-      setContent("");
-    } else if (replyTo) {
-      onCancelReply?.();
-    }
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
   };
 
   return (
-    <div className="border-t bg-background px-4 py-3">
-      {/* Reply/Edit Context */}
-      {(replyTo || editingMessage) && (
-        <div className="flex items-center gap-2 mb-2 p-2 rounded-md bg-muted text-sm">
-          <div className="flex-1 min-w-0">
-            {replyTo && (
-              <span className="text-muted-foreground">
-                Replying to <span className="font-medium text-foreground">{replyTo.senderName}</span>
-              </span>
-            )}
-            {editingMessage && (
-              <span className="text-muted-foreground">Editing message</span>
-            )}
+    <form
+      aria-label="Message composer"
+      className="shrink-0 border-t border-border/70 bg-card px-3 py-2.5 sm:px-5 sm:py-3"
+      onSubmit={(event) => { event.preventDefault(); void send(); }}
+    >
+      <div className="mx-auto max-w-4xl">
+        {(editingMessage || replyTo) && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl bg-sidebar-accent px-3 py-1.5 text-sm">
+            {editingMessage ? <Pencil aria-hidden className="size-4 shrink-0" /> : <Reply aria-hidden className="size-4 shrink-0" />}
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold">{editingMessage ? "Editing message" : `Replying to ${replyTo?.senderName}`}</p>
+              {replyTo && <p className="truncate text-xs text-muted-foreground">{replyTo.content}</p>}
+            </div>
+            <Button type="button" variant="ghost" size="icon" aria-label={editingMessage ? "Cancel editing" : "Cancel reply"} className="size-9 shrink-0" onClick={cancel} disabled={isSending}>
+              <X aria-hidden className="size-4" />
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={handleCancel}
-          >
-            <X className="h-3 w-3" />
+        )}
+        {error && <p role="alert" className="mb-2 text-sm font-medium text-destructive">{error}</p>}
+        <div className="flex items-end gap-1.5 rounded-2xl border border-border bg-background p-1.5 focus-within:border-primary/45 motion-safe:transition-colors sm:gap-2">
+          <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" aria-label="Add emoji" className="size-10 shrink-0 rounded-xl text-muted-foreground" disabled={disabled || isSending}>
+                <Smile aria-hidden className="size-5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-2" align="start" side="top">
+              <div className="grid grid-cols-6 gap-1">
+                {EMOJI_LIST.map((emoji) => (
+                  <button key={emoji} type="button" className="size-9 rounded-lg text-lg hover:bg-muted focus-visible:outline-2" onClick={() => insertEmoji(emoji)}>
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <textarea
+            ref={inputRef}
+            aria-label="Message"
+            rows={1}
+            value={content}
+            disabled={disabled}
+            readOnly={isSending}
+            onChange={(event) => changeContent(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape" && !isSending) cancel();
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            placeholder={channelName ? `Message ${channelName}` : "Write a message"}
+            className="max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base leading-6 outline-none placeholder:text-muted-foreground sm:text-sm"
+          />
+          <Button type="submit" size="icon" aria-label={editingMessage ? "Save message" : "Send message"} className="size-10 shrink-0 rounded-xl" disabled={!content.trim() || disabled || isSending}>
+            {isSending ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : editingMessage ? <Pencil aria-hidden className="size-4" /> : <Send aria-hidden className="size-4" />}
           </Button>
         </div>
-      )}
-
-      {/* Input Area - Single line with all controls inside */}
-      <div className="flex items-center gap-2 bg-muted/50 rounded-full border px-3 py-1">
-        {/* Emoji Picker */}
-        <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 rounded-full shrink-0"
-              disabled={disabled || isSending}
-            >
-              <Smile className="h-5 w-5 text-muted-foreground" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-2" align="start">
-            <div className="grid grid-cols-8 gap-1">
-              {EMOJI_LIST.map((emoji) => (
-                <button
-                  key={emoji}
-                  onClick={() => insertEmoji(emoji)}
-                  className="p-1.5 hover:bg-muted rounded text-lg"
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        {/* Attachment */}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 rounded-full shrink-0"
-          disabled={disabled || isSending}
-          title="Attach file"
-        >
-          <Paperclip className="h-5 w-5 text-muted-foreground" />
-        </Button>
-
-        {/* Text Input */}
-        <input
-          ref={inputRef}
-          type="text"
-          value={content}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          placeholder="Write message..."
-          disabled={disabled || isSending}
-          className="flex-1 bg-transparent border-none outline-none text-sm py-2 placeholder:text-muted-foreground"
-        />
-
-        {/* Send Button */}
-        <Button
-          onClick={handleSend}
-          disabled={!content.trim() || disabled || isSending}
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 rounded-full shrink-0"
-        >
-          <Send className={cn(
-            "h-5 w-5",
-            content.trim() ? "text-primary" : "text-muted-foreground"
-          )} />
-        </Button>
       </div>
-    </div>
+    </form>
   );
 }

@@ -69,7 +69,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
 
 test("six steps use completion events, with no evaluation-stage participant submission", async ({ page, context }) => {
   const state = await setup(page, context); await page.goto("/participant/submissions");
-  await expect(page.getByRole("heading", { name: "Your team’s six steps" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Submissions", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /^[1-6]\. / })).toHaveCount(6);
   await expect(page.getByRole("link", { name: "Open proposal", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open final submission" })).toHaveCount(0);
@@ -85,6 +85,10 @@ test("the participant roadmap stays at proposal review until automatic approval"
   state.progress.proposal.status = "pending_approval";
   state.progress.steps[2].status = "awaiting_review";
   await page.goto("/participant/dashboard");
+  const current = page.getByRole("region", { name: "Submit a proposal", exact: true });
+  await expect(current).toContainText("Awaiting AI approval");
+  await expect(current.getByRole("link", { name: "View proposal" })).toHaveAttribute("href", "/participant/submissions/workflow-stage-proposal");
+  await expect(current.getByRole("timer")).toHaveCount(0);
   const roadmap = page.getByRole("region", { name: "Programme roadmap" });
   const proposal = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) });
   const warmup = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
@@ -92,6 +96,12 @@ test("the participant roadmap stays at proposal review until automatic approval"
   await expect(proposal).toContainText("Awaiting AI approval");
   await expect(warmup).toHaveAttribute("data-state", "locked");
   await expect(warmup).toContainText("Available after AI approves your proposal");
+  await page.goto("/participant/submissions");
+  const proposalStage = page.getByRole("region", { name: "3. Submit a proposal", exact: true });
+  await expect(proposalStage.getByText("Awaiting AI approval")).toBeVisible();
+  await expect(proposalStage.getByRole("timer")).toHaveCount(0);
+  await expect(proposalStage.locator("time")).toHaveAttribute("datetime", date);
+  await expect(proposalStage.getByRole("link", { name: "View proposal", exact: true })).toBeVisible();
   await page.goto("/participant/submissions/workflow-stage-warmup");
   await expect(page.getByText("Team warmup opens after AI approves your proposal and your team completes the learning checks.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Submit warmup for AI evaluation" })).toHaveCount(0);
@@ -142,6 +152,8 @@ test("an assigned brief waiting for registration links the lead directly to the 
   progress.steps[1].timing.dueAt = "2020-12-06T09:10:00.000Z";
   progress.steps[2].status = "locked";
   await page.goto("/participant/dashboard");
+  const current = page.getByRole("region", { name: "Choose a problem", exact: true });
+  await expect(current.getByRole("link", { name: "Go to team registration" })).toHaveAttribute("href", "/participant/team");
   const roadmap = page.getByRole("region", { name: "Programme roadmap" });
   const problem = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Choose a problem", exact: true }) });
   await expect(problem).toContainText("Team registration required");
@@ -204,7 +216,7 @@ test("the own-problem form validates conditional answers and saves private draft
 
 test("proposal fields preserve milestones and use the assigned brief without asking users to choose it again", async ({ page, context }) => {
   const state = await setup(page, context); await page.goto("/participant/submissions/workflow-stage-proposal");
-  await expect(page.getByText("For your assigned brief: Community clinic problem.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Assigned brief: Community clinic problem", { exact: true })).toBeVisible();
   await page.getByLabel("Project name", { exact: true }).fill("Updated project name");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved successfully" })).toBeVisible();
@@ -379,12 +391,25 @@ for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { pa
     } else await expect(card.getByRole("link")).toBeVisible();
   }
   await expect(page.getByText(`Stage ${options.noTeam ? 1 : options.passed ? 6 : options.choosing ? 2 : 3} of 6`, { exact: true })).toBeVisible();
+  const current = page.getByRole("region", { name: state.progress.steps.find((step: { completed: boolean }) => !step.completed).name, exact: true });
+  const next = options.noTeam ? ["Find or form a team", "/participant/team"] : options.choosing ? ["Open team brief", "/participant/briefs/own"] : options.passed ? ["Open final submission", "/participant/submissions/workflow-stage-build"] : ["Open proposal", "/participant/submissions/workflow-stage-proposal"];
+  await expect(current.getByRole("link", { name: next[0], exact: true })).toHaveAttribute("href", next[1]);
   await expect(page.getByText("No deadlines for open stages", { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   if (!options.noTeam && !options.choosing) {
     await roadmap.getByRole("link", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("heading", { name: options.passed ? "Final MVP submission" : "Team proposal", exact: true })).toBeVisible();
   }
+});
+
+test("the dashboard shows the programme as complete when every stage is completed", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { passed: true });
+  for (const step of progress.steps) Object.assign(step, { completed: true, status: "completed" });
+  await page.goto("/participant/dashboard");
+  const summary = page.getByRole("region", { name: "Programme complete", exact: true });
+  await expect(summary.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "6");
+  await expect(summary.getByRole("link", { name: "View programme stages" })).toHaveAttribute("href", "/participant/submissions");
+  await expect(summary.getByRole("timer")).toHaveCount(0);
 });
 
 test("future opening dates keep a visible stage disabled and direct URLs cannot bypass the locked form", async ({ page, context }) => {
@@ -523,4 +548,20 @@ test("unsaved rolling timing choices survive a stage-data refresh", async ({ pag
   await refreshed;
   await expect(page.getByLabel("Deadline model")).toHaveValue("rolling");
   for (let index = 0; index < 4; index++) await expect(fields.nth(index)).toHaveValue(String(5 + index));
+});
+
+test("participants can jump to the current submission stage on mobile", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { rolling: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/participant/submissions");
+  await expect(page.getByRole("complementary", { name: "Team progress" })).toContainText("2 of 6 stages complete");
+  await page.getByRole("link", { name: "Jump to current stage", exact: true }).click();
+  await expect(page).toHaveURL(/#stage-proposal$/);
+  const proposal = page.getByRole("region", { name: "3. Submit a proposal", exact: true });
+  await expect(proposal.getByRole("link", { name: "Open proposal", exact: true })).toBeInViewport();
+  await expect(proposal.locator("time")).toHaveAttribute("datetime", progress.steps[2].deadline);
+  const warmup = page.getByRole("region", { name: "4. Team warmup", exact: true });
+  await expect(warmup).toHaveAttribute("data-state", "locked");
+  await expect(warmup.getByRole("link")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

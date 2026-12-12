@@ -57,7 +57,7 @@ function EditCohortContent({ id }: { id: string }) {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Edit Cohort</h1>
+            <h1 className="staff-page-title">Edit Cohort</h1>
             <p className="text-muted-foreground">{cohort.name}</p>
           </div>
         </div>

@@ -102,7 +102,7 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
   }));
 
   return (
-    <div className={cn("flex bg-background overflow-hidden", view ? "h-full" : "h-screen")}>
+    <div className={cn("flex bg-background overflow-hidden", view ? "h-full" : noPadding ? "h-dvh" : "h-screen")}>
       {participant && !view && <BuilderProfileEditor key={participant.updatedAt} participant={participant} required />}
       {/* Mobile overlay */}
       {mobileOpen && (
@@ -114,9 +114,10 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
 
       {/* Desktop Sidebar - Hidden on mobile */}
       <aside
+        id="participant-sidebar"
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-card border-r border-border/50 transition-transform duration-300 md:static md:translate-x-0",
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
+          "fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-card border-r border-border/50 motion-safe:transition-transform motion-safe:duration-300 md:static md:translate-x-0",
+          mobileOpen ? "translate-x-0" : "invisible -translate-x-full md:visible"
         )}
       >
         {/* Logo */}
@@ -133,6 +134,7 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
           </Link>
           <button
             onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation menu"
             className="rounded-lg p-2 hover:bg-accent md:hidden"
           >
             <X className="h-5 w-5" />
@@ -140,33 +142,26 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4">
+        <nav aria-label="Portal navigation" className="flex-1 overflow-y-auto px-3 py-4">
           {/* Main Navigation */}
           <div className="space-y-1">
-            <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <p className="portal-nav-heading px-3 py-2">
               Main
             </p>
             {mainNavItems.map((item) => {
-              const isActive = pathname.startsWith(item.href);
+              const isActive = pathname.startsWith(`${item.href}/`);
               const showBadge = item.hasBadge && totalUnreadCount > 0;
 
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={pathname === item.href ? "page" : isActive ? "location" : undefined}
                   onClick={() => setMobileOpen(false)}
-                  className={cn(
-                    "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
-                    isActive
-                      ? "bg-primary/10 text-primary"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                  )}
+                  className="portal-nav-link flex items-center gap-3 px-3 py-2.5"
                 >
                   <item.icon
-                    className={cn(
-                      "h-5 w-5 shrink-0",
-                      isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                    )}
+                    aria-hidden="true" className="h-5 w-5 shrink-0"
                   />
                   <span className="flex-1">{item.label}</span>
                   {showBadge && (
@@ -181,29 +176,22 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
 
           {/* Secondary Navigation */}
           <div className="mt-6 space-y-1">
-            <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <p className="portal-nav-heading px-3 py-2">
               More
             </p>
             {secondaryNavItems.map((item) => {
-              const isActive = pathname.startsWith(item.href);
+              const isActive = pathname.startsWith(`${item.href}/`);
 
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={pathname === item.href ? "page" : isActive ? "location" : undefined}
                   onClick={() => setMobileOpen(false)}
-                  className={cn(
-                    "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
-                    isActive
-                      ? "bg-primary/10 text-primary"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                  )}
+                  className="portal-nav-link flex items-center gap-3 px-3 py-2.5"
                 >
                   <item.icon
-                    className={cn(
-                      "h-5 w-5 shrink-0",
-                      isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                    )}
+                    aria-hidden="true" className="h-5 w-5 shrink-0"
                   />
                   <span>{item.label}</span>
                 </Link>
@@ -221,7 +209,7 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
                   {participant?.firstName?.[0] || "U"}
                 </div>
                 <div className="flex-1 text-left">
-                  <p className="text-sm font-medium text-foreground truncate">
+                  <p className="text-sm font-semibold text-foreground truncate">
                     {participant?.firstName || "Participant"}
                   </p>
                   <p className="text-xs text-muted-foreground truncate">
@@ -316,6 +304,9 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
           {/* Mobile menu button */}
           <button
             onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            aria-controls="participant-sidebar"
+            aria-expanded={mobileOpen}
             className="rounded-lg p-2 hover:bg-accent transition-colors md:hidden"
           >
             <Menu className="h-5 w-5" />
@@ -330,7 +321,7 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
               height={28}
               className="rounded"
             />
-            <span className="font-semibold text-sm">AI Challenge</span>
+            <span className="text-[0.9375rem] font-bold text-foreground">AI Challenge</span>
           </Link>
 
           {/* Spacer */}
@@ -370,7 +361,7 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
                     {participant?.firstName?.[0] || "U"}
                   </div>
                   <div className="hidden sm:block text-left">
-                    <p className="text-sm font-medium text-foreground">
+                    <p className="text-sm font-semibold text-foreground">
                       {participant?.firstName || "Participant"}
                     </p>
                     <p className="text-xs text-muted-foreground">
@@ -489,39 +480,38 @@ export function ParticipantLayout({ children, noPadding }: ParticipantLayoutProp
         {/* Main content - with padding for mobile bottom nav */}
         <main
           className={cn(
-            "flex-1 pb-20 md:pb-0 overflow-y-auto",
-            noPadding ? "overflow-hidden" : "px-4 pt-4 md:px-6 md:pt-6"
+            "min-h-0 flex-1",
+            noPadding ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-6 md:pt-6 md:pb-0"
           )}
         >
           {/* Content wrapper with max-width for very large screens */}
-          <div className="mx-auto max-w-7xl">{children}</div>
+          <div className={noPadding ? "h-full" : "mx-auto max-w-7xl"}>{children}</div>
         </main>
 
         {/* Mobile Bottom Navigation - Hidden on desktop */}
-        <nav className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background safe-area-inset-bottom md:hidden">
-          <div className="flex items-center justify-around py-2">
+        <nav aria-label="Quick navigation" className={cn(
+          "z-50 border-t bg-background md:hidden",
+          noPadding ? "shrink-0 pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-0 safe-area-inset-bottom"
+        )}>
+          <div className="flex items-center gap-1 overflow-x-auto px-2 py-1.5">
             {mobileNavItems.map((item) => {
-              const isActive = pathname.startsWith(item.href);
+              const isActive = pathname.startsWith(`${item.href}/`);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={cn(
-                    "relative flex flex-col items-center gap-1 px-3 py-2 text-xs transition-colors",
-                    isActive ? "text-primary" : "text-muted-foreground"
-                  )}
+                  aria-current={pathname === item.href ? "page" : isActive ? "location" : undefined}
+                  className="portal-nav-tab flex flex-1 shrink-0 flex-col items-center gap-1 px-2 py-1.5"
                 >
                   <div className="relative">
-                    <item.icon className={cn("h-5 w-5", isActive && "text-primary")} />
+                    <item.icon aria-hidden="true" className="h-5 w-5" />
                     {item.badge > 0 && (
                       <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium text-primary-foreground">
                         {item.badge > 99 ? "99+" : item.badge}
                       </span>
                     )}
                   </div>
-                  <span className={cn("font-medium", isActive && "text-primary")}>
-                    {item.label}
-                  </span>
+                  <span>{item.label}</span>
                 </Link>
               );
             })}

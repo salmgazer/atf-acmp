@@ -346,7 +346,7 @@ function BriefsReviewContent() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Brief Review Queue</h1>
+          <h1 className="staff-page-title">Brief Review Queue</h1>
           <p className="text-sm text-muted-foreground">
             Review and manage team and organization brief submissions
             {selectedCohort && ` for ${selectedCohort.name}`}
@@ -354,7 +354,7 @@ function BriefsReviewContent() {
         </div>
 
         {/* Stats */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="text-sm text-muted-foreground">Total</div>
             <div className="mt-1 text-2xl font-semibold text-foreground">{stats?.total || 0}</div>
@@ -387,14 +387,15 @@ function BriefsReviewContent() {
 
         {/* Search and Filter Toggle */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 max-w-md">
+          <div className="relative min-w-0 basis-full sm:max-w-md sm:basis-auto sm:flex-1">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input
               type="text"
+              aria-label="Search briefs"
               placeholder="Search briefs..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus:border-zinc-400 focus:outline-none placeholder:text-muted-foreground"
+              className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring placeholder:text-muted-foreground"
             />
           </div>
           <Select value={sourceFilter} onValueChange={(value: BriefSource | "all") => setSourceFilter(value)}>
@@ -416,7 +417,7 @@ function BriefsReviewContent() {
             onClick={() => setShowFilters(!showFilters)}
             className={`inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
               showFilters || hasActiveFilters
-                ? "border-zinc-900 bg-zinc-900 text-white"
+                ? "border-primary/25 bg-primary/10 text-primary"
                 : "border-border text-muted-foreground hover:bg-muted"
             }`}
           >
@@ -523,8 +524,8 @@ function BriefsReviewContent() {
             </p>
           </div>
         ) : (
-          <div className="rounded-xl border border-border bg-card overflow-x-auto">
-            <table className="w-full">
+          <div role="region" aria-label="Brief review queue" tabIndex={0} className="staff-table-scroll rounded-xl border">
+            <table className="staff-table-actions w-full">
               <thead className="bg-muted">
                 <tr>
                   <th className="text-left p-4 text-sm font-medium text-muted-foreground">Brief</th>

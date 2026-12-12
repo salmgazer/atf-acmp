@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { ThreadList, NewThreadDialog } from "@/components/forum";
-import { Loader2 } from "lucide-react";
+import { ParticipantPageState } from "@/components/participants/participant-page";
 
 function CategoryContent() {
   const params = useParams();
@@ -13,15 +13,11 @@ function CategoryContent() {
   const [showNewThread, setShowNewThread] = useState(false);
 
   if (!categoryId) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <ParticipantPageState title="Loading forum category…" loading />;
   }
 
   return (
-    <div>
+    <div className="pb-6">
       <ThreadList
         categoryId={categoryId}
         basePath="/participant/forum"

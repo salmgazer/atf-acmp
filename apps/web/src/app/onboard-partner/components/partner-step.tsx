@@ -67,14 +67,14 @@ export function PartnerStep({ org, updateOrg, onNext }: PartnerStepProps) {
     <div className="space-y-8">
       {/* Header */}
       <div>
-        <h2 className="text-2xl font-semibold text-foreground">Organisation Details</h2>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Organisation Details</h1>
         <p className="mt-1 text-muted-foreground">
           Tell us about your partner and who is filling out this form.
         </p>
       </div>
 
       {/* Organisation Info Section */}
-      <div className="rounded-xl border border-border bg-card p-6">
+      <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
         <div className="flex items-center gap-2 mb-6">
           <Building2 className="h-5 w-5 text-[#17A589]" />
           <h3 className="font-medium text-foreground">Organisation Information</h3>
@@ -164,7 +164,7 @@ export function PartnerStep({ org, updateOrg, onNext }: PartnerStepProps) {
       </div>
 
       {/* Contact Info Section */}
-      <div className="rounded-xl border border-border bg-card p-6">
+      <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
         <div className="flex items-center gap-2 mb-6">
           <User className="h-5 w-5 text-[#17A589]" />
           <h3 className="font-medium text-foreground">Your Contact Details</h3>

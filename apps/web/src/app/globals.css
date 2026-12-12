@@ -95,7 +95,7 @@
   --sidebar-primary: #F70035;
   --sidebar-primary-foreground: #FFFFFF;
   --sidebar-accent: #FFF0F3;
-  --sidebar-accent-foreground: #F70035;
+  --sidebar-accent-foreground: #B80028;
   --sidebar-border: #F1F5F9;
   --sidebar-ring: #F70035;
   
@@ -153,11 +153,11 @@
   
   /* Sidebar - #1A1C1E to match cards */
   --sidebar: #1A1C1E;
-  --sidebar-foreground: #F8FAFC;
+  --sidebar-foreground: #D5DCE6;
   --sidebar-primary: #F70035;
   --sidebar-primary-foreground: #FFFFFF;
   --sidebar-accent: #2D1519;
-  --sidebar-accent-foreground: #F70035;
+  --sidebar-accent-foreground: #FF738D;
   --sidebar-border: #2A2D30;
   --sidebar-ring: #F70035;
   
@@ -202,8 +202,63 @@
   }
 }
 
+@layer components {
+  .staff-page-title {
+    @apply text-2xl font-bold tracking-tight text-foreground [overflow-wrap:anywhere] sm:text-3xl;
+  }
+
+  .staff-page-title + p {
+    @apply mt-1 text-sm leading-relaxed text-muted-foreground;
+  }
+
+  .staff-table-scroll {
+    @apply max-w-full overflow-x-auto bg-card text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring;
+  }
+
+  .staff-table-scroll thead th {
+    @apply font-semibold;
+  }
+
+  .staff-table-actions > thead > tr > th:last-child,
+  .staff-table-actions > tbody > tr > td:last-child:not([colspan]) {
+    @apply sticky right-0 border-l border-border/70 bg-card;
+  }
+
+  .staff-table-actions > thead > tr > th:last-child {
+    @apply z-10 bg-muted;
+  }
+
+  .portal-nav-heading {
+    @apply text-xs font-bold uppercase tracking-wider text-muted-foreground;
+  }
+
+  .portal-nav-link {
+    @apply rounded-lg text-[0.9375rem] leading-5 font-semibold text-sidebar-foreground motion-safe:transition-colors;
+  }
+
+  .portal-nav-tab {
+    @apply rounded-lg text-xs leading-4 font-semibold text-sidebar-foreground motion-safe:transition-colors;
+  }
+
+  :is(.portal-nav-link, .portal-nav-tab):hover {
+    @apply bg-muted text-foreground;
+  }
+
+  :is(.portal-nav-link, .portal-nav-tab)[aria-current] {
+    @apply bg-sidebar-accent font-bold text-sidebar-accent-foreground;
+  }
+
+  :is(.portal-nav-link, .portal-nav-tab):focus-visible {
+    @apply outline-2 outline-offset-2 outline-sidebar-accent-foreground;
+  }
+}
+
 /* Custom utility classes for the playful design */
 @layer utilities {
+  .staff-table-actions > :is(thead, tbody) > tr > :is(th, td) {
+    padding-inline: 0.75rem;
+  }
+
   .gradient-primary {
     background: linear-gradient(135deg, #F70035 0%, #FF4D6D 100%);
   }

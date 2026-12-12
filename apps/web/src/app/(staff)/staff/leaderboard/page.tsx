@@ -110,7 +110,7 @@ function LeaderboardContent() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Leaderboard</h1>
+            <h1 className="staff-page-title">Leaderboard</h1>
             <p className="text-muted-foreground">
               {activeCohort?.name || "Loading..."} - Team rankings
             </p>

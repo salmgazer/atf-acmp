@@ -2,528 +2,227 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { MentorLayout } from "@/components/layouts";
-import { ProtectedRoute } from "@/components/auth/protected-route";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
+import { format, isToday, isTomorrow, parseISO } from "date-fns";
+import { ArrowRight, CalendarDays, Check, ChevronDown, Clock3, ExternalLink, Video } from "lucide-react";
 import { toast } from "sonner";
-import {
-  useMyScheduledSessions,
-  useConfirmSession,
-  useDeclineSession,
-  type ScheduledSession,
-} from "@/lib/api/hooks/use-mentors";
-import {
-  ArrowLeft,
-  Calendar,
-  Clock,
-  Loader2,
-  Video,
-  ExternalLink,
-  Users,
-  CheckCircle,
-  AlertCircle,
-  MessageSquare,
-  Check,
-  X,
-  XCircle,
-} from "lucide-react";
-import { format, isToday, isTomorrow, isPast, isFuture } from "date-fns";
-import { cn } from "@/lib/utils";
+import { ProtectedRoute } from "@/components/auth/protected-route";
+import { MentorLayout } from "@/components/layouts";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
+import { Textarea } from "@/components/ui/textarea";
+import { useConfirmSession, useDeclineSession, useMyScheduledSessions, type ScheduledSession } from "@/lib/api/hooks/use-mentors";
+
+const statusLabels: Record<ScheduledSession["status"], string> = {
+  scheduled: "Awaiting response",
+  confirmed: "Confirmed",
+  declined: "Declined",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  no_show: "No show",
+  rescheduled: "Rescheduled",
+};
+
+function SessionStatus({ status }: { status: ScheduledSession["status"] }) {
+  const color = status === "scheduled" ? "bg-amber-500/10 text-amber-800 dark:text-amber-200" :
+    status === "confirmed" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : undefined;
+  return <Badge variant="secondary" className={color}>{statusLabels[status]}</Badge>;
+}
 
 function CalendarContent() {
-  const [selectedSession, setSelectedSession] = useState<ScheduledSession | null>(null);
-  const [declineDialogOpen, setDeclineDialogOpen] = useState(false);
-  const [declineReason, setDeclineReason] = useState("");
-  
-  const { data: sessions, isLoading } = useMyScheduledSessions();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState("");
+  const sessions = useMyScheduledSessions();
   const confirmSession = useConfirmSession();
   const declineSession = useDeclineSession();
-
-  // Separate sessions by status
+  const busy = confirmSession.isPending || declineSession.isPending;
   const now = new Date();
-  
-  // Pending sessions that need action (scheduled status)
-  const pendingSessions = sessions
-    ?.filter((s) => s.status === "scheduled")
-    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()) || [];
+  const byTime = [...(sessions.data ?? [])].sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt));
+  const pending = byTime.filter((session) => session.status === "scheduled");
+  const upcoming = byTime.filter((session) => session.status === "confirmed" && new Date(session.scheduledAt) >= now);
+  const history = byTime.filter((session) => session.status !== "scheduled" && (session.status !== "confirmed" || new Date(session.scheduledAt) < now)).reverse();
+  const selected = sessions.data?.find((session) => session.id === selectedId);
 
-  // Upcoming confirmed sessions
-  const upcomingSessions = sessions
-    ?.filter((s) => s.status === "confirmed" && new Date(s.scheduledAt) >= now)
-    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()) || [];
-  
-  const pastSessions = sessions
-    ?.filter((s) => s.status === "completed" || (s.status !== "cancelled" && s.status !== "declined" && new Date(s.scheduledAt) < now))
-    .sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()) || [];
+  const days = new Map<string, ScheduledSession[]>();
+  for (const session of upcoming) {
+    const key = format(new Date(session.scheduledAt), "yyyy-MM-dd");
+    const day = days.get(key) ?? [];
+    day.push(session);
+    days.set(key, day);
+  }
 
-  // Group upcoming sessions by date
-  const groupedUpcoming = upcomingSessions.reduce((acc, session) => {
-    const dateKey = format(new Date(session.scheduledAt), "yyyy-MM-dd");
-    if (!acc[dateKey]) acc[dateKey] = [];
-    acc[dateKey].push(session);
-    return acc;
-  }, {} as Record<string, ScheduledSession[]>);
+  function openSession(id: string, showDecline = false) {
+    setSelectedId(id);
+    setDeclining(showDecline);
+    setReason("");
+  }
 
-  const getDateLabel = (dateStr: string) => {
-    const date = new Date(dateStr);
-    if (isToday(date)) return "Today";
-    if (isTomorrow(date)) return "Tomorrow";
-    return format(date, "EEEE, MMMM d");
-  };
+  function closeSession() {
+    setSelectedId(null);
+    setDeclining(false);
+    setReason("");
+  }
 
-  const getStatusBadge = (session: ScheduledSession) => {
-    switch (session.status) {
-      case "confirmed":
-        return <Badge variant="default" className="bg-green-600">Confirmed</Badge>;
-      case "scheduled":
-        return <Badge variant="outline" className="border-amber-500 text-amber-600">Awaiting Your Response</Badge>;
-      case "completed":
-        return <Badge variant="secondary">Completed</Badge>;
-      case "cancelled":
-        return <Badge variant="destructive">Cancelled</Badge>;
-      case "declined":
-        return <Badge variant="destructive">Declined</Badge>;
-      default:
-        return null;
-    }
-  };
-
-  const handleConfirm = async (sessionId: string) => {
+  async function accept(id: string) {
     try {
-      await confirmSession.mutateAsync(sessionId);
-      toast.success("Session confirmed", {
-        description: "The team will be notified that you've accepted.",
-      });
-      setSelectedSession(null);
-    } catch (error) {
+      await confirmSession.mutateAsync(id);
+      toast.success("Session confirmed");
+      closeSession();
+    } catch {
       toast.error("Failed to confirm session. Please try again.");
     }
-  };
+  }
 
-  const handleDecline = async () => {
-    if (!selectedSession) return;
+  async function decline(id: string) {
     try {
-      await declineSession.mutateAsync({
-        sessionId: selectedSession.id,
-        reason: declineReason || undefined,
-      });
-      toast.success("Session declined", {
-        description: "The team will be notified to book a different time.",
-      });
-      setDeclineDialogOpen(false);
-      setDeclineReason("");
-      setSelectedSession(null);
-    } catch (error) {
+      await declineSession.mutateAsync({ sessionId: id, reason: reason.trim() || undefined });
+      toast.success("Session declined");
+      closeSession();
+    } catch {
       toast.error("Failed to decline session. Please try again.");
     }
-  };
-
-  if (isLoading) {
-    return (
-      <MentorLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </MentorLayout>
-    );
   }
 
   return (
-    <MentorLayout>
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start gap-3">
-          <Button asChild variant="ghost" size="icon" className="mt-1">
-            <Link href="/mentor/teams">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="text-xl font-bold">Session Calendar</h1>
-            <p className="text-sm text-muted-foreground">
-              {pendingSessions.length > 0 && (
-                <span className="text-amber-600 font-medium">{pendingSessions.length} pending request{pendingSessions.length !== 1 ? 's' : ''} • </span>
-              )}
-              {upcomingSessions.length} confirmed session{upcomingSessions.length !== 1 ? 's' : ''}
-            </p>
-          </div>
-        </div>
+    <div className="space-y-5 sm:space-y-6">
+      <PortalPageHeader title="Session Calendar" description="Manage requests, upcoming sessions, and past bookings. Times are shown in your local time zone." action={
+        <Button variant="outline" asChild><Link href="/mentor/availability"><Clock3 aria-hidden className="size-4" /> Manage availability</Link></Button>
+      } />
 
-        {/* Pending Session Requests */}
-        {pendingSessions.length > 0 && (
-          <div className="rounded-lg border-2 border-amber-200 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-800">
-            <div className="p-4 border-b border-amber-200 dark:border-amber-800">
-              <h2 className="font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-2">
-                <AlertCircle className="h-4 w-4" />
-                Pending Session Requests ({pendingSessions.length})
-              </h2>
-              <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                Review and respond to these session requests from teams
-              </p>
-            </div>
-            <div className="divide-y divide-amber-200 dark:divide-amber-800">
-              {pendingSessions.map((session) => (
-                <div key={session.id} className="p-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold">
-                          {format(new Date(session.scheduledAt), "EEE, MMM d")} at {format(new Date(session.scheduledAt), "h:mm a")}
-                        </span>
-                        <span className="text-muted-foreground">•</span>
-                        <span className="text-sm text-muted-foreground">
-                          {session.durationMinutes} min
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 mt-2">
-                        <Users className="h-4 w-4 text-muted-foreground" />
-                        <span className="font-medium">{session.team?.name}</span>
-                        <Badge variant="outline" className="text-xs">
-                          Session {session.sessionNumber}
-                        </Badge>
-                      </div>
-                      <p className="mt-2 text-sm text-muted-foreground line-clamp-2">
-                        <span className="font-medium">Question:</span> {session.question}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex gap-2 mt-4">
-                    <Button
-                      size="sm"
-                      onClick={() => handleConfirm(session.id)}
-                      disabled={confirmSession.isPending}
-                      className="bg-green-600 hover:bg-green-700"
-                    >
-                      {confirmSession.isPending ? (
-                        <Loader2 className="mr-2 h-3 w-3 animate-spin" />
-                      ) : (
-                        <Check className="mr-2 h-3 w-3" />
-                      )}
-                      Accept
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setSelectedSession(session);
-                        setDeclineDialogOpen(true);
-                      }}
-                      className="border-red-200 text-red-600 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-950"
-                    >
-                      <X className="mr-2 h-3 w-3" />
-                      Decline
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setSelectedSession(session)}
-                    >
-                      View Details
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Upcoming Confirmed Sessions */}
-        {upcomingSessions.length === 0 && pendingSessions.length === 0 ? (
-          <div className="rounded-lg border bg-card p-8 text-center">
-            <Calendar className="mx-auto h-12 w-12 text-muted-foreground/50" />
-            <h3 className="mt-4 font-medium">No upcoming sessions</h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Sessions will appear here when teams book time with you
-            </p>
-          </div>
-        ) : upcomingSessions.length > 0 && (
-          <div className="space-y-6">
-            <h2 className="text-sm font-semibold text-muted-foreground">
-              Confirmed Sessions
-            </h2>
-            {Object.entries(groupedUpcoming).map(([dateKey, daySessions]) => (
-              <div key={dateKey}>
-                <h3 className="text-sm font-medium text-muted-foreground mb-3">
-                  {getDateLabel(dateKey)}
-                </h3>
-                <div className="space-y-3">
-                  {daySessions.map((session) => (
-                    <button
-                      key={session.id}
-                      onClick={() => setSelectedSession(session)}
-                      className="w-full text-left rounded-lg border bg-card p-4 hover:bg-muted/50 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold">
-                              {format(new Date(session.scheduledAt), "h:mm a")}
-                            </span>
-                            <span className="text-muted-foreground">•</span>
-                            <span className="text-sm text-muted-foreground">
-                              {session.durationMinutes} min
-                            </span>
-                            {getStatusBadge(session)}
-                          </div>
-                          <div className="flex items-center gap-2 mt-2">
-                            <Users className="h-4 w-4 text-muted-foreground" />
-                            <span className="font-medium">{session.team?.name}</span>
-                            <Badge variant="outline" className="text-xs">
-                              Session {session.sessionNumber}
-                            </Badge>
-                          </div>
-                          <p className="mt-2 text-sm text-muted-foreground line-clamp-2">
-                            {session.question}
-                          </p>
-                        </div>
-                        {session.googleMeetLink && (
-                          <div className="flex-shrink-0">
-                            <div className="h-10 w-10 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-                              <Video className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  ))}
-                </div>
+      {sessions.isPending ? <PortalPageState loading title="Loading your calendar…" /> :
+        sessions.isError ? <PortalPageState icon={CalendarDays} title="Couldn’t load your calendar" retry={() => void sessions.refetch()} /> :
+        <>
+          {pending.length > 0 && (
+            <section aria-labelledby="booking-requests" className="overflow-hidden rounded-2xl border border-amber-500/25 bg-card shadow-sm">
+              <div className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-3.5 sm:px-5">
+                <h2 id="booking-requests" className="font-bold tracking-tight text-amber-900 dark:text-amber-200">Booking requests ({pending.length})</h2>
               </div>
-            ))}
-          </div>
-        )}
-
-        {/* Past Sessions */}
-        {pastSessions.length > 0 && (
-          <div className="pt-6 border-t">
-            <h2 className="text-sm font-semibold text-muted-foreground mb-4">
-              Past Sessions ({pastSessions.length})
-            </h2>
-            <div className="space-y-2">
-              {pastSessions.slice(0, 5).map((session) => (
-                <button
-                  key={session.id}
-                  onClick={() => setSelectedSession(session)}
-                  className="w-full text-left rounded-lg border bg-card/50 p-3 hover:bg-muted/30 transition-colors"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="text-sm">
-                        <span className="font-medium">{session.team?.name}</span>
-                        <span className="text-muted-foreground"> • Session {session.sessionNumber}</span>
-                      </div>
+              <ul className="divide-y">
+                {pending.map((session) => (
+                  <li key={session.id} className="flex min-w-0 flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+                    <div className="min-w-0 flex-1 basis-64 space-y-1">
+                      <h3 className="break-words font-semibold">{session.team?.name || "Mentoring session"}</h3>
+                      <p className="text-sm text-muted-foreground">{format(new Date(session.scheduledAt), "EEE, MMM d · h:mm a O")} · {session.durationMinutes} min</p>
+                      {session.question && <p className="line-clamp-2 break-words text-sm text-muted-foreground">{session.question}</p>}
                     </div>
-                    <span className="text-sm text-muted-foreground">
-                      {format(new Date(session.scheduledAt), "MMM d, yyyy")}
-                    </span>
-                  </div>
-                </button>
-              ))}
-              {pastSessions.length > 5 && (
-                <p className="text-sm text-muted-foreground text-center py-2">
-                  And {pastSessions.length - 5} more past sessions
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Session Detail Dialog */}
-      <Dialog open={!!selectedSession} onOpenChange={() => setSelectedSession(null)}>
-        <DialogContent className="max-w-md">
-          {selectedSession && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  Session with {selectedSession.team?.name}
-                </DialogTitle>
-                <DialogDescription>
-                  Session {selectedSession.sessionNumber} of 3
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-4 py-4">
-                {/* Status */}
-                <div className="flex items-center gap-2">
-                  {getStatusBadge(selectedSession)}
-                  {selectedSession.confirmedByMentor && (
-                    <span className="text-sm text-green-600 flex items-center gap-1">
-                      <CheckCircle className="h-3 w-3" />
-                      You confirmed this
-                    </span>
-                  )}
-                </div>
-
-                {/* Date & Time */}
-                <div className="rounded-lg bg-muted/50 p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                      <Calendar className="h-5 w-5 text-primary" />
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" onClick={() => void accept(session.id)} disabled={busy}>{confirmSession.isPending && confirmSession.variables === session.id ? "Accepting…" : "Accept"}</Button>
+                      <Button size="sm" variant="outline" onClick={() => openSession(session.id, true)} disabled={busy}>Decline</Button>
+                      <Button size="sm" variant="ghost" onClick={() => openSession(session.id)} disabled={busy}>View details</Button>
                     </div>
-                    <div>
-                      <p className="font-medium">
-                        {format(new Date(selectedSession.scheduledAt), "EEEE, MMMM d, yyyy")}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {format(new Date(selectedSession.scheduledAt), "h:mm a")} • {selectedSession.durationMinutes} minutes
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-                {/* Question */}
-                <div>
-                  <h4 className="text-sm font-medium mb-2">Question / Topic</h4>
-                  <p className="text-sm text-muted-foreground bg-muted/30 rounded-lg p-3">
-                    {selectedSession.question}
-                  </p>
-                </div>
-
-                {/* Notes if completed */}
-                {selectedSession.notes && (
-                  <div>
-                    <h4 className="text-sm font-medium mb-2">Session Notes</h4>
-                    <p className="text-sm text-muted-foreground bg-muted/30 rounded-lg p-3">
-                      {selectedSession.notes}
-                    </p>
-                  </div>
-                )}
-
-                {/* Action Items if any */}
-                {selectedSession.actionItems && selectedSession.actionItems.length > 0 && (
-                  <div>
-                    <h4 className="text-sm font-medium mb-2">Action Items</h4>
-                    <ul className="text-sm text-muted-foreground space-y-1">
-                      {selectedSession.actionItems.map((item, i) => (
-                        <li key={i} className="flex items-start gap-2">
-                          <span className="text-primary">•</span>
-                          {item}
+          <section aria-labelledby="confirmed-sessions" className="space-y-3">
+            <h2 id="confirmed-sessions" className="text-lg font-bold tracking-tight">Confirmed Sessions</h2>
+            {upcoming.length === 0 ? <PortalPageState icon={CalendarDays} title="No upcoming sessions" description="Confirmed bookings will appear here." /> :
+              Array.from(days, ([key, day]) => {
+                const date = parseISO(key);
+                const label = isToday(date) ? "Today" : isTomorrow(date) ? "Tomorrow" : format(date, "EEEE, MMMM d");
+                return (
+                  <div key={key} className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+                    <h3 className="border-b bg-muted/40 px-4 py-2.5 text-sm font-semibold text-muted-foreground sm:px-5">{label}</h3>
+                    <ul className="divide-y">
+                      {day.map((session) => (
+                        <li key={session.id}>
+                          <button type="button" onClick={() => openSession(session.id)} className="flex w-full min-w-0 items-start gap-3 p-4 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring motion-safe:transition-colors sm:px-5">
+                            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><CalendarDays aria-hidden className="size-4" /></span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block break-words font-semibold">{session.team?.name || "Mentoring session"}</span>
+                              <span className="mt-1 block text-sm text-muted-foreground">{format(new Date(session.scheduledAt), "h:mm a O")} · {session.durationMinutes} min · Session {session.sessionNumber}</span>
+                            </span>
+                            <ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />
+                          </button>
                         </li>
                       ))}
                     </ul>
                   </div>
-                )}
-              </div>
+                );
+              })}
+          </section>
 
-              <DialogFooter className="flex-col sm:flex-row gap-2">
-                {/* Accept/Decline buttons for pending sessions */}
-                {selectedSession.status === "scheduled" && (
+          {history.length > 0 && (
+            <details className="group rounded-2xl border bg-card shadow-sm">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 font-bold tracking-tight sm:px-5 [&::-webkit-details-marker]:hidden">
+                Past and closed bookings ({history.length}) <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />
+              </summary>
+              <ul className="divide-y border-t">
+                {history.map((session) => (
+                  <li key={session.id}>
+                    <button type="button" onClick={() => openSession(session.id)} className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left hover:bg-muted/50 sm:px-5">
+                      <span className="min-w-0 break-words text-sm font-semibold">{session.team?.name || "Mentoring session"}</span>
+                      <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><SessionStatus status={session.status} /> {format(new Date(session.scheduledAt), "MMM d, yyyy")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>}
+
+      <Dialog open={Boolean(selected)} onOpenChange={(open) => { if (!open && !busy) closeSession(); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          {selected && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="break-words">{declining ? "Decline Session Request" : `Session with ${selected.team?.name || "your team"}`}</DialogTitle>
+                <DialogDescription>
+                  {declining ? "The team will be notified and can book a different time." : `Session ${selected.sessionNumber} · ${selected.durationMinutes} minutes`}
+                </DialogDescription>
+              </DialogHeader>
+
+              {declining ? (
+                <div className="space-y-2">
+                  <Label htmlFor="decline-session-reason">Reason (optional)</Label>
+                  <Textarea id="decline-session-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} />
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="space-y-2 rounded-xl bg-muted/60 p-4">
+                    <SessionStatus status={selected.status} />
+                    <p className="text-sm font-semibold">{format(new Date(selected.scheduledAt), "EEE, MMM d, yyyy · h:mm a O")}</p>
+                  </div>
+                  {selected.question && <div className="space-y-1"><h3 className="text-sm font-bold">Question or topic</h3><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{selected.question}</p></div>}
+                  {selected.notes && <div className="space-y-1"><h3 className="text-sm font-bold">Session notes</h3><p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{selected.notes}</p></div>}
+                  {selected.actionItems?.length > 0 && <div className="space-y-1"><h3 className="text-sm font-bold">Action items</h3><ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{selected.actionItems.map((item, index) => <li key={index} className="break-words">{item}</li>)}</ul></div>}
+                </div>
+              )}
+
+              <DialogFooter className="flex-wrap gap-2">
+                {declining ? (
                   <>
-                    <Button
-                      onClick={() => handleConfirm(selectedSession.id)}
-                      disabled={confirmSession.isPending}
-                      className="w-full sm:w-auto bg-green-600 hover:bg-green-700"
-                    >
-                      {confirmSession.isPending ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <Check className="mr-2 h-4 w-4" />
-                      )}
-                      Accept Session
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => setDeclineDialogOpen(true)}
-                      className="w-full sm:w-auto border-red-200 text-red-600 hover:bg-red-50"
-                    >
-                      <X className="mr-2 h-4 w-4" />
-                      Decline
-                    </Button>
+                    <Button variant="outline" disabled={busy} onClick={closeSession}>Cancel</Button>
+                    <Button variant="destructive" disabled={busy} onClick={() => void decline(selected.id)}>{busy ? "Declining…" : "Decline Session"}</Button>
+                  </>
+                ) : (
+                  <>
+                    <Button asChild variant="outline"><Link href={`/mentor/teams/${selected.teamId}`}>View Team</Link></Button>
+                    {selected.status === "scheduled" && (
+                      <>
+                        <Button variant="outline" disabled={busy} onClick={() => setDeclining(true)}>Decline</Button>
+                        <Button disabled={busy} onClick={() => void accept(selected.id)}><Check aria-hidden className="size-4" /> {busy ? "Accepting…" : "Accept Session"}</Button>
+                      </>
+                    )}
+                    {selected.googleMeetLink && selected.status === "confirmed" && new Date(selected.scheduledAt) >= now && (
+                      <Button asChild><a href={selected.googleMeetLink} target="_blank" rel="noopener noreferrer"><Video aria-hidden className="size-4" /> Join Google Meet <ExternalLink aria-hidden className="size-3" /></a></Button>
+                    )}
                   </>
                 )}
-                {selectedSession.googleMeetLink && selectedSession.status === "confirmed" && isFuture(new Date(selectedSession.scheduledAt)) && (
-                  <Button asChild className="w-full sm:w-auto">
-                    <a
-                      href={selectedSession.googleMeetLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <Video className="mr-2 h-4 w-4" />
-                      Join Google Meet
-                      <ExternalLink className="ml-2 h-3 w-3" />
-                    </a>
-                  </Button>
-                )}
-                <Button asChild variant="outline" className="w-full sm:w-auto">
-                  <Link href={`/mentor/teams/${selectedSession.teamId}`}>
-                    <Users className="mr-2 h-4 w-4" />
-                    View Team
-                  </Link>
-                </Button>
               </DialogFooter>
             </>
           )}
         </DialogContent>
       </Dialog>
-
-      {/* Decline Confirmation Dialog */}
-      <Dialog open={declineDialogOpen} onOpenChange={setDeclineDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-600">
-              <XCircle className="h-5 w-5" />
-              Decline Session Request
-            </DialogTitle>
-            <DialogDescription>
-              The team will be notified and can book a different time slot.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="py-4">
-            <label className="text-sm font-medium mb-2 block">
-              Reason (optional)
-            </label>
-            <Textarea
-              placeholder="Let the team know why you can't make this time..."
-              value={declineReason}
-              onChange={(e) => setDeclineReason(e.target.value)}
-              rows={3}
-            />
-          </div>
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setDeclineDialogOpen(false);
-                setDeclineReason("");
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDecline}
-              disabled={declineSession.isPending}
-            >
-              {declineSession.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <X className="mr-2 h-4 w-4" />
-              )}
-              Decline Session
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </MentorLayout>
+    </div>
   );
 }
 
 export default function MentorCalendarPage() {
-  return (
-    <ProtectedRoute portal="mentor">
-      <CalendarContent />
-    </ProtectedRoute>
-  );
+  return <ProtectedRoute portal="mentor"><MentorLayout><CalendarContent /></MentorLayout></ProtectedRoute>;
 }

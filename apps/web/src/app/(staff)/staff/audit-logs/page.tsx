@@ -326,7 +326,7 @@ function AuditLogsContent() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Audit Logs</h1>
+          <h1 className="staff-page-title">Audit Logs</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Track all system activities and changes
           </p>
@@ -496,7 +496,7 @@ function AuditLogsContent() {
             </div>
           ) : logsData && logsData.data.length > 0 ? (
             <>
-              <div className="overflow-x-auto">
+              <div role="region" aria-label="Audit log entries" tabIndex={0} className="staff-table-scroll overflow-x-auto">
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-border bg-muted/50">

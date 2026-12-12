@@ -1,135 +1,68 @@
 "use client";
 
-import { toast } from "sonner";
-import {
-  Play,
-  Pause,
-  RefreshCw,
-  Clock,
-  CheckCircle,
-  XCircle,
-  Loader2,
-  AlertTriangle,
-} from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Play, Pause, RefreshCw, Clock, CheckCircle2, XCircle, Loader2, Timer, Activity } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  useQueueStatus,
-  usePauseQueue,
-  useResumeQueue,
-} from "@/lib/api/hooks/use-evaluations";
-import { useQueryClient } from "@tanstack/react-query";
+import { PortalPageState } from "@/components/ui/portal-page";
+import { useQueueStatus, usePauseQueue, useResumeQueue } from "@/lib/api/hooks/use-evaluations";
+import { cn } from "@/lib/utils";
+
+const queueMetrics = [
+  { key: "waiting", label: "Waiting", icon: Clock, color: "text-amber-700 dark:text-amber-300" },
+  { key: "active", label: "Processing", icon: Activity, color: "text-sky-700 dark:text-sky-300" },
+  { key: "completed", label: "Completed", icon: CheckCircle2, color: "text-emerald-700 dark:text-emerald-300" },
+  { key: "failed", label: "Failed", icon: XCircle, color: "text-destructive dark:text-rose-300" },
+  { key: "delayed", label: "Delayed", icon: Timer, color: "text-orange-700 dark:text-orange-300" },
+] as const;
 
 export function QueueStatus() {
-  const queryClient = useQueryClient();
-  const { data: status, isLoading } = useQueueStatus();
-  const { mutateAsync: pauseQueue, isPending: isPausing } = usePauseQueue();
-  const { mutateAsync: resumeQueue, isPending: isResuming } = useResumeQueue();
+  const { data: status, isLoading, isError, isFetching, refetch } = useQueueStatus();
+  const pause = usePauseQueue();
+  const resume = useResumeQueue();
 
-  const refreshStatus = () => {
-    queryClient.invalidateQueries({ queryKey: ["queue-status"] });
-  };
+  if (isLoading) return <PortalPageState loading title="Loading queue status…" />;
+  if (isError || !status) return <PortalPageState title="Queue status unavailable" retry={() => void refetch()} />;
 
-  const handlePause = async () => {
-    try {
-      await pauseQueue();
-      refreshStatus();
-      toast.success("Queue paused");
-    } catch (error) {
-      toast.error("Failed to pause queue");
-    }
-  };
-
-  const handleResume = async () => {
-    try {
-      await resumeQueue();
-      refreshStatus();
-      toast.success("Queue resumed");
-    } catch (error) {
-      toast.error("Failed to resume queue");
-    }
-  };
-
-  if (isLoading) {
-    return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-8">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </CardContent>
-      </Card>
-    );
-  }
+  const isChanging = pause.isPending || resume.isPending;
+  const { mutate: toggleQueue } = status.paused ? resume : pause;
+  const ActionIcon = status.paused ? Play : Pause;
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-lg flex items-center gap-2">
-            Queue Status
-            {status?.paused ? (
-              <Badge variant="secondary">Paused</Badge>
-            ) : (
-              <Badge variant="default">Active</Badge>
-            )}
-          </CardTitle>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => refreshStatus()}>
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-            {status?.paused ? (
-              <Button size="sm" onClick={handleResume} disabled={isResuming}>
-                {isResuming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-                Resume
-              </Button>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={handlePause} disabled={isPausing}>
-                {isPausing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pause className="mr-2 h-4 w-4" />}
-                Pause
-              </Button>
-            )}
+    <section aria-labelledby="evaluation-queue-title" className="min-w-0 rounded-2xl border border-border/80 bg-background/65 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="evaluation-queue-title" className="text-sm font-bold tracking-tight">Evaluation queue</h2>
+            <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold",
+              status.paused ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            )}>
+              <span aria-hidden className="size-1.5 rounded-full bg-current" />
+              {status.paused ? "Paused" : "Active"}
+            </span>
           </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">All cohorts</p>
         </div>
-      </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-5 gap-4 text-center">
-          <div>
-            <div className="flex items-center justify-center gap-1 text-2xl font-bold text-amber-600">
-              <Clock className="h-5 w-5" />
-              {status?.waiting || 0}
-            </div>
-            <div className="text-xs text-muted-foreground">Waiting</div>
-          </div>
-          <div>
-            <div className="flex items-center justify-center gap-1 text-2xl font-bold text-blue-600">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              {status?.active || 0}
-            </div>
-            <div className="text-xs text-muted-foreground">Active</div>
-          </div>
-          <div>
-            <div className="flex items-center justify-center gap-1 text-2xl font-bold text-green-600">
-              <CheckCircle className="h-5 w-5" />
-              {status?.completed || 0}
-            </div>
-            <div className="text-xs text-muted-foreground">Completed</div>
-          </div>
-          <div>
-            <div className="flex items-center justify-center gap-1 text-2xl font-bold text-destructive">
-              <XCircle className="h-5 w-5" />
-              {status?.failed || 0}
-            </div>
-            <div className="text-xs text-muted-foreground">Failed</div>
-          </div>
-          <div>
-            <div className="flex items-center justify-center gap-1 text-2xl font-bold text-orange-600">
-              <AlertTriangle className="h-5 w-5" />
-              {status?.delayed || 0}
-            </div>
-            <div className="text-xs text-muted-foreground">Delayed</div>
-          </div>
+        <div className="flex items-center gap-1.5">
+          <Button type="button" variant="ghost" size="icon" aria-label="Refresh queue status" disabled={isFetching} onClick={() => void refetch()} className="size-8">
+            <RefreshCw aria-hidden className={cn("size-3.5", isFetching && "motion-safe:animate-spin")} />
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => toggleQueue()} disabled={isChanging} className="h-8">
+            {isChanging ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <ActionIcon aria-hidden />}
+            {status.paused ? "Resume" : "Pause"}
+          </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+
+      <dl className="grid grid-cols-3 border-t border-border/70 sm:grid-cols-5 sm:divide-x sm:divide-border/70">
+        {queueMetrics.map(({ key, label, icon: Icon, color }) => (
+          <div key={key} className="flex min-w-0 flex-col items-start gap-1.5 px-3 py-3 sm:px-2.5 2xl:px-4">
+            <dt className="order-2 text-[0.6875rem] font-semibold leading-none text-muted-foreground">{label}</dt>
+            <dd className="flex items-center gap-1.5 text-lg font-bold tabular-nums leading-none sm:text-xl">
+              <Icon aria-hidden className={cn("size-3.5 shrink-0", color)} />
+              {status[key]?.toLocaleString() ?? "—"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }

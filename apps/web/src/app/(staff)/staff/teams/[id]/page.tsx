@@ -302,7 +302,7 @@ function TeamDetailContent({ id }: { id: string }) {
             </Button>
             <div>
               <div className="flex items-center gap-3 mb-1">
-                <h1 className="text-2xl font-bold tracking-tight">{team.name}</h1>
+                <h1 className="staff-page-title">{team.name}</h1>
                 <Badge variant={config.variant}>
                   <StatusIcon className="mr-1 h-3 w-3" />
                   {config.label}

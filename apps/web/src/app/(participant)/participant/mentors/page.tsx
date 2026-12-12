@@ -1,14 +1,26 @@
 "use client";
-import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
-import { ParticipantLayout } from "@/components/layouts";
+import { format, isValid } from "date-fns";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Calendar,
+  ChevronRight,
+  Clock,
+  ListFilter,
+  Loader2,
+  Search,
+  UserRound,
+} from "lucide-react";
+import { toast } from "sonner";
 import { ProtectedRoute } from "@/components/auth/protected-route";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ParticipantLayout } from "@/components/layouts";
+import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -17,754 +29,354 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
+  MENTOR_CAPABILITY_LABELS,
   useBrowseMentors,
-  useTeamClaimStatus,
   useClaimMentor,
   useReleaseClaim,
   useSwapMentor,
-  MENTOR_CAPABILITY_LABELS,
-  type MentorCapability,
+  useTeamClaimStatus,
   type MentorBrowseItem,
+  type MentorCapability,
   type MentorClaim,
 } from "@/lib/api/hooks/use-mentors";
 import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
 import { useMyTeam } from "@/lib/api/hooks/use-teams";
-import {
-  Search,
-  Loader2,
-  User,
-  Building2,
-  Briefcase,
-  ExternalLink,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  Sparkles,
-  Calendar,
-  RefreshCcw,
-  XCircle,
-} from "lucide-react";
-import { formatDistanceToNow, format } from "date-fns";
-import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import { useDebounce } from "@/lib/hooks/use-debounce";
 
-const CAPABILITY_OPTIONS: MentorCapability[] = [
-  "retrieval_rag",
-  "computer_vision",
-  "speech_asr",
-  "tabular_ml",
-  "agents",
-  "fine_tuning",
-  "mobile_edge",
-  "data_engineering",
-];
+const CAPABILITIES = Object.entries(MENTOR_CAPABILITY_LABELS) as [MentorCapability, string][];
+const SESSIONS_PER_CLAIM = 3;
 
-function MentorCard({
-  mentor,
-  onClaim,
-  isClaiming,
-  disabled,
-  disabledReason,
-}: {
+type MentorSelection = { action: "claim" | "swap"; mentor: MentorBrowseItem };
+
+function MentorCard({ mentor, action, onSelect }: {
   mentor: MentorBrowseItem;
-  onClaim: () => void;
-  isClaiming: boolean;
-  disabled: boolean;
-  disabledReason?: string;
+  action: MentorSelection["action"];
+  onSelect: (mentor: MentorBrowseItem, trigger: HTMLButtonElement) => void;
 }) {
-  return (
-    <div className="group relative overflow-hidden rounded-2xl border bg-card transition-all duration-300 hover:shadow-lg hover:shadow-primary/5 hover:border-primary/30">
-      <Link href={`/participant/mentors/${mentor.id}`} className="block p-5">
-        <div className="flex gap-4">
-          {/* Avatar */}
-          <div className="relative shrink-0">
-            <div className={cn(
-              "w-16 h-16 rounded-2xl flex items-center justify-center overflow-hidden",
-              "bg-gradient-to-br from-primary/10 to-primary/5"
-            )}>
-              {mentor.profileImageUrl ? (
-                <img
-                  src={mentor.profileImageUrl}
-                  alt={`${mentor.firstName} ${mentor.lastName}`}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="text-xl font-bold bg-gradient-to-br from-primary to-primary/70 bg-clip-text text-transparent">
-                  {mentor.firstName[0]}
-                  {mentor.lastName[0]}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Main content */}
-          <div className="flex-1 min-w-0">
-            {/* Header row */}
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-semibold text-lg leading-tight group-hover:text-primary transition-colors">
-                  {mentor.firstName} {mentor.lastName}
-                </h3>
-                {(mentor.title || mentor.company) && (
-                  <p className="text-sm text-muted-foreground mt-0.5 flex items-center gap-1.5">
-                    {mentor.title && <span>{mentor.title}</span>}
-                    {mentor.title && mentor.company && (
-                      <span className="text-muted-foreground/50">•</span>
-                    )}
-                    {mentor.company && (
-                      <span className="flex items-center gap-1">
-                        <Building2 className="h-3 w-3 text-muted-foreground/70" />
-                        {mentor.company}
-                      </span>
-                    )}
-                  </p>
-                )}
-              </div>
-              
-              {/* Availability badge */}
-              <div className={cn(
-                "shrink-0 px-3 py-1.5 rounded-full text-xs font-medium",
-                "flex items-center gap-1.5 transition-all",
-                mentor.isAvailable
-                  ? "bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20"
-                  : "bg-muted text-muted-foreground"
-              )}>
-                {mentor.isAvailable ? (
-                  <>
-                    <span className="relative flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500" />
-                    </span>
-                    {mentor.availableClaimSlots} slot{mentor.availableClaimSlots !== 1 ? "s" : ""}
-                  </>
-                ) : (
-                  "Fully booked"
-                )}
-              </div>
-            </div>
-
-            {/* Bio */}
-            {mentor.bio && (
-              <p className="text-sm text-muted-foreground mt-3 line-clamp-2 leading-relaxed">
-                {mentor.bio}
-              </p>
-            )}
-
-            {/* Capabilities - Premium pills */}
-            {mentor.capabilities.length > 0 && (
-              <div className="flex flex-wrap gap-2 mt-4">
-                {mentor.capabilities.slice(0, 3).map((cap) => (
-                  <div
-                    key={cap}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-gradient-to-r from-primary/10 to-primary/5 text-primary border border-primary/10"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    {MENTOR_CAPABILITY_LABELS[cap]}
-                  </div>
-                ))}
-                {mentor.capabilities.length > 3 && (
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs text-muted-foreground">
-                    +{mentor.capabilities.length - 3} more
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Expertise tags */}
-            {mentor.expertise.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-3">
-                {mentor.expertise.slice(0, 4).map((exp, i) => (
-                  <span
-                    key={i}
-                    className="inline-flex px-2 py-0.5 rounded-md text-xs bg-muted/80 text-muted-foreground"
-                  >
-                    {exp}
-                  </span>
-                ))}
-                {mentor.expertise.length > 4 && (
-                  <span className="inline-flex px-2 py-0.5 rounded-md text-xs bg-muted/60 text-muted-foreground">
-                    +{mentor.expertise.length - 4}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </Link>
-
-      {/* Actions footer - separate from the link */}
-      <div className="flex items-center justify-between px-5 py-4 border-t border-border/50">
-        <div className="flex items-center gap-2">
-          {mentor.linkedinUrl && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 text-muted-foreground hover:text-primary"
-              asChild
-            >
-              <a href={mentor.linkedinUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
-                <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
-                LinkedIn
-              </a>
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 text-muted-foreground hover:text-primary"
-            asChild
-          >
-            <Link href={`/participant/mentors/${mentor.id}`}>
-              View Profile
-            </Link>
-          </Button>
-          {disabled && disabledReason && (
-            <span className="text-xs text-muted-foreground">{disabledReason}</span>
-          )}
-        </div>
-        
-        <Button
-          size="sm"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onClaim();
-          }}
-          disabled={disabled || isClaiming || !mentor.isAvailable}
-          className={cn(
-            "h-9 px-4 font-medium transition-all",
-            mentor.isAvailable && !disabled && "bg-gradient-to-r from-primary to-primary/90 hover:shadow-md hover:shadow-primary/25"
-          )}
-        >
-          {isClaiming ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <>
-              <CheckCircle2 className="h-4 w-4 mr-1.5" />
-              Claim Mentor
-            </>
-          )}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function CurrentClaimCard({ claim, onManageSessions, onSwap, onRelease, canSwap }: {
-  claim: MentorClaim;
-  onManageSessions: () => void;
-  onSwap: () => void;
-  onRelease: () => void;
-  canSwap: boolean;
-}) {
-  const mentor = claim.mentor;
-  const bookedCount = claim.bookedSessionCount || 0;
-  const completedCount = claim.sessionCount || 0;
-  const sessionsRemaining = 3 - bookedCount;
-  const hasBookedSession = bookedCount > 0;
-  // Progress based on booked sessions (more meaningful to show)
-  const progress = (completedCount / 3) * 100;
-  const expiresIn = new Date(claim.expiresAt);
-  const isExpiringSoon = expiresIn.getTime() - Date.now() < 3 * 24 * 60 * 60 * 1000; // 3 days
+  const titleId = useId();
+  const name = `${mentor.firstName} ${mentor.lastName}`;
+  const affiliation = [mentor.title, mentor.company].filter(Boolean).join(" · ");
+  const capabilities = mentor.capabilities ?? [];
+  const expertise = mentor.expertise ?? [];
+  const hiddenTags = Math.max(0, capabilities.length - 3) + Math.max(0, expertise.length - 3);
 
   return (
-    <div className="rounded-xl bg-gradient-to-r from-primary to-primary/80 p-6 text-primary-foreground">
-      <div className="flex items-start justify-between">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center">
-            {mentor?.profileImageUrl ? (
-              <img
-                src={mentor.profileImageUrl}
-                alt=""
-                className="w-14 h-14 rounded-full object-cover"
-              />
-            ) : (
-              <span className="text-lg font-medium">
-                {mentor?.firstName?.[0]}
-                {mentor?.lastName?.[0]}
-              </span>
-            )}
-          </div>
-          <div>
-            <p className="text-sm opacity-80">Your Mentor</p>
-            <h2 className="text-xl font-bold">
-              {mentor?.firstName} {mentor?.lastName}
-            </h2>
-            {(mentor?.title || mentor?.company) && (
-              <p className="text-sm opacity-80">
-                {mentor?.title}
-                {mentor?.title && mentor?.company && " • "}
-                {mentor?.company}
-              </p>
-            )}
+    <article aria-labelledby={titleId} className="flex h-full min-w-0 flex-col gap-4 rounded-2xl border bg-card p-4 shadow-sm motion-safe:transition-colors hover:border-sidebar-accent-foreground/50 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <Avatar aria-hidden="true" className="size-11 border">
+            <AvatarImage src={mentor.profileImageUrl} alt="" className="object-cover" />
+            <AvatarFallback className="bg-accent text-sm font-semibold text-sidebar-accent-foreground">{mentor.firstName[0]}{mentor.lastName[0]}</AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <h3 id={titleId} className="text-base leading-snug font-semibold [overflow-wrap:anywhere]">{name}</h3>
+            {affiliation && <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">{affiliation}</p>}
           </div>
         </div>
-        <Badge
-          variant="secondary"
-          className={cn(
-            "bg-white/20 text-white border-white/30 text-xs px-2 py-0.5 whitespace-nowrap",
-            isExpiringSoon && !hasBookedSession && "bg-yellow-500/30 border-yellow-400/50"
-          )}
-        >
-          {!hasBookedSession && isExpiringSoon ? (
-            <>
-              <AlertCircle className="h-3 w-3 mr-1" />
-              Book soon!
-            </>
-          ) : sessionsRemaining > 0 ? (
-            `${sessionsRemaining} left to book`
-          ) : (
-            "All booked"
-          )}
+        <Badge variant="outline" className={mentor.isAvailable ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/45 dark:text-emerald-300" : "text-muted-foreground"}>
+          {mentor.isAvailable ? `${mentor.availableClaimSlots} team ${mentor.availableClaimSlots === 1 ? "spot" : "spots"}` : "Fully booked"}
         </Badge>
       </div>
 
-      {/* Progress */}
-      <div className="mt-6">
-        <div className="flex justify-between text-sm mb-2">
-          <span>Sessions Progress</span>
-          <span>{bookedCount} booked · {completedCount} completed</span>
+      {mentor.bio && <p className="line-clamp-3 text-sm leading-relaxed text-sidebar-foreground [overflow-wrap:anywhere]">{mentor.bio}</p>}
+
+      {(capabilities.length > 0 || expertise.length > 0) && <div className="flex flex-wrap gap-1.5">
+        {capabilities.slice(0, 3).map(capability => <Badge variant="secondary" key={capability}>{MENTOR_CAPABILITY_LABELS[capability]}</Badge>)}
+        {expertise.slice(0, 3).map((item, index) => <Badge variant="outline" className="max-w-full whitespace-normal [overflow-wrap:anywhere]" key={`${index}-${item}`}>{item}</Badge>)}
+        {hiddenTags > 0 && <span className="self-center text-xs text-muted-foreground">+{hiddenTags} more</span>}
+      </div>}
+
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {action === "claim" && <Link href={`/participant/mentors/${mentor.id}`} aria-label={`View profile for ${name}`} className="inline-flex items-center gap-1 rounded text-sm font-semibold text-sidebar-accent-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2">
+            View profile <ChevronRight aria-hidden="true" className="size-4" />
+          </Link>}
+          {mentor.linkedinUrl && <a href={mentor.linkedinUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded text-sm font-medium text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2">
+            LinkedIn <ArrowUpRight aria-hidden="true" className="size-3.5" />
+          </a>}
         </div>
-        <Progress value={progress} className="h-2 bg-white/20" />
+        <Button type="button" variant="outline" size="sm" participantWrite className="ml-auto" disabled={!mentor.isAvailable} onClick={event => onSelect(mentor, event.currentTarget)}>
+          {action === "swap" ? "Swap to" : "Claim Mentor"}
+        </Button>
+      </div>
+    </article>
+  );
+}
+
+function CurrentClaimCard({ claim, canSwap, onSwap, onRelease }: {
+  claim: MentorClaim;
+  canSwap: boolean;
+  onSwap: () => void;
+  onRelease: (trigger: HTMLButtonElement) => void;
+}) {
+  const mentor = claim.mentor;
+  const booked = claim.bookedSessionCount ?? 0;
+  const completed = Math.min(SESSIONS_PER_CLAIM, claim.sessionCount ?? 0);
+  const mentorName = mentor ? `${mentor.firstName} ${mentor.lastName}` : "Mentor reserved";
+  const affiliation = [mentor?.title, mentor?.company].filter(Boolean).join(" · ");
+  const expiresAt = new Date(claim.expiresAt);
+
+  return (
+    <section aria-label="Your team’s mentor" className="relative isolate overflow-hidden rounded-2xl border border-rose-200/80 bg-card p-5 shadow-sm sm:p-7 dark:border-rose-900/60">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,var(--accent),transparent_72%)]" />
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,19rem)] lg:items-start">
+        <div className="min-w-0 space-y-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <Avatar aria-hidden="true" className="size-12 border sm:size-14">
+              <AvatarImage src={mentor?.profileImageUrl} alt="" className="object-cover" />
+              <AvatarFallback className="bg-accent font-semibold text-sidebar-accent-foreground">{mentor ? `${mentor.firstName[0]}${mentor.lastName[0]}` : <UserRound className="size-5" />}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{mentorName}</h2>
+              {affiliation && <p className="mt-1 text-sm text-sidebar-foreground [overflow-wrap:anywhere]">{affiliation}</p>}
+            </div>
+          </div>
+          {!!mentor?.capabilities?.length && <div className="flex flex-wrap gap-1.5">
+            {mentor.capabilities.map(capability => <Badge key={capability} variant="secondary">{MENTOR_CAPABILITY_LABELS[capability]}</Badge>)}
+          </div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild className="min-h-11 rounded-lg bg-[#cf002d] hover:bg-[#b60027] motion-reduce:transition-none">
+              <Link href="/participant/mentors/sessions"><Calendar aria-hidden="true" />{booked === 0 ? "Book First Session" : "Manage Sessions"}<ArrowRight aria-hidden="true" /></Link>
+            </Button>
+            {canSwap && <Button variant="outline" className="min-h-11" participantWrite onClick={onSwap}>Swap Mentor</Button>}
+            <Button variant="ghost" participantWrite onClick={event => onRelease(event.currentTarget)}>Release mentor</Button>
+          </div>
+        </div>
+
+        <div className="min-w-0 space-y-3 rounded-xl border bg-background/90 p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-1">
+            <h3 className="font-semibold">Session progress</h3>
+            <span className="text-sm tabular-nums text-sidebar-foreground">{completed}/{SESSIONS_PER_CLAIM} completed</span>
+          </div>
+          <Progress aria-label="Mentoring sessions completed" aria-valuetext={`${completed} of ${SESSIONS_PER_CLAIM} sessions completed`} value={completed * 100 / SESSIONS_PER_CLAIM} className="h-1.5 motion-reduce:[&>div]:transition-none" />
+          <p className="text-sm font-medium text-sidebar-foreground">{booked} booked</p>
+          {booked === 0 && isValid(expiresAt) && <p className="flex items-start gap-1.5 border-t pt-3 text-sm leading-relaxed text-muted-foreground">
+            <Clock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span>Book the first session by <time dateTime={claim.expiresAt} className="font-semibold text-foreground">{format(expiresAt, "MMM d, yyyy")}</time> to keep your reservation.</span>
+          </p>}
+          {claim.swapUsed && <p className="text-sm text-muted-foreground">Your team has used its one mentor swap.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MentorDirectory({ cohortId, currentMentorId, onSelect, onCancel }: {
+  cohortId: string;
+  currentMentorId?: string;
+  onSelect: (selection: MentorSelection, trigger: HTMLButtonElement) => void;
+  onCancel?: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [capability, setCapability] = useState<MentorCapability | "all">("all");
+  const debouncedSearch = useDebounce(search.trim(), 300);
+  const query = useBrowseMentors({
+    cohortId,
+    search: debouncedSearch || undefined,
+    capabilities: capability === "all" ? undefined : [capability],
+  });
+  const mentors = query.data?.data ?? [];
+  const action = currentMentorId ? "swap" : "claim";
+  const visibleMentors = currentMentorId ? mentors.filter(mentor => mentor.id !== currentMentorId && mentor.isAvailable) : mentors;
+  const searching = query.isFetching || debouncedSearch !== search.trim();
+  const hasFilters = !!search || capability !== "all";
+
+  return (
+    <section aria-labelledby="mentor-directory-title" className="space-y-4">
+      <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h2 id="mentor-directory-title" className="text-lg font-semibold tracking-tight sm:text-xl">{action === "swap" ? "Choose a new mentor" : "Browse mentors"}</h2>
+          {onCancel && <Button variant="ghost" size="sm" onClick={onCancel}>Cancel swap</Button>}
+          {!query.isError && <p role="status" className="text-sm font-medium text-muted-foreground">
+            {searching ? "Searching mentors…" : `${visibleMentors.length} ${visibleMentors.length === 1 ? "mentor" : "mentors"} shown`}
+          </p>}
+        </div>
+
+        <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,15rem)_auto]">
+          <div className="relative">
+            <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input type="search" aria-label="Search mentors" placeholder="Search by name or company..." className="pl-9" value={search} onChange={event => setSearch(event.target.value)} />
+          </div>
+          <Select value={capability} onValueChange={value => setCapability(value as MentorCapability | "all")}>
+            <SelectTrigger aria-label="Filter by capability" className="min-w-0 gap-2 [&>span]:mr-auto">
+              <ListFilter aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All capabilities</SelectItem>
+              {CAPABILITIES.map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {hasFilters && <Button variant="ghost" className="h-11 justify-self-start" onClick={() => { setSearch(""); setCapability("all"); }}>Clear filters</Button>}
+        </div>
       </div>
 
-      {/* Capabilities */}
-      {mentor?.capabilities && mentor.capabilities.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mt-4">
-          {mentor.capabilities.map((cap) => (
-            <Badge
-              key={cap}
-              variant="outline"
-              className="text-xs bg-white/10 border-white/30 text-white"
-            >
-              {MENTOR_CAPABILITY_LABELS[cap]}
-            </Badge>
-          ))}
-        </div>
-      )}
-
-      {/* Warning for expiring claims - only show if no session booked yet */}
-      {!hasBookedSession && (
-        <div className="mt-4 p-3 rounded-lg bg-white/10 text-sm">
-          <Clock className="h-4 w-4 inline mr-2" />
-          Book your first session by{" "}
-          <strong>{format(new Date(claim.expiresAt), "MMM d, yyyy")}</strong> or your claim will
-          expire.
-        </div>
-      )}
-
-      {/* Actions */}
-      <div className="flex items-center gap-3 mt-6">
-        <Button
-          variant="secondary"
-          className="bg-white text-primary hover:bg-white/90"
-          onClick={onManageSessions}
-        >
-          <Calendar className="h-4 w-4 mr-2" />
-          {!hasBookedSession ? "Book First Session" : "Manage Sessions"}
-        </Button>
-        {canSwap && (
-          <Button
-            variant="outline"
-            className="border-white/30 text-white hover:bg-white/10"
-            onClick={onSwap}
-          >
-            <RefreshCcw className="h-4 w-4 mr-2" />
-            Swap Mentor
-          </Button>
+      <div aria-busy={searching}>
+        {query.isError ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-5">
+            <p className="text-sm">Could not load the mentor directory.</p>
+            <Button variant="outline" onClick={() => void query.refetch()}>Try again</Button>
+          </div>
+        ) : visibleMentors.length > 0 ? (
+          <ul className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+            {visibleMentors.map(mentor => <li key={mentor.id} className="min-w-0">
+              <MentorCard mentor={mentor} action={action} onSelect={(mentor, trigger) => onSelect({ action, mentor }, trigger)} />
+            </li>)}
+          </ul>
+        ) : searching ? (
+          <div aria-hidden="true" className="grid gap-4 lg:grid-cols-2">
+            {[1, 2].map(index => <div key={index} className="space-y-3 rounded-2xl border bg-card p-5 motion-safe:animate-pulse">
+              <div className="size-10 rounded-full bg-muted" /><div className="h-4 w-1/2 rounded bg-muted" /><div className="h-3 w-4/5 rounded bg-muted" />
+            </div>)}
+          </div>
+        ) : (
+          <div className="rounded-2xl border bg-card p-6 text-center sm:p-8">
+            <UserRound aria-hidden="true" className="mx-auto size-6 text-muted-foreground" />
+            <h3 className="mt-3 font-semibold">{hasFilters ? "No mentors match your filters" : "No mentors available"}</h3>
+            {hasFilters && <p className="mt-1.5 text-sm text-muted-foreground">Try another name or choose a different capability.</p>}
+          </div>
         )}
-        <Button
-          variant="ghost"
-          className="text-white/70 hover:text-white hover:bg-white/10"
-          onClick={onRelease}
-        >
-          <XCircle className="h-4 w-4 mr-2" />
-          Release
-        </Button>
       </div>
-
-      {claim.swapUsed && (
-        <p className="text-xs opacity-70 mt-3">
-          Note: You&apos;ve already used your one-time mentor swap.
-        </p>
-      )}
-    </div>
+    </section>
   );
 }
 
 function MentorBrowseContent() {
-  const [search, setSearch] = useState("");
-  const [selectedCapability, setSelectedCapability] = useState<MentorCapability | "all">("all");
-  const [showClaimDialog, setShowClaimDialog] = useState(false);
-  const [showReleaseDialog, setShowReleaseDialog] = useState(false);
-  const [showSwapDialog, setShowSwapDialog] = useState(false);
-  const [selectedMentor, setSelectedMentor] = useState<MentorBrowseItem | null>(null);
-
-  const { data: participant } = useCurrentParticipant();
-  const { data: team } = useMyTeam(participant?.id || "");
-  const { data: claimStatus, isLoading: claimStatusLoading, isError: claimStatusError, refetch: refetchClaimStatus } = useTeamClaimStatus();
-
-  const { data: mentorsData, isLoading: mentorsLoading } = useBrowseMentors({
-    capabilities: selectedCapability !== "all" ? [selectedCapability] : undefined,
-    search: search || undefined,
-    cohortId: participant?.cohortId,
-  }, claimStatus?.mentorClaimUnlocked === true);
+  const participantQuery = useCurrentParticipant();
+  const participant = participantQuery.data;
+  const teamQuery = useMyTeam(participant?.id || "");
+  const status = useTeamClaimStatus();
+  const [choosingReplacement, setChoosingReplacement] = useState(false);
+  const [selection, setSelection] = useState<MentorSelection | null>(null);
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const actionTrigger = useRef<HTMLButtonElement | null>(null);
 
   const claimMutation = useClaimMentor();
-  const releaseMutation = useReleaseClaim();
   const swapMutation = useSwapMentor();
+  const releaseMutation = useReleaseClaim();
 
-  const handleClaimClick = (mentor: MentorBrowseItem) => {
-    setSelectedMentor(mentor);
-    setShowClaimDialog(true);
-  };
+  if (participantQuery.isLoading || teamQuery.isLoading || status.isLoading) {
+    return <ParticipantLayout><p role="status" className="flex items-center gap-2 rounded-2xl border bg-card p-5 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />Checking mentor access…</p></ParticipantLayout>;
+  }
 
-  const handleConfirmClaim = async () => {
-    if (!selectedMentor) return;
-    try {
-      await claimMutation.mutateAsync({ mentorId: selectedMentor.id });
-      toast.success(`Successfully claimed ${selectedMentor.firstName} ${selectedMentor.lastName} as your mentor!`);
-      setShowClaimDialog(false);
-      setSelectedMentor(null);
-    } catch (error: any) {
-      toast.error(error.message || "Failed to claim mentor");
-    }
-  };
+  if (!participant || (teamQuery.isError && teamQuery.data === undefined)) {
+    return <ParticipantLayout><MentorAccessNotice error retry={() => participant ? teamQuery.refetch() : participantQuery.refetch()} /></ParticipantLayout>;
+  }
 
-  const handleRelease = async () => {
-    try {
-      await releaseMutation.mutateAsync(undefined);
-      toast.success("Mentor claim released");
-      setShowReleaseDialog(false);
-    } catch (error: any) {
-      toast.error(error.message || "Failed to release claim");
-    }
-  };
-
-  const handleSwap = async () => {
-    if (!selectedMentor) return;
-    try {
-      await swapMutation.mutateAsync({ newMentorId: selectedMentor.id });
-      toast.success(`Swapped to ${selectedMentor.firstName} ${selectedMentor.lastName}!`);
-      setShowSwapDialog(false);
-      setSelectedMentor(null);
-    } catch (error: any) {
-      toast.error(error.message || "Failed to swap mentor");
-    }
-  };
-
-  const isLoading = claimStatusLoading || (claimStatus?.mentorClaimUnlocked === true && mentorsLoading);
-
-  // No team check
-  if (!team) {
+  if (!teamQuery.data) {
     return (
       <ParticipantLayout>
-        <div className="text-center py-12">
-          <User className="mx-auto h-12 w-12 text-muted-foreground/50" />
-          <h2 className="mt-4 text-lg font-semibold">Join a Team First</h2>
-          <p className="text-muted-foreground mt-2">
-            You need to be part of a team to claim a mentor.
-          </p>
-          <Button asChild className="mt-4">
-            <Link href="/participant/team">Go to Team Page</Link>
-          </Button>
-        </div>
+        <section className="max-w-2xl space-y-4 rounded-2xl border bg-card p-5 shadow-sm sm:p-7">
+          <span className="grid size-10 place-items-center rounded-lg border bg-muted/50 text-muted-foreground"><UserRound aria-hidden="true" className="size-5" /></span>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Join a team to find a mentor</h1>
+          <p className="text-sm leading-relaxed text-muted-foreground">Your team can choose a mentor once ATF approves your proposal.</p>
+          <Button asChild className="min-h-11 rounded-lg bg-[#cf002d] hover:bg-[#b60027]"><Link href="/participant/team">Go to Team Page <ArrowRight aria-hidden="true" /></Link></Button>
+        </section>
       </ParticipantLayout>
     );
   }
 
-  if (claimStatusLoading) return <ParticipantLayout><p role="status" className="py-10 text-center">Checking mentor access…</p></ParticipantLayout>;
-  if (claimStatusError || claimStatus?.mentorClaimUnlocked !== true) return <ParticipantLayout><MentorAccessNotice reason={claimStatus?.unlockingStageReason} error={claimStatusError} retry={refetchClaimStatus} /></ParticipantLayout>;
+  if (status.isError || status.data?.mentorClaimUnlocked !== true) {
+    return <ParticipantLayout><MentorAccessNotice reason={status.data?.unlockingStageReason} error={status.isError} retry={status.refetch} /></ParticipantLayout>;
+  }
+
+  const currentClaim = status.data.hasClaim ? status.data.claim : undefined;
+  const swapping = selection?.action === "swap";
+  const selectionMutation = swapping ? swapMutation : claimMutation;
+
+  function selectMentor(nextSelection: MentorSelection, trigger: HTMLButtonElement) {
+    actionTrigger.current = trigger;
+    if (nextSelection.action === "swap") swapMutation.reset();
+    else claimMutation.reset();
+    setSelection(nextSelection);
+  }
+
+  function restoreActionFocus(event: Event) {
+    if (!actionTrigger.current?.isConnected) return;
+    event.preventDefault();
+    actionTrigger.current.focus();
+  }
+
+  function confirmSelection() {
+    if (!selection) return;
+    const { action, mentor } = selection;
+    if (action === "swap") {
+      swapMutation.mutate({ newMentorId: mentor.id }, {
+        onSuccess: () => {
+          toast.success(`Swapped to ${mentor.firstName} ${mentor.lastName}.`);
+          setSelection(null);
+          setChoosingReplacement(false);
+        },
+      });
+    } else {
+      claimMutation.mutate({ mentorId: mentor.id }, {
+        onSuccess: () => {
+          toast.success(`${mentor.firstName} ${mentor.lastName} is now your team’s mentor.`);
+          setSelection(null);
+        },
+      });
+    }
+  }
 
   return (
     <ParticipantLayout>
-      <div className="space-y-6">
-        {/* Header */}
-        <div>
-          <h1 className="text-xl font-bold">Find a Mentor</h1>
-          <p className="text-sm text-muted-foreground">
-            Browse and claim a technical mentor for your team. You get 3 exclusive sessions.
+      <div className="space-y-5 pb-8 sm:space-y-6 sm:pb-10">
+        <header className="space-y-1.5 pt-1 sm:pt-3">
+          <h1 className="text-2xl font-bold tracking-tight sm:text-4xl">{currentClaim ? "Your Mentor" : "Find a Mentor"}</h1>
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+            {currentClaim ? "Book and manage your team’s mentoring sessions." : "Find a mentor with the skills your team needs. Each team can book three sessions."}
           </p>
-        </div>
+        </header>
 
-        {/* Current Claim */}
-        {claimStatus?.hasClaim && claimStatus.claim && (
-          <CurrentClaimCard
-            claim={claimStatus.claim}
-            onManageSessions={() => {
-              // Navigate to sessions page
-              window.location.href = `/participant/mentors/sessions`;
-            }}
-            onSwap={() => setShowSwapDialog(true)}
-            onRelease={() => setShowReleaseDialog(true)}
-            canSwap={claimStatus.canSwap}
-          />
-        )}
-
-        {/* Browse Section */}
-        {!claimStatus?.hasClaim && (
+        {currentClaim ? (
           <>
-            {/* Show browse when unlocked */}
-            {claimStatus?.mentorClaimUnlocked && (
-              <>
-                {/* Filters */}
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <div className="relative flex-1">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      placeholder="Search by name or company..."
-                      className="pl-9"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                  </div>
-                  <Select
-                    value={selectedCapability}
-                    onValueChange={(v) => setSelectedCapability(v as MentorCapability | "all")}
-                  >
-                    <SelectTrigger className="w-full sm:w-[200px]">
-                      <SelectValue placeholder="Filter by capability" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Capabilities</SelectItem>
-                      {CAPABILITY_OPTIONS.map((cap) => (
-                        <SelectItem key={cap} value={cap}>
-                          {MENTOR_CAPABILITY_LABELS[cap]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Mentors List */}
-                {isLoading ? (
-                  <div className="flex justify-center py-12">
-                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                  </div>
-                ) : mentorsData && mentorsData.data.length > 0 ? (
-                  <div className="space-y-4">
-                    {mentorsData.data.map((mentor) => (
-                      <MentorCard
-                        key={mentor.id}
-                        mentor={mentor}
-                        onClaim={() => handleClaimClick(mentor)}
-                        isClaiming={claimMutation.isPending && selectedMentor?.id === mentor.id}
-                        disabled={!!claimStatus?.hasClaim}
-                        disabledReason={claimStatus?.hasClaim ? "You already have a mentor" : undefined}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-center py-12 border rounded-lg border-dashed">
-                    <Briefcase className="mx-auto h-12 w-12 text-muted-foreground/50" />
-                    <p className="mt-4 text-muted-foreground">
-                      {search || selectedCapability !== "all"
-                        ? "No mentors found matching your criteria"
-                        : "No mentors available at the moment"}
-                    </p>
-                  </div>
-                )}
-              </>
-            )}
+            <CurrentClaimCard claim={currentClaim} canSwap={status.data.canSwap && !choosingReplacement} onSwap={() => setChoosingReplacement(true)} onRelease={trigger => { actionTrigger.current = trigger; releaseMutation.reset(); setReleaseOpen(true); }} />
+            {choosingReplacement && status.data.canSwap && <MentorDirectory cohortId={participant.cohortId} currentMentorId={currentClaim.mentorId} onSelect={selectMentor} onCancel={() => { setChoosingReplacement(false); setSelection(null); }} />}
           </>
-        )}
+        ) : <MentorDirectory cohortId={participant.cohortId} onSelect={selectMentor} />}
 
-        {/* Swap Mode Browse */}
-        {claimStatus?.hasClaim && claimStatus.canSwap && showSwapDialog && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold">Select New Mentor</h2>
-              <Button variant="ghost" onClick={() => setShowSwapDialog(false)}>
-                Cancel
-              </Button>
-            </div>
-            {/* Reuse the same mentor list but for swapping */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="Search by name or company..."
-                  className="pl-9"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-            </div>
-            {mentorsLoading ? (
-              <div className="flex justify-center py-8">
-                <Loader2 className="h-6 w-6 animate-spin" />
-              </div>
+        <Dialog open={!!selection} onOpenChange={open => { if (!open && !selectionMutation.isPending) setSelection(null); }}>
+          <DialogContent onCloseAutoFocus={restoreActionFocus} className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl motion-reduce:animate-none">
+            <DialogHeader className="text-left">
+              <DialogTitle>{swapping ? "Swap Mentor" : "Claim Mentor"}</DialogTitle>
+              <DialogDescription>{swapping ? "Switch your team’s mentor to" : "Reserve mentoring sessions for your team with"} <strong>{selection?.mentor.firstName} {selection?.mentor.lastName}</strong>.</DialogDescription>
+            </DialogHeader>
+            {swapping ? (
+              <p className="rounded-xl border bg-muted/50 p-3 text-sm text-sidebar-foreground">Remaining sessions transfer to your new mentor. You can swap mentors once.</p>
             ) : (
-              <div className="space-y-3">
-                {mentorsData?.data
-                  .filter((m) => m.id !== claimStatus.claim?.mentorId && m.isAvailable)
-                  .map((mentor) => (
-                    <div
-                      key={mentor.id}
-                      className="flex items-center justify-between p-4 border rounded-lg"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center">
-                          <span className="text-sm font-medium">
-                            {mentor.firstName[0]}
-                            {mentor.lastName[0]}
-                          </span>
-                        </div>
-                        <div>
-                          <p className="font-medium">
-                            {mentor.firstName} {mentor.lastName}
-                          </p>
-                          <p className="text-sm text-muted-foreground">
-                            {mentor.company || mentor.title}
-                          </p>
-                        </div>
-                      </div>
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setSelectedMentor(mentor);
-                        }}
-                        disabled={swapMutation.isPending}
-                      >
-                        {swapMutation.isPending && selectedMentor?.id === mentor.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          "Swap to"
-                        )}
-                      </Button>
-                    </div>
-                  ))}
+              <div className="space-y-3 rounded-xl border bg-muted/50 p-4 text-sm text-sidebar-foreground">
+                <p>You can book three mentoring sessions through Google Meet. Calendar invites are included.</p>
+                <p>Book your first session within 14 days to keep your reservation.</p>
+                <p>Your team can switch mentors once after completing its first session.</p>
               </div>
             )}
-          </div>
-        )}
-
-        {/* Claim Confirmation Dialog */}
-        <Dialog open={showClaimDialog} onOpenChange={setShowClaimDialog}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Claim Mentor</DialogTitle>
-              <DialogDescription>
-                You&apos;re about to claim{" "}
-                <strong>
-                  {selectedMentor?.firstName} {selectedMentor?.lastName}
-                </strong>{" "}
-                as your team&apos;s mentor.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="py-4 space-y-3">
-              <div className="p-4 bg-muted rounded-lg">
-                <h4 className="font-medium mb-2">What you get:</h4>
-                <ul className="text-sm text-muted-foreground space-y-1">
-                  <li>• 3 exclusive mentoring sessions</li>
-                  <li>• Google Meet video calls with calendar invites</li>
-                  <li>• One-time mentor swap option after session 1</li>
-                </ul>
-              </div>
-              <div className="p-4 border border-yellow-200 bg-yellow-50 rounded-lg">
-                <p className="text-sm text-yellow-800">
-                  <AlertCircle className="h-4 w-4 inline mr-1" />
-                  You must book your first session within 14 days or your claim will expire.
-                </p>
-              </div>
-            </div>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setShowClaimDialog(false)}>
-                Cancel
-              </Button>
-              <Button onClick={handleConfirmClaim} disabled={claimMutation.isPending}>
-                {claimMutation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                )}
-                Confirm Claim
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* Release Confirmation Dialog */}
-        <Dialog open={showReleaseDialog} onOpenChange={setShowReleaseDialog}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Release Mentor</DialogTitle>
-              <DialogDescription>
-                Are you sure you want to release your mentor claim? Any scheduled sessions will be
-                cancelled and you&apos;ll need to claim a new mentor.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setShowReleaseDialog(false)}>
-                Keep Mentor
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={handleRelease}
-                disabled={releaseMutation.isPending}
-              >
-                {releaseMutation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : null}
-                Release Mentor
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* Swap Confirmation Dialog */}
-        <Dialog
-          open={showSwapDialog && !!selectedMentor}
-          onOpenChange={(open) => {
-            if (!open) {
-              setSelectedMentor(null);
-            }
-          }}
-        >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Swap Mentor</DialogTitle>
-              <DialogDescription>
-                You&apos;re about to swap to{" "}
-                <strong>
-                  {selectedMentor?.firstName} {selectedMentor?.lastName}
-                </strong>
-                . This is your one-time swap and cannot be undone.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="py-4">
-              <div className="p-4 border border-yellow-200 bg-yellow-50 rounded-lg">
-                <p className="text-sm text-yellow-800">
-                  <AlertCircle className="h-4 w-4 inline mr-1" />
-                  Your remaining sessions ({3 - (claimStatus?.claim?.sessionCount || 0)}) will
-                  transfer to your new mentor.
-                </p>
-              </div>
-            </div>
+            {selectionMutation.isError && <p role="alert" className="text-sm text-destructive">{selectionMutation.error.message || "Could not save your mentor selection. Please try again."}</p>}
             <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setSelectedMentor(null);
-                }}
-              >
-                Cancel
+              <Button variant="outline" disabled={selectionMutation.isPending} onClick={() => setSelection(null)}>Cancel</Button>
+              <Button participantWrite disabled={selectionMutation.isPending} onClick={confirmSelection}>
+                {selectionMutation.isPending && <Loader2 aria-hidden="true" className="motion-safe:animate-spin" />}
+                {swapping ? "Confirm Swap" : "Confirm Claim"}
               </Button>
-              <Button onClick={handleSwap} disabled={swapMutation.isPending}>
-                {swapMutation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <RefreshCcw className="mr-2 h-4 w-4" />
-                )}
-                Confirm Swap
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={releaseOpen} onOpenChange={open => { if (!releaseMutation.isPending) setReleaseOpen(open); }}>
+          <DialogContent onCloseAutoFocus={restoreActionFocus} className="rounded-2xl motion-reduce:animate-none">
+            <DialogHeader className="text-left">
+              <DialogTitle>Release Mentor</DialogTitle>
+              <DialogDescription>Releasing your mentor cancels any scheduled sessions. Your team can then choose another mentor.</DialogDescription>
+            </DialogHeader>
+            {releaseMutation.isError && <p role="alert" className="text-sm text-destructive">{releaseMutation.error.message || "Could not release your mentor. Please try again."}</p>}
+            <DialogFooter>
+              <Button variant="outline" disabled={releaseMutation.isPending} onClick={() => setReleaseOpen(false)}>Keep Mentor</Button>
+              <Button variant="destructive" disabled={releaseMutation.isPending} onClick={() => releaseMutation.mutate(undefined, {
+                onSuccess: () => { toast.success("Mentor released."); setReleaseOpen(false); setChoosingReplacement(false); },
+              })}>
+                {releaseMutation.isPending && <Loader2 aria-hidden="true" className="motion-safe:animate-spin" />} Release Mentor
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -775,9 +387,5 @@ function MentorBrowseContent() {
 }
 
 export default function MentorsPage() {
-  return (
-    <ProtectedRoute portal="participant">
-      <MentorBrowseContent />
-    </ProtectedRoute>
-  );
+  return <ProtectedRoute portal="participant"><MentorBrowseContent /></ProtectedRoute>;
 }

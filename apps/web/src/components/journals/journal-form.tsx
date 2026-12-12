@@ -2,10 +2,12 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
+import { useAuthStore } from "@/lib/stores/auth-store";
 import { useForm, useFieldArray } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft,
   Loader2,
   Plus,
   Save,
@@ -21,7 +23,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
-  useMyJournalForWeek,
   useCreateJournal,
   useUpdateJournal,
   CreateJournalInput,
@@ -50,7 +51,9 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
   const createJournalMutation = useCreateJournal();
   const updateJournalMutation = useUpdateJournal();
 
+  const readOnly = !!useAuthStore(state => state.user?.impersonation);
   const isEditing = !!existingEntry;
+  const backHref = existingEntry ? `/participant/journals/${existingEntry.id}` : "/participant/journals";
   const isSaving = createJournalMutation.isPending || updateJournalMutation.isPending;
 
   const {
@@ -115,10 +118,11 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
     : 0;
 
   const onSubmit = async (data: FormValues) => {
+    if (readOnly || isSaving || (isEditing && !existingEntry.canEdit)) return;
     setError(null);
 
     const payload: CreateJournalInput = {
-      weekNumber: data.weekNumber,
+      weekNumber: isEditing ? existingEntry.weekNumber : data.weekNumber,
       title: data.title || undefined,
       content: data.content,
       highlights: data.highlights
@@ -141,29 +145,18 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
       }
       queryClient.invalidateQueries({ queryKey: ["journals"] });
       router.push("/participant/journals");
-    } catch (err: any) {
-      setError(err.response?.data?.message || err.message || "Failed to save journal entry");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save journal entry");
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={() => router.back()}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-2xl font-bold">
-            {isEditing ? "Edit Journal Entry" : "New Journal Entry"}
-          </h1>
-          <p className="text-muted-foreground">
-            {isEditing
-              ? `Editing Week ${existingEntry.weekNumber} entry`
-              : "Record your team's weekly progress"}
-          </p>
-        </div>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-4 pb-6 sm:space-y-5">
+      <ParticipantBackLink href={backHref}>{isEditing ? "Back to entry" : "Back to journals"}</ParticipantBackLink>
+      <ParticipantPageHeader
+        title={isEditing ? "Edit journal entry" : "New journal entry"}
+        description={isEditing ? `Week ${existingEntry.weekNumber}` : "Record your team’s weekly progress."}
+      />
 
       {/* Edit time warning */}
       {isEditing && existingEntry.canEdit && (
@@ -190,13 +183,14 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
         </Alert>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+      <form onSubmit={handleSubmit(onSubmit)}>
+        <fieldset disabled={readOnly || isSaving || (isEditing && !existingEntry.canEdit)} className="min-w-0 space-y-4">
         {/* Basic Info */}
         <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Entry Details</CardTitle>
+          <CardHeader className="p-4 pb-2 sm:px-5">
+            <CardTitle className="text-lg">Entry details</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-4 p-4 pt-2 sm:px-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="weekNumber">Week Number</Label>
@@ -204,7 +198,9 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
                   id="weekNumber"
                   type="number"
                   min={1}
-                  {...register("weekNumber", { required: true, min: 1 })}
+                  step={1}
+                  required
+                  {...register("weekNumber", { required: true, min: 1, valueAsNumber: true })}
                   disabled={isEditing}
                 />
               </div>
@@ -224,6 +220,7 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
                 <span className="text-xs text-muted-foreground">{wordCount} words</span>
               </div>
               <Textarea
+                required
                 id="content"
                 placeholder="Describe what your team accomplished this week, key decisions made, and overall progress..."
                 rows={8}
@@ -238,19 +235,20 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
 
         {/* Highlights */}
         <Card>
-          <CardHeader>
+          <CardHeader className="p-4 pb-2 sm:px-5">
             <CardTitle className="text-lg flex items-center gap-2">
               <Lightbulb className="h-5 w-5 text-amber-500" />
               Highlights
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-3 p-4 pt-2 sm:px-5">
             <p className="text-sm text-muted-foreground">
               What were the key wins or achievements this week?
             </p>
             {highlightFields.map((field, index) => (
               <div key={field.id} className="flex gap-2">
                 <Input
+                  aria-label={`Highlight ${index + 1}`}
                   placeholder="e.g., Completed the MVP prototype"
                   {...register(`highlights.${index}.value`)}
                 />
@@ -259,6 +257,7 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label={`Remove highlight ${index + 1}`}
                     onClick={() => removeHighlight(index)}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -280,19 +279,20 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
 
         {/* Challenges */}
         <Card>
-          <CardHeader>
+          <CardHeader className="p-4 pb-2 sm:px-5">
             <CardTitle className="text-lg flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-orange-500" />
               Challenges
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-3 p-4 pt-2 sm:px-5">
             <p className="text-sm text-muted-foreground">
               What obstacles or difficulties did you face?
             </p>
             {challengeFields.map((field, index) => (
               <div key={field.id} className="flex gap-2">
                 <Input
+                  aria-label={`Challenge ${index + 1}`}
                   placeholder="e.g., Integration issues with the API"
                   {...register(`challenges.${index}.value`)}
                 />
@@ -301,6 +301,7 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label={`Remove challenge ${index + 1}`}
                     onClick={() => removeChallenge(index)}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -322,19 +323,20 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
 
         {/* Next Week Goals */}
         <Card>
-          <CardHeader>
+          <CardHeader className="p-4 pb-2 sm:px-5">
             <CardTitle className="text-lg flex items-center gap-2">
               <Target className="h-5 w-5 text-blue-500" />
               Next Week Goals
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-3 p-4 pt-2 sm:px-5">
             <p className="text-sm text-muted-foreground">
               What do you plan to accomplish next week?
             </p>
             {goalFields.map((field, index) => (
               <div key={field.id} className="flex gap-2">
                 <Input
+                  aria-label={`Goal ${index + 1}`}
                   placeholder="e.g., Complete user testing with 10 participants"
                   {...register(`nextWeekGoals.${index}.value`)}
                 />
@@ -343,6 +345,7 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label={`Remove goal ${index + 1}`}
                     onClick={() => removeGoal(index)}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -363,22 +366,21 @@ export function JournalForm({ weekNumber, existingEntry }: JournalFormProps) {
         </Card>
 
         {/* Submit */}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={() => router.back()}>
-            Cancel
-          </Button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" asChild><Link href={backHref}>Cancel</Link></Button>
           <Button
             type="submit"
             disabled={isSaving || (isEditing && !existingEntry.canEdit)}
           >
             {isSaving ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
             ) : (
               <Save className="mr-2 h-4 w-4" />
             )}
             {isEditing ? "Update Entry" : "Publish Entry"}
           </Button>
         </div>
+        </fieldset>
       </form>
     </div>
   );

@@ -133,7 +133,7 @@ test('an empty proposal queue explains how to start the evaluation and shows the
   await page.getByRole('button', { name: 'Queue eligible submissions' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Evaluate outstanding proposals' }).click();
   await expect(page.getByRole('tab', { name: 'Jobs (1)' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('cell', { name: 'Ready Team' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Ready Team', exact: true })).toBeVisible();
 });
 
 test('warmup results show the new quality score and preserve earlier pass decisions', async ({ page, context }) => {

@@ -201,7 +201,7 @@ function EditMentorContent({ id }: { id: string }) {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Edit Mentor</h1>
+            <h1 className="staff-page-title">Edit Mentor</h1>
             <p className="text-muted-foreground">
               Update {mentor.firstName} {mentor.lastName}&apos;s profile
             </p>

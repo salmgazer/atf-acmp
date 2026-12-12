@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import Image from "next/image";
 import { FormState, createInitialFormState } from "./types";
 import { StepIndicator } from "./components/step-indicator";
@@ -13,10 +13,10 @@ import { ThemeToggle } from "./components/theme-toggle";
 import { getSubmissionErrors } from "./submission-errors";
 
 const STEPS = [
-  { id: 1, name: "Organisation", description: "Your details" },
-  { id: 2, name: "Opportunity", description: "The problem" },
-  { id: 3, name: "Fit Questions", description: "Quick assessment" },
-  { id: 4, name: "Review", description: "Check & submit" },
+  { id: 1, name: "Organisation" },
+  { id: 2, name: "Opportunity" },
+  { id: 3, name: "Fit Questions" },
+  { id: 4, name: "Review" },
 ];
 
 export default function OnboardPartnerPage() {
@@ -25,6 +25,16 @@ export default function OnboardPartnerPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitErrors, setSubmitErrors] = useState<string[]>([]);
   const [isSubmitted, setIsSubmitted] = useState(false);
+
+  const contentRef = useRef<HTMLElement>(null);
+  const previousStep = useRef(currentStep);
+
+  useEffect(() => {
+    if (previousStep.current === currentStep && !isSubmitted) return;
+    previousStep.current = currentStep;
+    window.scrollTo(0, 0);
+    contentRef.current?.focus({ preventScroll: true });
+  }, [currentStep, isSubmitted]);
 
   const updateOrg = useCallback((updates: Partial<FormState["org"]>) => {
     setFormState((prev) => ({
@@ -150,17 +160,16 @@ export default function OnboardPartnerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="border-b border-border bg-card sticky top-0 z-20">
-        <div className="mx-auto max-w-4xl px-4 py-4">
-          <div className="flex items-center justify-between">
+    <div className="flex min-h-dvh flex-col bg-background">
+      <header className="sticky top-0 z-20 border-b bg-card">
+        <div className="mx-auto max-w-4xl px-4 sm:px-6">
+          <div className="flex items-center justify-between gap-3 py-3">
             <Image
               src="/logos/full/Full-color-logo.png"
               alt="African Technology Forum"
               width={180}
               height={48}
-              className="h-10 w-auto dark:hidden"
+              className="h-9 w-auto dark:hidden"
               priority
             />
             <Image
@@ -168,23 +177,18 @@ export default function OnboardPartnerPage() {
               alt="African Technology Forum"
               width={180}
               height={48}
-              className="h-10 w-auto hidden dark:block"
+              className="hidden h-9 w-auto dark:block"
               priority
             />
             <ThemeToggle />
           </div>
+          <div className="border-t py-2.5">
+            <StepIndicator steps={STEPS} currentStep={currentStep} onStepClick={goToStep} />
+          </div>
         </div>
       </header>
 
-      {/* Progress Steps - also sticky, positioned below header */}
-      <div className="border-b border-border bg-card sticky top-[73px] z-10">
-        <div className="mx-auto max-w-4xl px-4 py-3">
-          <StepIndicator steps={STEPS} currentStep={currentStep} onStepClick={goToStep} />
-        </div>
-      </div>
-
-      {/* Form Content */}
-      <main className="mx-auto max-w-4xl px-4 py-8">
+      <main ref={contentRef} tabIndex={-1} className="mx-auto w-full max-w-4xl px-4 py-6 outline-none sm:px-6 sm:py-8">
         {currentStep === 1 && (
           <PartnerStep
             org={formState.org}

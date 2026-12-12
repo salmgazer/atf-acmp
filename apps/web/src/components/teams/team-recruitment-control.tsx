@@ -14,7 +14,7 @@ export function TeamRecruitmentControl({ team, isLead }: { team: Team; isLead: b
   const change = async (recruitmentOpen: boolean) => {
     try { await update.mutateAsync({ id: team.id, recruitmentOpen }); setConfirmClose(false); } catch { /* Retain the controls and show the server error below. */ }
   };
-  return <section aria-label="Team recruitment" className="space-y-3 rounded-xl border bg-card p-4">
+  return <section aria-label="Team recruitment" className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Team recruitment</h2><Badge variant={open ? "secondary" : "outline"}>{open ? "Open to new members" : "Team complete"}</Badge></div>
     <p className="text-sm text-muted-foreground">{open ? "If your roster is ready, mark your team complete to stop new join requests and automatic backfill suggestions." : "Your team is closed to new join requests and automatic backfills. Your lead can reopen recruitment whenever you need another member."}</p>
     {pending > 0 && <p className="text-sm">{pending} join request{pending === 1 ? " is" : "s are"} pending. Marking the team complete will remove these requests so the applicants can find another team.</p>}

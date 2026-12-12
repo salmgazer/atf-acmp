@@ -1,5 +1,6 @@
 "use client";
 import { useAuthStore } from "@/lib/stores/auth-store";
+import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
 import { StageCountdown } from "./stage-countdown";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -72,9 +73,17 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
       if (kind === "brief") toast.success(final ? "Brief submitted for ATF review" : "Brief draft saved");
     } catch (error) { setErrors([error instanceof Error ? error.message : "Could not save. Please retry."]); }
   }
-  return <div className="space-y-6"><Link href="/participant/submissions" className="text-sm underline">Back to the six steps</Link><div><h1 className="text-2xl font-bold">{kind === "brief" ? "Your team's problem brief" : kind === "proposal" ? "Team proposal" : "Final MVP submission"}</h1><p className="mt-2 text-muted-foreground">{kind === "brief" ? "Describe the problem, not the solution. ATF must approve it before you submit a proposal. Team and member details are taken from your team profile." : kind === "proposal" ? `For your assigned brief: ${team.briefTitle || "No brief assigned"}. Team details are taken from your profile.` : "Submit your MVP video, slides and supporting documents."}</p><StageCountdown timing={kind === "brief" ? step?.timing : stage.data?.teamTiming} deadline={deadline} /></div>
+  return <div className="mx-auto max-w-4xl space-y-5 pb-6">
+    <ParticipantBackLink href={kind === "brief" ? "/participant/briefs" : "/participant/submissions"}>{kind === "brief" ? "Back to briefs" : "Back to submissions"}</ParticipantBackLink>
+    <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+      <ParticipantPageHeader
+        title={kind === "brief" ? "Your team's problem brief" : kind === "proposal" ? "Team proposal" : "Final MVP submission"}
+        description={kind === "brief" ? "Describe the problem your team wants to solve. ATF reviews your brief before your team can submit a proposal." : kind === "proposal" ? `Assigned brief: ${team.briefTitle || "No brief assigned"}` : "Upload your MVP video, slides, and supporting documents."}
+      />
+      <p className="text-sm text-muted-foreground">Team: <span className="font-semibold text-foreground">{team.name}</span></p>
+      <StageCountdown timing={kind === "brief" ? step?.timing : stage.data?.teamTiming} deadline={deadline} completed={step?.completed} locked={step?.status === "awaiting_review" || notYetOpen} />
+    </div>
     {forNewBrief && <p className="rounded-lg border p-4 text-sm">Your assigned brief has changed. Review and revise these materials for the new brief; previous versions will be preserved.</p>}
-    <p className="text-sm text-muted-foreground">Team: {team.name}</p>
     {current?.status && <p className="rounded-lg bg-muted p-3 text-sm">Status: {current.status.replace(/_/g, " ")}</p>}
     {kind === "brief" && own.data?.reviewFeedback && <p className="rounded-lg border p-4">ATF feedback: {own.data.reviewFeedback}</p>}
     {proposalDecision?.status === "approved" && proposalDecision.approvalNotes && <p className="rounded-lg border p-4">{proposalDecision.approvalNotes}</p>}

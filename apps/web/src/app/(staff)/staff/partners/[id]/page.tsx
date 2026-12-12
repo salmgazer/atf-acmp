@@ -169,7 +169,7 @@ function PartnerDetailContent({ id }: { id: string }) {
               )}
               <div>
                 <div className="flex items-center gap-3">
-                  <h1 className="text-2xl font-bold tracking-tight">{organization.name}</h1>
+                  <h1 className="staff-page-title">{organization.name}</h1>
                   <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium ${config.bgClass} ${config.textClass}`}>
                     <StatusIcon className="h-4 w-4" />
                     {config.label}

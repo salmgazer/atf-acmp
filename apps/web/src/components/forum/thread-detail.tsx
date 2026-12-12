@@ -71,7 +71,7 @@ export function ThreadDetail({
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-muted-foreground" />
       </div>
     );
   }
@@ -146,8 +146,8 @@ export function ThreadDetail({
       </div>
 
       {/* Thread Header */}
-      <div className="rounded-lg border bg-card">
-        <div className="p-6">
+      <div className="rounded-2xl border bg-card">
+        <div className="p-4 sm:p-6">
           <div className="flex items-start gap-4">
             <AuthorAvatar
               name={thread.authorName}
@@ -169,8 +169,8 @@ export function ThreadDetail({
                   </Badge>
                 )}
               </div>
-              <h1 className="mt-2 text-xl font-bold">{thread.title}</h1>
-              <div className="flex items-center gap-2 mt-2 text-sm text-muted-foreground">
+              <h1 className="mt-2 text-2xl font-bold tracking-tight [overflow-wrap:anywhere]">{thread.title}</h1>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                 <span className="font-medium">{thread.authorName}</span>
                 <AuthorBadge authorType={thread.authorType} />
                 <span>•</span>
@@ -180,7 +180,7 @@ export function ThreadDetail({
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-4 text-sm text-muted-foreground">
+            <div className="hidden shrink-0 items-center gap-3 text-sm text-muted-foreground sm:flex">
               <div className="flex items-center gap-1">
                 <MessageCircle className="h-4 w-4" />
                 {thread.replyCount}
@@ -193,7 +193,7 @@ export function ThreadDetail({
           </div>
 
           {/* Thread Content */}
-          <div className="mt-6 prose prose-sm max-w-none">
+          <div className="prose prose-sm mt-4 max-w-none [overflow-wrap:anywhere] dark:prose-invert">
             <SafeHtml html={thread.content} />
           </div>
         </div>
@@ -228,7 +228,7 @@ export function ThreadDetail({
 
       {/* Reply Form */}
       {canWrite && !thread.isLocked && (
-        <div className="rounded-lg border bg-card p-4">
+        <div className="rounded-2xl border bg-card p-4">
           {replyingTo && (
             <div className="mb-3 p-2 rounded bg-muted flex items-center justify-between">
               <span className="text-sm text-muted-foreground">
@@ -255,7 +255,7 @@ export function ThreadDetail({
               disabled={!replyContent.trim() || createReply.isPending}
             >
               {createReply.isPending ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 mr-2 motion-safe:animate-spin" />
               ) : (
                 <Send className="h-4 w-4 mr-2" />
               )}
@@ -302,7 +302,7 @@ function ReplyCard({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card p-4",
+        "rounded-2xl border bg-card p-4",
         reply.isSolution && "border-green-500 bg-green-50 dark:bg-green-950/20",
         reply.parentReplyId && "ml-8 border-l-4"
       )}

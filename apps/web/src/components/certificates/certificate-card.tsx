@@ -1,5 +1,6 @@
 "use client";
 
+import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { Award, Trophy, Star, Medal, Download, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,8 @@ interface CertificateCardProps {
   certificate: Certificate;
   onDownload?: () => void;
   showActions?: boolean;
+  downloading?: boolean;
+  downloadDisabled?: boolean;
   className?: string;
 }
 
@@ -17,35 +20,30 @@ const tierConfig: Record<CertificateTier, {
   icon: typeof Trophy;
   bgClass: string;
   textClass: string;
-  borderClass: string;
 }> = {
   winner: {
     label: "Winner",
     icon: Trophy,
     bgClass: "bg-gradient-to-br from-yellow-50 to-amber-100 dark:from-yellow-950/30 dark:to-amber-900/30",
     textClass: "text-yellow-700 dark:text-yellow-400",
-    borderClass: "border-yellow-300 dark:border-yellow-700",
   },
   excellence: {
     label: "Excellence",
     icon: Star,
     bgClass: "bg-gradient-to-br from-purple-50 to-indigo-100 dark:from-purple-950/30 dark:to-indigo-900/30",
     textClass: "text-purple-700 dark:text-purple-400",
-    borderClass: "border-purple-300 dark:border-purple-700",
   },
   completion: {
     label: "Completion",
     icon: Medal,
     bgClass: "bg-gradient-to-br from-blue-50 to-cyan-100 dark:from-blue-950/30 dark:to-cyan-900/30",
     textClass: "text-blue-700 dark:text-blue-400",
-    borderClass: "border-blue-300 dark:border-blue-700",
   },
   participation: {
     label: "Participation",
     icon: Award,
     bgClass: "bg-gradient-to-br from-gray-50 to-slate-100 dark:from-gray-900/30 dark:to-slate-800/30",
     textClass: "text-gray-700 dark:text-gray-400",
-    borderClass: "border-gray-300 dark:border-gray-600",
   },
 };
 
@@ -53,6 +51,8 @@ export function CertificateCard({
   certificate,
   onDownload,
   showActions = true,
+  downloading = false,
+  downloadDisabled = false,
   className,
 }: CertificateCardProps) {
   const config = tierConfig[certificate.tier];
@@ -61,9 +61,7 @@ export function CertificateCard({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-lg border-2 p-6",
-        config.bgClass,
-        config.borderClass,
+        "relative overflow-hidden rounded-2xl border bg-card p-4 shadow-sm sm:p-5",
         className
       )}
     >
@@ -74,16 +72,16 @@ export function CertificateCard({
 
       <div className="relative">
         {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
-            <div className={cn("rounded-full p-2", config.bgClass)}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className={cn("shrink-0 rounded-xl p-2", config.bgClass)}>
               <Icon className={cn("h-6 w-6", config.textClass)} />
             </div>
             <div>
               <p className={cn("text-sm font-medium", config.textClass)}>
                 {config.label} Certificate
               </p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {certificate.certificateId}
               </p>
             </div>
@@ -120,15 +118,16 @@ export function CertificateCard({
 
         {/* Actions */}
         {showActions && (
-          <div className="mt-4 flex items-center gap-2">
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4">
             <Button
               size="sm"
               variant="outline"
               onClick={onDownload}
+              disabled={downloadDisabled}
               className="flex-1"
             >
               <Download className="mr-2 h-4 w-4" />
-              Download
+              {downloading ? "Downloading…" : "Download PDF"}
             </Button>
             {certificate.verificationUrl && (
               <Button
@@ -141,7 +140,7 @@ export function CertificateCard({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <ExternalLink className="h-4 w-4" />
+                  <ExternalLink aria-hidden className="h-4 w-4" /> Verify
                 </a>
               </Button>
             )}
@@ -151,7 +150,7 @@ export function CertificateCard({
         {/* Generated date */}
         {certificate.generatedAt && (
           <p className="mt-3 text-xs text-muted-foreground">
-            Issued on {new Date(certificate.generatedAt).toLocaleDateString()}
+            Issued on <time dateTime={certificate.generatedAt}>{format(new Date(certificate.generatedAt), "d MMM yyyy")}</time>
           </p>
         )}
       </div>

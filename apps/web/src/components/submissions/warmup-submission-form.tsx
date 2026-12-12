@@ -1,5 +1,6 @@
 "use client";
 import { useAuthStore } from "@/lib/stores/auth-store";
+import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
 import { StageCountdown } from "./stage-countdown";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -30,7 +31,13 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   const notOpen = !!stage.data.startDate && Date.parse(stage.data.startDate) > Date.now();
   const readOnly = !!view || !workflow.data?.canEdit || submitted || closed || notOpen || !stage.data.requirements.exerciseUrl;
   const busy = save.isPending || submit.isPending;
-  return <div className="space-y-6"><Link href="/participant/submissions" className="text-sm underline">Back to programme steps</Link><header className="space-y-2"><h1 className="text-2xl font-bold">Team warmup</h1><p>Build and deploy the ATF to-do-list challenge as a web application.</p><StageCountdown timing={stage.data.teamTiming} deadline={stage.data.deadline} /></header><section className="space-y-3 rounded-xl border p-5">{stage.data.requirements.exerciseUrl ? <a href={stage.data.requirements.exerciseUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">Open the ATF warmup exercise</a> : <p role="status">ATF will share the exercise link here. Submissions open once it is configured.</p>}{stage.data.instructions && <p className="whitespace-pre-wrap text-sm">{stage.data.instructions}</p>}<p className="text-sm text-muted-foreground">Submit a publicly accessible HTTPS deployment and a public GitHub repository containing its code. The warmup repository can differ from your final MVP repository. AI reviews your deployed application and repository.</p><p className="text-sm text-muted-foreground">To pass, deploy a to-do app that lets users add and complete tasks. The quality score also includes task deletion, persistence, and usability.</p></section>{sameBrief && current?.status && <p role="status">Status: {current.status.replace(/_/g, " ")}{["submitted", "late"].includes(current.status) ? " — awaiting AI evaluation. You can leave this page and return later." : ""}</p>}{result ? (
+  return <div className="mx-auto max-w-4xl space-y-5 pb-6">
+    <ParticipantBackLink href="/participant/submissions">Back to submissions</ParticipantBackLink>
+    <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+      <ParticipantPageHeader title="Team warmup" description="Build and deploy the ATF to-do-list challenge as a web application." />
+      <StageCountdown timing={stage.data.teamTiming} deadline={stage.data.deadline} completed={step?.completed} />
+    </div>
+    <section className="space-y-3 rounded-xl border p-5">{stage.data.requirements.exerciseUrl ? <a href={stage.data.requirements.exerciseUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">Open the ATF warmup exercise</a> : <p role="status">ATF will share the exercise link here. Submissions open once it is configured.</p>}{stage.data.instructions && <p className="whitespace-pre-wrap text-sm">{stage.data.instructions}</p>}<p className="text-sm text-muted-foreground">Submit a publicly accessible HTTPS deployment and a public GitHub repository containing its code. The warmup repository can differ from your final MVP repository. AI reviews your deployed application and repository.</p><p className="text-sm text-muted-foreground">To pass, deploy a to-do app that lets users add and complete tasks. The quality score also includes task deletion, persistence, and usability.</p></section>{sameBrief && current?.status && <p role="status">Status: {current.status.replace(/_/g, " ")}{["submitted", "late"].includes(current.status) ? " — awaiting AI evaluation. You can leave this page and return later." : ""}</p>}{result ? (
     <section className="space-y-2 rounded-lg bg-muted p-4" aria-label="Warmup evaluation">
       <p className="font-medium">{result.passed ? "Passed" : "Needs changes"}</p>
       {result.qualityScore != null && <p>Quality score {Math.round(result.qualityScore)}%</p>}

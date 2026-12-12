@@ -24,7 +24,7 @@ function StagesContent({ cohortId }: { cohortId: string }) {
             </Button>
           </Link>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Stages</h1>
+            <h1 className="staff-page-title">Stages</h1>
             <p className="text-muted-foreground">
               Configure submission stages and deadlines for this cohort
             </p>

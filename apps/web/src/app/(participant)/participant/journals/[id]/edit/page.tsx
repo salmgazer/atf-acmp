@@ -5,28 +5,24 @@ import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { JournalForm } from "@/components/journals";
 import { useJournal } from "@/lib/api/hooks/use-journals";
-import { Loader2 } from "lucide-react";
+import { BookOpen } from "lucide-react";
+import { ParticipantBackLink, ParticipantPageState } from "@/components/participants/participant-page";
 
 interface PageProps {
   params: Promise<{ id: string }>;
 }
 
 function EditJournalContent({ id }: { id: string }) {
-  const { data: entry, isLoading } = useJournal(id);
-
-  if (isLoading) {
-    return (
-      <ParticipantLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </ParticipantLayout>
-    );
-  }
+  const { data: entry, isLoading, isError, refetch } = useJournal(id);
 
   return (
     <ParticipantLayout>
-      <JournalForm existingEntry={entry || undefined} />
+      {isLoading ? <ParticipantPageState loading title="Loading journal entry…" />
+        : isError || !entry ? <div className="space-y-3">
+          <ParticipantBackLink href="/participant/journals">Back to journals</ParticipantBackLink>
+          <ParticipantPageState icon={BookOpen} title="Could not open this entry" retry={() => void refetch()} />
+        </div>
+        : <JournalForm existingEntry={entry} />}
     </ParticipantLayout>
   );
 }

@@ -35,7 +35,7 @@ export interface Participant extends ParticipantLearningProfile {
   status: ParticipantStatus;
   cohortId: string;
   group?: string | null;
-  cohort?: { countries: string[]; deadlines?: CohortDeadlines };
+  cohort?: { name?: string; countries: string[]; deadlines?: CohortDeadlines };
   createdAt: string;
   updatedAt: string;
   preference?: ParticipantPreference;

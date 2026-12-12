@@ -68,6 +68,10 @@ test('the assigned brief remains pinned outside search and sector filters', asyn
   await page.getByRole('combobox').click();
   await page.getByRole('option', { name: 'Agriculture', exact: true }).click();
   await expect(assigned.getByRole('heading', { name: title })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await expect(page.getByRole('searchbox', { name: 'Search briefs', exact: true })).toHaveValue('');
+  await expect(page.getByRole('combobox', { name: 'Filter by sector', exact: true })).toContainText('All sectors');
+  await expect(page.getByRole('heading', { name: 'Another available problem', exact: true })).toBeVisible();
 });
 
 test('an approved private team brief appears even though it is absent from the ranking catalogue', async ({ page, context }) => {
@@ -102,6 +106,24 @@ test('participants without an assignment retain the normal catalogue and ranking
   await expect(page.getByRole('heading', { name: 'Another available problem' })).toBeVisible();
   await expect(page.getByRole('region', { name: "Your team's assigned brief" })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Rank Briefs', exact: true })).toBeVisible();
+});
+
+test('catalogue previews open by keyboard and restore focus to the brief', async ({ page, context }) => {
+  const state = await setup(page, context);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/participant/briefs');
+  const preview = page.getByRole('button', { name: 'Preview Another available problem', exact: true });
+  await preview.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Another available problem', exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Another available problem', exact: true })).toBeFocused();
+  await expect(dialog.getByText('The full problem statement.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'View full brief' })).toHaveAttribute('href', '/participant/briefs/other-brief');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(preview).toBeFocused();
+  expect(state.writes).toEqual([]);
 });
 
 

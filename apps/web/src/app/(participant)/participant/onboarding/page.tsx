@@ -102,7 +102,7 @@ function OnboardingContent() {
     if (!participant || retrySeconds) return;
     try { await password.mutateAsync({ currentPassword: participant.participantId, newPassword: values.newPassword }); await refetch(); setStep(2); } catch (failure) { if (!captureRateLimit(failure)) toast.error(failure instanceof Error ? failure.message : "Could not change your password. Please try again."); }
   };
-  if (isLoading || (!draft && !isError)) return <div className="flex min-h-screen items-center justify-center"><Loader2 aria-label="Loading profile" className="h-8 w-8 animate-spin" /></div>;
+  if (isLoading || (!draft && !isError)) return <div className="flex min-h-screen items-center justify-center"><Loader2 aria-label="Loading profile" className="h-8 w-8 motion-safe:animate-spin" /></div>;
   if (!participant || !draft) return <div className="mx-auto max-w-lg space-y-3 p-8"><p role="alert">Could not load your profile.</p><RateLimitNotice seconds={retrySeconds} /><Button disabled={retrySeconds > 0} onClick={() => refetch()}>Try again</Button></div>;
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => { setDraft(current => current ? { ...current, [key]: value } : current); setError(null); };
   const updateProfile = (key: keyof Draft["profile"], value: string) => { setDraft(current => current ? { ...current, profile: { ...current.profile, [key]: value } } : current); setError(null); };
@@ -123,10 +123,22 @@ function OnboardingContent() {
   if (draft.profile.country && !countries.includes(draft.profile.country)) countries.unshift(draft.profile.country);
   const activeVerticals = verticals?.filter(vertical => vertical.isActive) || [];
   const yesNo = [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }];
-  return <div className="min-h-screen bg-background"><header className="border-b px-4 py-4"><div className="flex items-center justify-center gap-3"><img src="/logos/image_only/Brand-Mark_Red.png" alt="ATF" className="h-8 w-8" /><h1 className="text-lg font-semibold">Complete Your Profile</h1></div></header>
-    <main className="mx-auto max-w-2xl space-y-7 px-4 py-8"><nav aria-label="Onboarding progress"><ol className="grid grid-cols-6 gap-2">{steps.map((title, index) => <li key={title} aria-current={step === index + 1 ? "step" : undefined} className={cn("border-t-4 pt-2 text-xs text-muted-foreground", step >= index + 1 && "border-primary", step === index + 1 && "font-semibold text-foreground")}><span className="block">{index + 1}</span><span className="hidden sm:block">{title}</span></li>)}</ol><p className="mt-3 text-sm text-muted-foreground">Step {step} of 6 · {steps[step - 1]}</p></nav>
+  return <div className="min-h-dvh bg-muted/25"><header className="border-b bg-card px-4 py-4"><div className="flex items-center justify-center gap-3"><img src="/logos/image_only/Brand-Mark_Red.png" alt="ATF" className="h-8 w-8" /><h1 className="text-lg font-semibold">Complete Your Profile</h1></div></header>
+    <main className="mx-auto max-w-2xl space-y-4 px-4 py-6 sm:space-y-5 sm:py-8">
+      <nav aria-label="Onboarding progress" className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+        <p className="text-sm font-semibold">Step {step} of {steps.length} · {steps[step - 1]}</p>
+        <ol className="grid grid-cols-6 gap-1.5 sm:gap-2">
+          {steps.map((title, index) => (
+            <li key={title} aria-label={title} aria-current={step === index + 1 ? "step" : undefined} className="space-y-1.5">
+              <span aria-hidden className={cn("block h-1.5 rounded-full", step > index + 1 ? "bg-emerald-600" : step === index + 1 ? "bg-primary" : "bg-muted")} />
+              <span className="hidden text-xs text-muted-foreground sm:block">{title}</span>
+            </li>
+          ))}
+        </ol>
+      </nav>
+      <div className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
       <RateLimitNotice seconds={retrySeconds} />
-      {step === 1 ? <PasswordResetStep onSubmit={changePassword} isSubmitting={password.isPending} retrySeconds={retrySeconds} /> : <form onSubmit={next} className="space-y-6">
+      {step === 1 ? <PasswordResetStep onSubmit={changePassword} isSubmitting={password.isPending} retrySeconds={retrySeconds} /> : <form onSubmit={next} className="space-y-5">
       {step === 2 && <><div><h2 className="text-xl font-bold">Personal Information</h2><p className="mt-1 text-sm text-muted-foreground">We have prefilled the details supplied by ATF. Confirm your details before continuing. Contact staff to correct names, education, gender or contact details.</p></div>
         <dl className="grid gap-3 rounded-lg border bg-muted/30 p-4 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">Participant ID</dt><dd>{participant.participantId}</dd></div><div><dt className="text-muted-foreground">LMS email</dt><dd className="break-all">{participant.lmsEmail || participant.email}</dd></div><div><dt className="text-muted-foreground">Group</dt><dd>{participant.group || "Not assigned"}</dd></div></dl>
         <div className="grid gap-4 sm:grid-cols-2">{profileFields.map(([field, title, length]) => <div key={field} className="space-y-2"><Label htmlFor={field}>{title}{field === "firstName" || field === "lastName" ? " *" : ""}</Label><Input id={field} readOnly={isParticipantReadOnlyField(field)} type={field === "phoneNumber" || field === "whatsappNumber" ? "tel" : "text"} value={draft.profile[field]} maxLength={length} required={field === "firstName" || field === "lastName"} onChange={event => updateProfile(field, event.target.value)} /></div>)}<div className="space-y-2"><Label htmlFor="country">Country of residence *</Label><select id="country" className={selectClass} value={draft.profile.country} required onChange={event => updateProfile("country", event.target.value)}><option value="">Choose your country</option>{countries.map(country => <option key={country}>{country}</option>)}</select></div></div>
@@ -146,8 +158,9 @@ function OnboardingContent() {
       {step === 5 && <><div><h2 className="text-xl font-bold">Team Preferences</h2><p className="mt-1 text-sm text-muted-foreground">These answers help us suggest teams that suit you.</p></div><Choices title="Preferred team role" value={draft.preferredRole} options={MATCHING_ROLE_OPTIONS} onChange={value => update("preferredRole", value as Draft["preferredRole"])} /><Choices title="Team status" value={draft.teamStatus} options={MATCHING_TEAM_STATUS_OPTIONS} onChange={value => update("teamStatus", value as Draft["teamStatus"])} description="Tell us your current situation. This answer does not register or create a team." /><Choices title="Open to a cross-country team?" value={draft.crossCountry} options={yesNo} onChange={value => update("crossCountry", value as Draft["crossCountry"])} /><p className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">{PARTICIPANT_PROFILE_VISIBILITY_NOTICE}</p></>}
       {step === 6 && <><div><h2 className="text-xl font-bold">Review Your Profile</h2><p className="mt-1 text-sm text-muted-foreground">Completing setup confirms the details below.</p></div><dl className="grid gap-4 rounded-lg border p-5 text-sm sm:grid-cols-2">{[...profileFields.map(([field, title]) => [title, draft.profile[field]]), ["Country", draft.profile.country], ...skillsFields.map(([field, title]) => [title, draft.profile[field]]), ["GitHub username", draft.profile.githubAccountStatus === "has_account" ? draft.profile.githubUsername : "No account yet"], ["Preferred language", draft.builderProfile.preferredLanguage === "Other" ? draft.builderProfile.otherLanguage : draft.builderProfile.preferredLanguage], ["Language proficiency", draft.builderProfile.languageProficiency], ["Development experience", draft.builderProfile.developmentExperience ? "Yes" : "No"], ["Testing experience", draft.builderProfile.testingExperience ? "Yes" : "No"], ["Deployment experience", draft.builderProfile.deploymentExperience ? "Yes" : "No"], ["Preferred team role", matchingOptionLabel(MATCHING_ROLE_OPTIONS, draft.preferredRole)], ["First-choice sector", matchingOptionLabel(MATCHING_SECTOR_OPTIONS, draft.firstChoiceSector)], ["Backup sector", matchingOptionLabel(MATCHING_SECTOR_OPTIONS, draft.backupSector)], ["Team status", matchingOptionLabel(MATCHING_TEAM_STATUS_OPTIONS, draft.teamStatus)], ["Cross-country team", draft.crossCountry === "yes" ? "Yes" : "No"]].map(([title, value]) => <div key={title}><dt className="text-muted-foreground">{title}</dt><dd className="break-words font-medium">{value || "Not provided"}</dd></div>)}</dl><LearningRecord participant={participant} /></>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <div className="flex gap-3">{step > 2 && <Button type="button" variant="outline" onClick={back} disabled={complete.isPending}><ArrowLeft className="mr-2 h-4 w-4" />Back</Button>}{step === 6 ? <Button type="button" className="flex-1" onClick={submit} disabled={complete.isPending || retrySeconds > 0}>{complete.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}Complete Setup</Button> : <Button type="submit" className="flex-1">{step === 5 ? "Review" : "Continue"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}</div>
+      <div className="flex gap-3">{step > 2 && <Button type="button" variant="outline" onClick={back} disabled={complete.isPending}><ArrowLeft className="mr-2 h-4 w-4" />Back</Button>}{step === 6 ? <Button type="button" className="flex-1" onClick={submit} disabled={complete.isPending || retrySeconds > 0}>{complete.isPending ? <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" /> : <Check className="mr-2 h-4 w-4" />}Complete Setup</Button> : <Button type="submit" className="flex-1">{step === 5 ? "Review" : "Continue"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}</div>
       </form>}
+      </div>
     </main></div>;
 }
 function LearningRecord({ participant }: { participant: Participant }) {
@@ -308,7 +321,7 @@ function PasswordResetStep({
       <Button type="submit" className="w-full" disabled={isSubmitting || retrySeconds > 0}>
         {isSubmitting ? (
           <>
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
             Updating Password...
           </>
         ) : (

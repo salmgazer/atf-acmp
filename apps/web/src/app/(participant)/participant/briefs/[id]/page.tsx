@@ -9,68 +9,47 @@ import { SafeHtml } from "@/components/ui/safe-html";
 
 import { use } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { ParticipantBackLink, ParticipantPageHeader, ParticipantPageState } from "@/components/participants/participant-page";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useBrief } from "@/lib/api/hooks/use-briefs";
 import {
-  ArrowLeft,
   Building2,
   Users,
   Layers,
   FileText,
-  Loader2,
   Play,
 } from "lucide-react";
 
 function BriefDetailContent({ id }: { id: string }) {
   const { data: participant } = useCurrentParticipant();
   const { data: team } = useMyTeam(participant?.id || "");
-  const router = useRouter();
-  const { data: brief, isLoading, error } = useBrief(id);
+  const { data: brief, isLoading, error, refetch } = useBrief(id);
 
-  if (isLoading) {
-    return (
-      <ParticipantLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        </div>
-      </ParticipantLayout>
-    );
-  }
-
-  if (error || !brief) {
-    return (
-      <ParticipantLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Brief not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/participant/briefs">Back to Briefs</Link>
-          </Button>
-        </div>
-      </ParticipantLayout>
-    );
-  }
+  if (isLoading || error || !brief) return (
+    <ParticipantLayout>
+      <div className="space-y-3">
+        <ParticipantBackLink href="/participant/briefs">Back to briefs</ParticipantBackLink>
+        {isLoading ? <ParticipantPageState loading title="Loading brief…" />
+          : <ParticipantPageState icon={FileText} title="Could not open this brief" retry={error ? () => void refetch() : undefined} />}
+      </div>
+    </ParticipantLayout>
+  );
 
   const spotsLeft = brief.maxTeams - brief.teamsCount;
   const isFull = spotsLeft <= 0;
 
   return (
     <ParticipantLayout>
-      <div className="space-y-6 pb-8">
-        {/* Header */}
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => router.back()}>
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <h1 className="text-xl font-bold line-clamp-2">{brief.title}</h1>
-        </div>
+      <div className="mx-auto max-w-5xl space-y-4 pb-8 sm:space-y-5">
+        <ParticipantBackLink href="/participant/briefs">Back to briefs</ParticipantBackLink>
+        <ParticipantPageHeader title={brief.title} />
 
         {/* Video/Image */}
         {brief.videoUrl ? (
-          <div className="aspect-video rounded-lg overflow-hidden bg-muted">
+          <div className="aspect-video rounded-2xl overflow-hidden bg-muted">
             <video
               src={brief.videoUrl}
               controls
@@ -79,7 +58,7 @@ function BriefDetailContent({ id }: { id: string }) {
             />
           </div>
         ) : brief.imageUrls?.[0] ? (
-          <div className="aspect-video rounded-lg overflow-hidden bg-muted">
+          <div className="aspect-video rounded-2xl overflow-hidden bg-muted">
             <img
               src={brief.imageUrls[0]}
               alt={brief.title}
@@ -87,7 +66,7 @@ function BriefDetailContent({ id }: { id: string }) {
             />
           </div>
         ) : brief.videoThumbnailUrl ? (
-          <div className="aspect-video rounded-lg overflow-hidden bg-muted relative">
+          <div className="aspect-video rounded-2xl overflow-hidden bg-muted relative">
             <img
               src={brief.videoThumbnailUrl}
               alt={brief.title}
@@ -168,7 +147,7 @@ function BriefDetailContent({ id }: { id: string }) {
         <div>
           <h3 className="font-semibold mb-2">Description</h3>
           <SafeHtml
-            className="prose prose-sm max-w-none dark:prose-invert"
+            className="prose prose-sm max-w-none [overflow-wrap:anywhere] dark:prose-invert"
             html={brief.description}
           />
         </div>
@@ -177,7 +156,7 @@ function BriefDetailContent({ id }: { id: string }) {
         <div>
           <h3 className="font-semibold mb-2">Problem Statement</h3>
           <SafeHtml
-            className="prose prose-sm max-w-none dark:prose-invert"
+            className="prose prose-sm max-w-none [overflow-wrap:anywhere] dark:prose-invert"
             html={brief.problemStatement}
           />
         </div>
@@ -186,7 +165,7 @@ function BriefDetailContent({ id }: { id: string }) {
         <div>
           <h3 className="font-semibold mb-2">Expected Outcomes</h3>
           <SafeHtml
-            className="prose prose-sm max-w-none dark:prose-invert"
+            className="prose prose-sm max-w-none [overflow-wrap:anywhere] dark:prose-invert"
             html={brief.expectedOutcomes}
           />
         </div>

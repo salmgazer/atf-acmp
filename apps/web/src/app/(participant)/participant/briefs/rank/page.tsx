@@ -3,8 +3,8 @@ import { StageCountdown } from "@/components/submissions/stage-countdown";
 import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
 
 import { Fragment, useState, useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,6 @@ import { useMyTeam } from "@/lib/api/hooks/use-teams";
 import { participantBriefScopeKey } from "@/lib/api/hooks/use-briefs";
 import { normalizeTeamCountry } from "@acmp/shared";
 import {
-  ArrowLeft,
   GripVertical,
   Save,
   Loader2,
@@ -321,20 +320,11 @@ function RankingContent() {
   return (
     <ParticipantLayout>
       <div className="space-y-4 pb-40 md:pb-28">
-        {/* Header */}
-        <div className="flex items-center gap-3">
-          <Button asChild variant="ghost" size="icon">
-            <Link href="/participant/briefs">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div className="flex-1">
-            <h1 className="text-xl font-bold">Rank Your Briefs</h1>
-            <p className="text-sm text-muted-foreground">
-              Choose a rank or drag the grip, then save your top {MAX_RANKINGS}. ATF considers your preferences when assigning a brief to your team.
-            </p>
-          </div>
-        </div>
+        <ParticipantBackLink href="/participant/briefs">Back to briefs</ParticipantBackLink>
+        <ParticipantPageHeader
+          title="Rank Your Briefs"
+          description={`Choose a rank or drag the grip, then save your top ${MAX_RANKINGS}. ATF considers your preferences when assigning your team’s brief.`}
+        />
 
         {programme?.timingMode === "rolling" && <StageCountdown timing={problemStep?.timing} completed={problemStep?.completed} />}
         {rollingClosed && <p role="alert" className="rounded-lg border p-3 text-sm">Your problem-selection window is closed. Contact ATF staff if changes are needed.</p>}

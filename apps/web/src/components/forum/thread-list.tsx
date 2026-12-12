@@ -52,7 +52,7 @@ export function ThreadList({
   if (categoryLoading || isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-muted-foreground" />
       </div>
     );
   }
@@ -78,9 +78,9 @@ export function ThreadList({
         </Link>
       </div>
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">{category?.name}</h1>
+          <h1 className="text-2xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">{category?.name}</h1>
           {category?.description && (
             <p className="text-sm text-muted-foreground">{category.description}</p>
           )}
@@ -97,6 +97,8 @@ export function ThreadList({
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
+          type="search"
+          aria-label="Search threads"
           placeholder="Search threads..."
           className="pl-9"
           value={search}
@@ -179,7 +181,7 @@ function ThreadCard({
     <Link
       href={`${basePath}/thread/${thread.id}`}
       className={cn(
-        "block rounded-lg border bg-card p-4 transition-colors hover:bg-muted/50",
+        "block rounded-2xl border bg-card p-4 transition-colors hover:bg-muted/50",
         thread.isPinned && "border-primary/50 bg-primary/5"
       )}
     >

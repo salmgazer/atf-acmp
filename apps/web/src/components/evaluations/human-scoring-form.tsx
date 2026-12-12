@@ -179,7 +179,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
               <ArrowLeft className="h-4 w-4" />
             </Button>
             <div>
-              <h1 className="text-2xl font-bold">
+              <h1 className="staff-page-title">
                 {evaluation.team?.name || "Team"} - Human Scoring
               </h1>
               <p className="text-muted-foreground">

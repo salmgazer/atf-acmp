@@ -1,118 +1,57 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { PartnerLayout } from "@/components/layouts";
+import { Building2, FileText } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { BriefForm } from "@/components/briefs/brief-form";
-import { Button } from "@/components/ui/button";
+import { PartnerLayout } from "@/components/layouts";
+import { PortalBackLink, PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
 import { useCreateBrief, type CreateBriefDto, type UpdateBriefDto } from "@/lib/api/hooks/use-briefs";
 import { useCurrentPartner } from "@/lib/api/hooks/use-organizations";
 import { useMyPartnerVerticals } from "@/lib/api/hooks/use-verticals";
-import { ArrowLeft, AlertCircle, Loader2 } from "lucide-react";
 
 function NewBriefContent() {
   const router = useRouter();
-  const { data: currentOrg, isLoading: isOrgLoading } = useCurrentPartner();
-  const { data: verticals, isLoading: isVerticalsLoading } = useMyPartnerVerticals();
-  const cohort = currentOrg?.cohort;
-  const createMutation = useCreateBrief();
+  const organization = useCurrentPartner();
+  const verticals = useMyPartnerVerticals();
+  const partner = organization.data;
+  const cohort = partner?.cohort;
+  const creation = useCreateBrief();
 
-  const handleSubmit = (data: CreateBriefDto | UpdateBriefDto) => {
-    createMutation.mutateAsync(data as CreateBriefDto).then((result) => {
+  async function handleSubmit(data: CreateBriefDto | UpdateBriefDto) {
+    try {
+      const result = await creation.mutateAsync(data as CreateBriefDto);
       router.push(`/partners/briefs/${result.id}`);
-    });
-  };
-
-  const handleCancel = () => {
-    router.push("/partners/briefs");
-  };
-
-  if (isOrgLoading || isVerticalsLoading) {
-    return (
-      <PartnerLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </PartnerLayout>
-    );
-  }
-
-  if (!cohort) {
-    return (
-      <PartnerLayout>
-        <div className="space-y-6">
-          <div className="flex items-center gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/partners/briefs">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <h1 className="text-2xl font-bold tracking-tight">Create Brief</h1>
-          </div>
-
-          <div className="rounded-lg border border-yellow-200 bg-yellow-50 dark:bg-yellow-900/20 dark:border-yellow-800 p-6 text-center">
-            <AlertCircle className="mx-auto h-12 w-12 text-yellow-600" />
-            <h2 className="mt-4 text-lg font-semibold">No Cohort Assigned</h2>
-            <p className="mt-2 text-muted-foreground">
-              Brief creation is only available when your organization is assigned to a cohort.
-              Please contact the program administrators.
-            </p>
-            <Button asChild className="mt-4" variant="outline">
-              <Link href="/partners/briefs">Back to Briefs</Link>
-            </Button>
-          </div>
-        </div>
-      </PartnerLayout>
-    );
-  }
-
-  if (!currentOrg) {
-    return (
-      <PartnerLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Partner not found</p>
-        </div>
-      </PartnerLayout>
-    );
+    } catch {
+      // The mutation reports the error and the form stays open.
+    }
   }
 
   return (
-    <PartnerLayout>
-      <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link href="/partners/briefs">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Create Brief</h1>
-            <p className="text-muted-foreground">
-              Submit a challenge brief for {cohort.name}
-            </p>
-          </div>
-        </div>
+    <div className="mx-auto max-w-4xl space-y-4">
+      <PortalBackLink href="/partners/briefs">Back to Briefs</PortalBackLink>
+      <PortalPageHeader title="Create Brief" description={cohort ? `Describe a challenge for teams in ${cohort.name}.` : undefined} />
 
-        <div className="rounded-lg border bg-card p-6">
+      {organization.isPending ? <PortalPageState loading title="Loading your partner account…" /> :
+        organization.isError || !partner ? <PortalPageState title="Couldn’t load your partner account" retry={() => void organization.refetch()} /> :
+        !cohort ? <PortalPageState icon={Building2} title="No Cohort Assigned" description="Contact the programme team to get your organization linked to a challenge cohort." /> :
+        partner.canManage === false ? <PortalPageState icon={FileText} title="Brief creation is unavailable for this account" /> :
+        verticals.isLoading ? <PortalPageState loading title="Loading verticals…" /> :
+        verticals.isError ? <PortalPageState title="Couldn’t load verticals" retry={() => void verticals.refetch()} /> :
+        <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
           <BriefForm
             cohortId={cohort.id}
-            organizationId={currentOrg.id}
-            verticals={verticals}
+            organizationId={partner.id}
+            verticals={verticals.data}
             onSubmit={handleSubmit}
-            onCancel={handleCancel}
-            isLoading={createMutation.isPending}
+            onCancel={() => router.push("/partners/briefs")}
+            isLoading={creation.isPending}
           />
-        </div>
-      </div>
-    </PartnerLayout>
+        </div>}
+    </div>
   );
 }
 
 export default function NewBriefPage() {
-  return (
-    <ProtectedRoute portal="partner">
-      <NewBriefContent />
-    </ProtectedRoute>
-  );
+  return <ProtectedRoute portal="partner"><PartnerLayout><NewBriefContent /></PartnerLayout></ProtectedRoute>;
 }

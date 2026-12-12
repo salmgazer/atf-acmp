@@ -32,7 +32,7 @@ function NewCohortContent() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Create Cohort</h1>
+            <h1 className="staff-page-title">Create Cohort</h1>
             <p className="text-muted-foreground">
               Set up a new AI Challenge cohort
             </p>

@@ -85,7 +85,7 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
   }
 
   return <div className="space-y-6">
-    <h1 className="text-2xl font-bold">Proposal review — {data.team?.name}</h1>
+    <h1 className="staff-page-title">Proposal review — {data.team?.name}</h1>
     <p className="text-sm">Status: {aiDecided ? data.status === "approved" ? "Approved by AI" : "AI requested changes" : data.status.replace(/_/g, " ")}</p>
     {aiDecided && data.rejectionReason && <p className="whitespace-pre-wrap text-sm">{data.rejectionReason}</p>}
     <Link href={`/staff/teams/${data.teamId}`} className="block text-sm underline">View team profile and members</Link>

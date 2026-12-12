@@ -4,6 +4,7 @@ import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,6 @@ import {
 } from "@/lib/api/hooks/use-mentors";
 import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
 import {
-  ArrowLeft,
   Loader2,
   Building2,
   Briefcase,
@@ -99,24 +99,12 @@ function MentorDetailContent({ id }: { id: string }) {
   return (
     <ParticipantLayout>
       <div className="space-y-6 pb-6">
-        {/* Header */}
-        <div className="flex items-start gap-3">
-          <Button asChild variant="ghost" size="icon" className="mt-1">
-            <Link href="/participant/mentors">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div className="flex-1">
-            <h1 className="text-xl font-bold">Mentor Profile</h1>
-            <p className="text-sm text-muted-foreground">
-              Review this mentor&apos;s profile before claiming
-            </p>
-          </div>
-        </div>
+        <ParticipantBackLink href="/participant/mentors">Back to mentors</ParticipantBackLink>
+        <ParticipantPageHeader title="Mentor Profile" />
 
         {/* Profile Card */}
         <div className="rounded-2xl border bg-card overflow-hidden">
-          <div className="px-6 pt-6 pb-6">
+          <div className="p-4 sm:p-6">
             {/* Avatar and basic info */}
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="shrink-0">
