@@ -1,14 +1,14 @@
 import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
 import { mentorAccessForTeam } from "@/common/services/mentor-access";
 import { EvaluationJob } from "@/database/entities/evaluation.entity";
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { TEAM_WORKFLOW_STEPS, TEAM_BRIEF_FIELDS, validateProgrammeForm, fieldVisible, normalizeTeamCountry, TeamBriefPreference } from "@acmp/shared";
 import { BriefContact } from "@/database/entities/brief-contact.entity";
 import { CacheService, CACHE_KEYS } from "@/common/cache/cache.service";
 import { Team, TeamMember, TeamMemberStatus, TeamRole, TeamStatus } from "@/database/entities/team.entity";
-import { Brief, BriefStatus, calculateBriefScores } from "@/database/entities/brief.entity";
+import { Brief, BriefFitBand, BriefStatus, calculateBriefScores } from "@/database/entities/brief.entity";
 import { TeamBriefDetails } from "@/database/entities/team-brief-details.entity";
 import { Stage, Submission } from "@/database/entities/stage.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
@@ -24,6 +24,31 @@ import { NotificationRecipientType, NotificationType } from "@/database/entities
 import { User, Role } from "@/database/entities/user.entity";
 import { Participant } from "@/database/entities/participant.entity";
 import { ReviewTeamBriefDto, SaveTeamBriefDto } from "./team-workflow.dto";
+
+function briefSuitabilityWarnings(brief: Brief): string[] {
+  const warnings: string[] = [];
+  if (brief.fitScore == null) {
+    warnings.push("The brief has no recorded fit score. Review the suitability answers and supporting evidence before deciding.");
+  } else if (brief.fitScore < 45) {
+    warnings.push(`The fit score is ${brief.fitScore}/100, below the recommended 45/100. Check that the problem needs AI, that the evidence supports it, and that the team can deliver a prototype.`);
+  }
+  if (brief.scoreOverride) {
+    switch (brief.fitBand) {
+      case BriefFitBand.OVERRIDE_SIMPLER_TOOL:
+        warnings.push("The answers describe routine work with straightforward rules. Review ‘What best describes the problem?’ and ‘How would teaching someone new to handle this go?’ against the evidence. Confirm what AI would do that simpler automation cannot.");
+        break;
+      case BriefFitBand.OVERRIDE_DIGITISE:
+        warnings.push("The answers indicate there is no existing system. Confirm how the work is done today, what has been digitised, and whether digitising the workflow should come first.");
+        break;
+      case BriefFitBand.OVERRIDE_COLLECT_DATA:
+        warnings.push("The answers indicate very little data is available. Check what the team can access or collect with permission and whether that is enough to test its approach.");
+        break;
+      default:
+        warnings.push("The suitability answers triggered a flag. Review the answers and supporting evidence before deciding.");
+    }
+  }
+  return warnings;
+}
 
 @Injectable()
 export class TeamWorkflowService {
@@ -65,6 +90,9 @@ export class TeamWorkflowService {
     const final = submissions.find(submission => stages.find(stage => stage.id === submission.stageId)?.workflowKey === "build");
     const ownBrief = await this.manager.findOne(Brief, { where: { submittedByTeamId: teamId, source: "team" } });
     const problemChosen = !!team.registeredAt && !!team.briefId && team.brief?.status === BriefStatus.APPROVED;
+    const awaitingRegistration = !team.registeredAt && team.brief?.status === BriefStatus.APPROVED && team.status !== TeamStatus.DISQUALIFIED;
+    const awaitingBriefAssignment = !!team.registeredAt && !team.briefId && team.briefPreference !== TeamBriefPreference.OWN
+      && [TeamStatus.FORMING, TeamStatus.ACTIVE].includes(team.status) && members.some(member => !!member.preference?.briefRankings?.length);
     const automaticProposalReview = !!proposalStage?.requirements?.proposalAiAutoApproval;
     const proposalReady = !!proposalReadyAt(proposal, team, proposalStage);
     const proposalAwaitingApproval = automaticProposalReview && !proposalReady && proposalIsSubmitted(proposal, team);
@@ -95,8 +123,15 @@ export class TeamWorkflowService {
       steps: TEAM_WORKFLOW_STEPS.map((step, index) => {
         const stage = stages.find(item => item.workflowKey === step.key);
         const clock = stage && timing.get(stage.id);
-        return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: clock ? !!clock.completedAt : completed[index],
-          status: (clock ? !!clock.completedAt : completed[index]) ? "completed" : (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]) ? "locked" : step.key === "evaluation" || (step.key === "proposal" && proposalAwaitingApproval) ? "awaiting_review" : "available" };
+        const isCompleted = clock ? !!clock.completedAt : completed[index];
+        const isLocked = (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]);
+        let status = "available";
+        if (isCompleted) status = "completed";
+        else if (isLocked) status = "locked";
+        else if (step.key === "problem" && awaitingRegistration) status = "awaiting_registration";
+        else if (step.key === "problem" && awaitingBriefAssignment) status = "awaiting_assignment";
+        else if (step.key === "evaluation" || (step.key === "proposal" && proposalAwaitingApproval)) status = "awaiting_review";
+        return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: isCompleted, status };
       }),
       automaticProposalReview,
       proposal: proposal ? { id: proposal.id, status: proposal.status, score: proposal.score, approvalNotes: proposal.approvalNotes, rejectionReason: proposal.rejectionReason, evaluationNotes: proposal.evaluationNotes, aiReviewStatus: proposalJob?.status, decisionSource: proposal.feedback?.proposalDecisionSource } : null,
@@ -203,7 +238,11 @@ export class TeamWorkflowService {
     if (!details) throw new NotFoundException("Team brief details not found");
     const brief = await this.manager.findOneByOrFail(Brief, { id: briefId });
     const problem = await this.manager.findOne(Stage, { where: { cohortId: brief.cohortId, workflowKey: "problem" } });
-    return Object.assign(details, { minimumConsultations: problem?.requirements.minimumConsultations ?? 3 });
+    return Object.assign(details, {
+      minimumConsultations: problem?.requirements.minimumConsultations ?? 3,
+      suitabilityWarnings: briefSuitabilityWarnings(brief),
+      suitabilityRevision: details.updatedAt.toISOString(),
+    });
   }
 
   @Transactional()
@@ -218,21 +257,31 @@ export class TeamWorkflowService {
     if (!dto.feedback.trim()) throw new BadRequestException("A review reason is required");
     const details = await this.briefDetails(briefId);
     const { team, members } = await teamRuleContext(this.manager, brief.submittedByTeamId!);
+    let suitabilityException: { fitScore: number | null; scoreOverride: string | null; warnings: string[] } | undefined;
     if (dto.action === "approved") {
       const errors = validateProgrammeForm(TEAM_BRIEF_FIELDS, details.answers, true);
       if (Number(details.answers.consultationCount) < details.minimumConsultations) errors.push(`At least ${details.minimumConsultations} real-world consultations are required`);
       if (!(details.answers.contactSupport === "Yes" && details.answers.contactReviewed === "Yes") && !dto.contactVerified) errors.push("The contact must support the team and verify the answers, or staff must confirm verification on a call");
-      if ((brief.fitScore ?? 0) < 45 || brief.scoreOverride) errors.push("The brief does not meet the suitability threshold; request changes or decline with feedback");
       if (team.status === TeamStatus.DISQUALIFIED || team.briefPreference !== TeamBriefPreference.OWN || (team.briefId && team.briefId !== briefId)) errors.push("The originating team is no longer eligible for this brief");
       if (!members.some(person => normalizeTeamCountry(person.country) === brief.problemCountry)) errors.push("The problem country must still be represented on the team");
       if (errors.length) throw new BadRequestException(errors.join("; "));
+      const warnings = details.suitabilityWarnings;
+      if (dto.acknowledgedSuitabilityRevision && (dto.acknowledgedSuitabilityRevision !== details.suitabilityRevision || !warnings.length)) {
+        throw new ConflictException("The brief review has changed. Reload it and check the latest evidence before approving.");
+      }
+      if (warnings.length) {
+        if (!dto.acknowledgedSuitabilityRevision) {
+          throw new BadRequestException([...warnings, "Acknowledge the suitability warnings and explain your decision to approve."].join(" "));
+        }
+        suitabilityException = { fitScore: brief.fitScore ?? null, scoreOverride: brief.scoreOverride ?? null, warnings };
+      }
       brief.approvedAt = new Date();
       await this.manager.update(Brief, briefId, { status: BriefStatus.APPROVED, approvedAt: brief.approvedAt });
       await this.manager.update(Team, team.id, { briefId, problemChosenAt: new Date(), competitionCountry: brief.problemCountry!, challengeStartedAt: null, status: TeamStatus.FORMING });
       brief.teamsCount = 1;
       if (brief.verticalId) await this.manager.increment(Vertical, { id: brief.verticalId }, "briefCount", 1);
     }
-    details.history = [...(details.history || []), { action: dto.action, feedback: dto.feedback.trim(), reviewerId, reviewedAt: new Date().toISOString(), contactVerified: dto.contactVerified === true }];
+    details.history = [...(details.history || []), { action: dto.action, feedback: dto.feedback.trim(), reviewerId, reviewedAt: new Date().toISOString(), contactVerified: dto.contactVerified === true, ...(suitabilityException && { suitabilityException }) }];
     brief.status = dto.action as BriefStatus; brief.reviewFeedback = dto.feedback.trim(); brief.reviewedBy = reviewerId; brief.reviewedAt = new Date();
     details.contactVerifiedByStaff = dto.contactVerified === true;
     await this.manager.save(details); await this.manager.save(brief);

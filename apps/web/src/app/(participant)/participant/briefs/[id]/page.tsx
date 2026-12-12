@@ -154,7 +154,14 @@ function BriefDetailContent({ id }: { id: string }) {
           )}
         </div>
 
-        {team?.briefId === id && <RejectAssignedBrief key={id} teamId={team.id} briefId={id} title={brief.title} />}
+        {team?.briefId === id && <section aria-label="Your team's brief" className="space-y-3 rounded-lg border p-4">
+          <Badge variant="secondary">{brief.submittedByTeamId === team.id ? "Created by your team · Approved by ATF" : "Assigned to your team"}</Badge>
+          <p className="text-sm text-muted-foreground">This is the brief your team will use for its proposal. Follow your programme stages for the next step.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button asChild variant="outline"><Link href="/participant/submissions">View programme stages</Link></Button>
+            {brief.submittedByTeamId !== team.id && <RejectAssignedBrief key={id} teamId={team.id} briefId={id} title={brief.title} />}
+          </div>
+        </section>}
         {brief.organizationId && <BriefEvents briefId={id} />}
 
         {/* Description */}

@@ -39,8 +39,10 @@ export async function assertProposalPassed(manager: EntityManager, team: Team) {
   const proposal = await manager.findOne(Submission, { where: { teamId: team.id, stageId: stage.id } });
   const warmupStage = await manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "warmup", isActive: true } });
   if (warmupStage) {
+    if (!proposalIsSubmitted(proposal, team)) throw new ForbiddenException("Submit the proposal for your current brief before building starts");
+    if (!proposalReadyAt(proposal, team, stage)) throw new ForbiddenException("Your proposal is awaiting approval before building can start");
     const warmup = await manager.findOne(Submission, { where: { teamId: team.id, stageId: warmupStage.id } });
-    if (!proposalReadyAt(proposal, team, stage) || !warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete the proposal stage and pass the deployed team warmup before building starts");
+    if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup and pass its AI evaluation to unlock the Build phase");
     return;
   }
   if (!proposal?.approvedAt || ![SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED].includes(proposal.status) || proposal.content.briefId !== team.briefId) throw new ForbiddenException("ATF must approve the proposal for your current brief before building starts");

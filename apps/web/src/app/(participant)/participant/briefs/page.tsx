@@ -190,7 +190,7 @@ function BriefsContent() {
           </p>
         </div>
 
-        {team?.briefId && <AssignedBriefCard key={team.briefId} teamId={team.id} briefId={team.briefId} title={team.brief?.title} />}
+        {team?.briefId && <AssignedBriefCard key={team.briefId} teamId={team.id} briefId={team.briefId} title={team.brief?.title} teamAuthored={team.briefPreference === "own"} />}
         {team && <TeamBriefRejectionHistory teamId={team.id} portal="participant" />}
 
         {/* Search and Filter */}

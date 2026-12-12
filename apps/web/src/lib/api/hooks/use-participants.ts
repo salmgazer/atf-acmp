@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { toast } from "sonner";
+import { workflowKey } from "./use-team-workflow";
 import type { CohortDeadlines } from "./use-cohorts";
 import type { ParticipantBriefUndertakingStatus, BuilderAnswers, ParticipantLearningProfile, ParticipantMatchingProfile, BuildDeployAbility, MatchingRole, MatchingSector, MatchingTeamStatus, PARTICIPANT_PROFILE_IMPORT_FIELDS, PARTICIPANT_LEARNING_FIELDS } from "@acmp/shared";
 
@@ -424,6 +425,7 @@ export function useUpdateBriefRankings() {
       api.put<ParticipantPreference>(`/participants/${participantId}/brief-rankings`, { briefRankings }),
     onSuccess: (data, { participantId }) => {
       queryClient.setQueryData(participantKeys.preferences(participantId), data);
+      queryClient.invalidateQueries({ queryKey: workflowKey, exact: true });
       toast.success("Rankings saved");
     },
     onError: (error: Error) => {

@@ -331,7 +331,7 @@ function RankingContent() {
           <div className="flex-1">
             <h1 className="text-xl font-bold">Rank Your Briefs</h1>
             <p className="text-sm text-muted-foreground">
-              Choose a rank or drag the grip. Only your top {MAX_RANKINGS} preferences are saved.
+              Choose a rank or drag the grip, then save your top {MAX_RANKINGS}. ATF considers your preferences when assigning a brief to your team.
             </p>
           </div>
         </div>

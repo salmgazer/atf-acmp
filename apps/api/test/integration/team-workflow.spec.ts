@@ -252,6 +252,21 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await db.getRepository(Submission).count({ where: { teamId: team.id } })).toBe(0);
   });
 
+  it("shows the team is awaiting assignment after a member saves brief rankings", async () => {
+    await db.getRepository(Team).update(team.id, { briefPreference: TeamBriefPreference.PARTNER });
+    const leadId = members[0].id;
+    const problem = (progress: Awaited<ReturnType<TeamWorkflowService["progressForParticipant"]>>) => progress.steps.find(step => step.key === "problem");
+    expect(problem(await workflow.progressForParticipant(leadId))).toMatchObject({ status: "available", completed: false });
+
+    await db.getRepository(ParticipantPreference).update({ participantId: members[1].id }, { briefRankings: [randomUUID()] });
+    const ranked = await workflow.progressForParticipant(leadId);
+    expect(problem(ranked)).toMatchObject({ status: "awaiting_assignment", completed: false });
+    expect(ranked.steps.find(step => step.key === "proposal")).toMatchObject({ status: "locked", completed: false });
+
+    await db.getRepository(Team).update(team.id, { briefPreference: TeamBriefPreference.OWN });
+    expect(problem(await workflow.progressForParticipant(leadId))).toMatchObject({ status: "available", completed: false });
+  });
+
   it("supports community briefs without creating partner accounts, protects notes and requires the lead", async () => {
     await expect(workflow.saveOwnBrief(members[1].id, { answers: briefAnswers(), submit: true })).rejects.toThrow("team lead");
     const own = await workflow.saveOwnBrief(members[0].id, { answers: briefAnswers(), submit: true });
@@ -265,6 +280,52 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const manager = Object.assign(Object.create(MentorClaimsService.prototype), { stageRepository: db.getRepository(Stage), teamRepository: db.getRepository(Team) });
     expect(await manager.isMentorClaimUnlockedForTeam(team.id, cohort.id)).toMatchObject({ unlocked: false, stageName: stages[2].name });
     expect((await workflow.progressForParticipant(members[0].id)).steps[1].completed).toBe(true);
+  });
+
+  it("explains the simpler-tool block until corrected suitability answers are resubmitted", async () => {
+    const leadId = members[0].id;
+    const reviewerId = randomUUID();
+    const approve = { action: "approved" as const, feedback: "Evidence and contact verified" };
+    const requestChanges = { action: "revision_requested" as const, feedback: "Review the suitability answers against the evidence" };
+    const initial = { ...briefAnswers(), q1: "routine", q2: "partial", q3: "straightforward" };
+    const brief = await workflow.saveOwnBrief(leadId, { answers: initial, submit: true });
+    const briefId = brief!.id;
+    const originalRevision = (await workflow.briefDetails(briefId)).suitabilityRevision;
+    await workflow.reviewBrief(briefId, requestChanges, reviewerId);
+
+    const revised = { ...initial, dataDescription: "Examples include unstructured WhatsApp inventory notes and sales records." };
+    await workflow.saveOwnBrief(leadId, { answers: revised, submit: true });
+    expect(await db.getRepository(Brief).findOneByOrFail({ id: briefId })).toMatchObject({ fitScore: 47, scoreOverride: "Score override: simpler tool" });
+    await expect(workflow.reviewBrief(briefId, approve, reviewerId)).rejects.toThrow("What best describes the problem?");
+    await expect(workflow.reviewBrief(briefId, { ...approve, acknowledgedSuitabilityRevision: originalRevision }, reviewerId)).rejects.toThrow("The brief review has changed");
+    await workflow.reviewBrief(briefId, requestChanges, reviewerId);
+
+    await workflow.saveOwnBrief(leadId, { answers: { ...revised, q1: "sense_making" }, submit: true });
+    expect(await db.getRepository(Brief).findOneByOrFail({ id: briefId })).toMatchObject({ fitScore: 72, scoreOverride: null });
+    await expect(workflow.reviewBrief(briefId, approve, reviewerId)).resolves.toMatchObject({ status: BriefStatus.APPROVED });
+  });
+
+  it("allows a documented suitability exception while still requiring contact verification", async () => {
+    const reviewerId = randomUUID();
+    const answers = { ...briefAnswers(), q1: "routine", q2: "partial", q3: "straightforward", q6: "now_and_then", contactSupport: "Not yet asked" };
+    const brief = await workflow.saveOwnBrief(members[0].id, { answers, submit: true });
+    const details = await workflow.briefDetails(brief!.id);
+    expect(details.suitabilityWarnings).toEqual([expect.stringContaining("40/100"), expect.stringContaining("simpler automation")]);
+    const decision = {
+      action: "approved" as const,
+      feedback: "Sample records confirm AI is needed to interpret inconsistent handwritten notes.",
+      acknowledgedSuitabilityRevision: details.suitabilityRevision,
+    };
+    await expect(workflow.reviewBrief(brief!.id, decision, reviewerId)).rejects.toThrow("The contact must support the team");
+    await expect(workflow.reviewBrief(brief!.id, { ...decision, feedback: "  ", contactVerified: true }, reviewerId)).rejects.toThrow("A review reason is required");
+    await expect(workflow.reviewBrief(brief!.id, { ...decision, contactVerified: true }, reviewerId)).resolves.toMatchObject({
+      status: BriefStatus.APPROVED, fitScore: 40, scoreOverride: "Score override: simpler tool",
+    });
+    expect((await workflow.briefDetails(brief!.id)).history.at(-1)).toMatchObject({
+      action: "approved", feedback: decision.feedback, reviewerId, contactVerified: true,
+      suitabilityException: { fitScore: 40, scoreOverride: "Score override: simpler tool", warnings: details.suitabilityWarnings },
+    });
+    expect((await db.getRepository(Team).findOneByOrFail({ id: team.id })).briefId).toBe(brief!.id);
   });
 
   it("excludes private approved team briefs before pagination, statistics and direct foreign-team access", async () => {
@@ -315,7 +376,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(submissions.submit(members[0].id, { stageId: stages[2].id, content: { ...proposalAnswers(), approved: true } })).rejects.toThrow("Unknown field");
   });
 
-  it("requires contact verification, suitability and a represented problem country", async () => {
+  it("requires contact verification and a represented problem country", async () => {
     await expect(workflow.saveOwnBrief(members[0].id, { answers: { ...briefAnswers(), country: "Nigeria" }, submit: true })).rejects.toThrow("member's country");
     const saved = await workflow.saveOwnBrief(members[0].id, { answers: { ...briefAnswers(), contactSupport: "Not yet asked" }, submit: true });
     await expect(workflow.reviewBrief(saved!.id, { action: "approved", feedback: "Check" }, randomUUID())).rejects.toThrow("contact");

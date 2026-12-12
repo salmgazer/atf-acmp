@@ -12,6 +12,7 @@ import { useMyTeam } from "@/lib/api/hooks/use-teams";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import { Button } from "@/components/ui/button";
 import { TeamWorkflowOverview } from "@/components/submissions/team-workflow-overview";
+import { workflowStepState } from "@/components/submissions/programme-roadmap";
 import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
 import { useStages, Stage } from "@/lib/api/hooks/use-stages";
 import { 
@@ -216,6 +217,10 @@ function DashboardContent() {
   const hasTeam = !!team;
   const hasBrief = !!team?.briefId;
   const hasFixedWorkflow = stages?.some(stage => !!stage.workflowKey);
+  const upcomingWorkflowDeadlines = workflow ? workflow.steps.filter(step => {
+    const state = workflowStepState(step, workflow);
+    return !step.completed && !!step.deadline && !state.locked && !state.awaitingRegistration;
+  }).slice(0, 2) : [];
 
   return (
     <ParticipantLayout>
@@ -400,8 +405,8 @@ function DashboardContent() {
           </div>
           <div className="mt-3 space-y-3">
             {hasFixedWorkflow ? <>
-              {workflow?.steps.filter(step => !step.completed && step.deadline).slice(0, 2).map(step => <DeadlineItem key={step.key} title={`Stage ${step.number}: ${step.name}`} subtitle="Programme milestone" deadline={step.deadline!} timing={step.timing} />)}
-              {workflow && !workflow.steps.some(step => !step.completed && step.deadline) && <p className="text-sm text-muted-foreground">No upcoming deadlines</p>}
+              {upcomingWorkflowDeadlines.map(step => <DeadlineItem key={step.key} title={`Stage ${step.number}: ${step.name}`} subtitle="Programme milestone" deadline={step.deadline!} timing={step.timing} />)}
+              {workflow && !upcomingWorkflowDeadlines.length && <p className="text-sm text-muted-foreground">No deadlines for open stages</p>}
             </> : <>
             {/* Team Formation Deadline */}
             {!hasTeam && cohort?.deadlines?.teamFormationEnd && (

@@ -4,7 +4,7 @@ const date = "2040-02-01T23:59:00.000Z";
 const briefAnswers = { hasOrganization: "No", setting: "Community clinics", sector: "Healthcare", country: "Ghana", city: "Accra", title: "Missed clinic appointments", problemStatement: "Patients miss appointments in community clinics.", description: "Patients cannot easily track their appointments.", affected: "About 100 people, based on clinic records.", cost: "Lost time and delayed care.", workarounds: "Paper cards are often misplaced.", urgency: "The clinic serves more patients now.", expectedOutcomes: "Fewer missed appointments.", improvement: "More patients attend on time.", dataDescription: "Two years of clinic appointment records.", contactName: "External Contact", contactRole: "Clinic manager", contactEmail: "contact@example.test", contactPhone: "+233123456789", contactConnection: "Manages appointments.", contactSupport: "Yes", contactConsent: true, discovery: "Research", discoveryDetails: "We interviewed clinic users.", consultationCount: 3, findings: "Appointment cards are often lost.", q1: "judgement", q2: "good_records", q3: "hard", q4: "yes", q5: "clear", q6: "very_often", contactReviewed: "Yes", q7: "meaningful", q8: "local", sensitivities: ["Health information"], conflict: "No", original: true, acceptReview: true, shareWithTeams: false };
 const proposalAnswers = { projectName: "Clinic reminders", summary: "Help patients keep their appointments.", learning: "Patients need reminders.", solution: "A reminder service.", aiApproach: "Classify incoming requests.", whyAi: "Understand varied messages.", technology: "TypeScript and PostgreSQL.", dataPermission: "Clinic data with permission.", llmPlatform: "To be agreed with ATF", creditsPlan: "Small prototype tests.", demoScope: "Working reminders.", milestones: [1, 2, 3].map(i => ({ milestone: `Milestone ${i}`, date: `2040-01-0${i}` })), testing: "Test with clinic volunteers.", risks: "Data delays; start with synthetic data.", responsibleAi: "Keep a human reviewer.", directBeneficiaries: "Clinic patients.", indirectBeneficiaries: "Families.", indicators: [1, 2].map(i => ({ indicator: `Metric ${i}`, measurement: "Survey", target: "20" })), impactType: "Social impact", impactExplanation: "Improved access to care.", afterChallenge: "Pilot with another clinic.", skills: "Research and engineering.", mentorSupport: ["Technical or AI"], mentorSupportDetails: "Review the architecture.", weeklyHours: 6, original: true, aiWriting: "No", acceptRules: true, shareWithContact: true, surveyConsent: true };
 
-async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; viewer?: boolean; passed?: boolean; own?: boolean; choosing?: boolean; noTeam?: boolean; failProgress?: boolean; warmup?: boolean; missingExercise?: boolean; rolling?: boolean; formationClosed?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; viewer?: boolean; passed?: boolean; own?: boolean; choosing?: boolean; noTeam?: boolean; failProgress?: boolean; warmup?: boolean; missingExercise?: boolean; rolling?: boolean; formationClosed?: boolean; suitabilityWarning?: boolean } = {}) {
   const portal = options.staff ? "staff" : "participant";
   const user = { id: participantId, role: options.staff ? options.viewer ? "viewer" : "program_manager" : "participant", firstName: "Synthetic", lastName: "Lead", email: "synthetic@example.test", participantId: "SYNTHETIC-ID", participant: { id: participantId, cohortId }, cohortId, status: "assigned", onboardingComplete: true, mustChangePassword: false, country: "Ghana", skills: [], interests: [] };
   const team = { id: teamId, name: "Synthetic team", cohortId, briefId: options.choosing ? null : briefId, briefPreference: options.own ? "own" : "partner", githubRepoUrl: "https://github.com/example/project" };
@@ -38,7 +38,13 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
       if (method === "POST") { const body = request.postDataJSON(); own = { ...own, answers: body.answers, fileUrls: body.fileUrls, status: body.submit ? "submitted" : "draft" }; }
       data = own;
     } else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}/review`)) data = { id: briefId, status: request.postDataJSON().action };
-    else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}`)) data = { answers: briefAnswers, fileUrls: [], minimumConsultations: 3 };
+    else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}`)) data = {
+      answers: briefAnswers,
+      fileUrls: [],
+      minimumConsultations: 3,
+      suitabilityRevision: date,
+      suitabilityWarnings: options.suitabilityWarning ? ["Confirm what AI would do that simpler automation cannot."] : [],
+    };
     else if (path.includes("/admin/submissions/")) {
       if (path.endsWith("/evaluate")) submission = { ...submission, status: "evaluated", evaluatedAt: "2026-11-18T12:00:00Z", feedback: { proposalScores: request.postDataJSON().criterionScores } };
       else if (path.endsWith("/approve")) submission = { ...submission, status: "approved" };
@@ -107,6 +113,71 @@ test("the dashboard roadmap and completed problem stage link directly to the ass
   await stage.getByRole('link', { name: 'Community clinic problem' }).click();
   await expect(page.getByRole('heading', { name: 'Community clinic problem', exact: true })).toBeVisible();
   expect(state.writes).toEqual([]);
+});
+
+test("the dashboard and stages explain that saved rankings are awaiting assignment", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { choosing: true, rolling: true });
+  progress.steps[1].status = "awaiting_assignment";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/participant/dashboard");
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  const problem = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Choose a problem", exact: true }) });
+  await expect(problem).toContainText("Awaiting brief assignment");
+  await expect(problem).toContainText("This stage completes when ATF assigns a brief.");
+  await expect(problem.getByRole("link", { name: "View rankings" })).toHaveAttribute("href", "/participant/briefs/rank");
+  const proposal = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) });
+  await expect(proposal).toHaveAttribute("data-state", "locked");
+
+  await page.goto("/participant/submissions");
+  const stage = page.locator("section").filter({ has: page.getByRole("heading", { name: "2. Choose a problem", exact: true }) });
+  await expect(stage).toContainText("Awaiting brief assignment");
+  await expect(stage.getByRole("link", { name: "View rankings" })).toHaveAttribute("href", "/participant/briefs/rank");
+});
+
+test("an assigned brief waiting for registration links the lead directly to the team page", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { rolling: true });
+  progress.team.registered = false;
+  progress.steps[1].completed = false;
+  progress.steps[1].status = "awaiting_registration";
+  progress.steps[1].timing.dueAt = "2020-12-06T09:10:00.000Z";
+  progress.steps[2].status = "locked";
+  await page.goto("/participant/dashboard");
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  const problem = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Choose a problem", exact: true }) });
+  await expect(problem).toContainText("Team registration required");
+  await expect(problem.getByRole("link", { name: "Go to team registration" })).toHaveAttribute("href", "/participant/team");
+  await expect(problem.getByRole("link", { name: "Community clinic problem" })).toBeVisible();
+  await expect(problem).not.toContainText("overdue");
+  await expect(roadmap.getByText("Available after your team is registered.")).toBeVisible();
+
+  await page.goto("/participant/submissions");
+  const stage = page.locator("section").filter({ has: page.getByRole("heading", { name: "2. Choose a problem", exact: true }) });
+  await expect(stage.getByRole("link", { name: "Go to team registration" })).toHaveAttribute("href", "/participant/team");
+  await expect(stage.getByRole("link", { name: "Rank briefs" })).toHaveCount(0);
+  await expect(stage).not.toContainText("overdue");
+});
+
+test("saved deadlines display without timers while a stage is locked", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { rolling: true, warmup: true });
+  const warmup = progress.steps.find((step: { key: string }) => step.key === "warmup");
+  warmup.status = "locked";
+  warmup.timing.unlocked = false;
+  await page.goto("/participant/dashboard");
+  const card = page.getByRole("region", { name: "Programme roadmap" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
+  await expect(card).toContainText("Upcoming · Locked");
+  await expect(card.locator("time")).toHaveAttribute("datetime", warmup.deadline);
+  await expect(card.getByRole("timer")).toHaveCount(0);
+  await expect(page.getByText("Stage 4: Team warmup", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("No deadlines for open stages", { exact: true })).toBeVisible();
+
+  await page.goto("/participant/submissions");
+  const stage = page.locator("section").filter({ has: page.getByRole("heading", { name: "4. Team warmup", exact: true }) });
+  await expect(stage.locator("time")).toHaveAttribute("datetime", warmup.deadline);
+  await expect(stage.getByRole("timer")).toHaveCount(0);
+  warmup.status = "available";
+  warmup.timing.unlocked = true;
+  await page.reload();
+  await expect(stage.getByRole("timer")).toContainText("remaining");
 });
 
 test("membership is required and a non-submission step has no form even at a direct URL", async ({ page, context }) => {
@@ -200,6 +271,30 @@ test("staff reads private brief evidence and records an explained contact verifi
   expect(state.writes[0]).toMatchObject({ path: `/api/admin/team-workflow/briefs/${briefId}/review`, body: { action: "approved", contactVerified: true } });
 });
 
+test("staff sees recommendations and can approve a suitability exception with a reason", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true, suitabilityWarning: true });
+  await page.goto(`/staff/briefs/${briefId}`);
+  const warnings = page.getByRole("region", { name: "Suitability warnings" });
+  await expect(warnings).toContainText("Confirm what AI would do that simpler automation cannot.");
+  const approve = page.getByRole("button", { name: "Approve with exception", exact: true });
+
+  await expect(approve).toBeDisabled();
+  await page.getByLabel("Review reason (required)").fill("Evidence shows AI can interpret varied notes beyond straightforward rules.");
+  await expect(page.getByRole("button", { name: "Request changes", exact: true })).toBeEnabled();
+  await expect(approve).toBeDisabled();
+  await warnings.getByRole("checkbox").check();
+  await approve.click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(state.writes[0]).toMatchObject({
+    path: `/api/admin/team-workflow/briefs/${briefId}/review`,
+    body: {
+      action: "approved",
+      feedback: "Evidence shows AI can interpret varied notes beyond straightforward rules.",
+      acknowledgedSuitabilityRevision: date,
+    },
+  });
+});
+
 test("staff scores all proposal criteria before an explicit approval", async ({ page, context }) => {
   const state = await setup(page, context, { staff: true }); await page.goto(`/staff/submissions/proposals/${submissionId}`);
   const approve = page.getByRole("button", { name: "Approve proposal", exact: true }); await expect(approve).toBeDisabled();
@@ -284,7 +379,7 @@ for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { pa
     } else await expect(card.getByRole("link")).toBeVisible();
   }
   await expect(page.getByText(`Stage ${options.noTeam ? 1 : options.passed ? 6 : options.choosing ? 2 : 3} of 6`, { exact: true })).toBeVisible();
-  await expect(page.getByText("No upcoming deadlines", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("No deadlines for open stages", { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   if (!options.noTeam && !options.choosing) {
     await roadmap.getByRole("link", { name: "Continue", exact: true }).click();

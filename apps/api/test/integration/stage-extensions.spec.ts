@@ -164,6 +164,20 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
     await db.getRepository(Team).update(team.id, { briefId: brief.id, problemChosenAt: new Date() });
     expect((await review(row.id)).status).toBe(400); expect((await review(row.id, { decision: "declined", notes: "Stage already complete" })).status).toBe(201);
   });
+  it("starts the proposal allowance at registration when a partner brief was already assigned", async () => {
+    const brief = await db.getRepository(Brief).save({ cohortId: cohort.id, title: randomUUID(), description: "Test", problemStatement: "Test", expectedOutcomes: "Test", status: BriefStatus.APPROVED, problemCountry: "Ghana" });
+    await db.getRepository(Team).update(team.id, { briefId: brief.id, problemChosenAt: new Date(Date.now() - 2 * DAY), registeredAt: null });
+    const workflow = new TeamWorkflowService(db.getRepository(Team), {} as any, notifications as any);
+    const before = await workflow.progressForParticipant(lead.id);
+    expect(before.steps.find(step => step.key === "problem")).toMatchObject({ completed: false, status: "awaiting_registration" });
+    expect(before.steps.find(step => step.key === "proposal")).toMatchObject({ completed: false, status: "locked", timing: { startedAt: null, dueAt: null } });
+
+    const registeredAt = new Date();
+    await db.getRepository(Team).update(team.id, { registeredAt });
+    const after = await workflow.progressForParticipant(lead.id);
+    expect(after.steps.find(step => step.key === "problem")).toMatchObject({ completed: true });
+    expect(after.steps.find(step => step.key === "proposal")).toMatchObject({ status: "available", timing: { startedAt: registeredAt.toISOString(), dueAt: new Date(registeredAt.getTime() + 7 * DAY).toISOString() } });
+  });
   it("reopens an overdue proposal for real draft saving, uses the new deadline in progress and reminders, and does not touch another team", async () => {
     const other = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, inviteCode: randomUUID() });
     await resolveTeamStageTiming(db.manager, other);
