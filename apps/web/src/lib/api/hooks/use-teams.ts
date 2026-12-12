@@ -247,9 +247,10 @@ export const invitationKeys = {
 
 // Hooks - Teams
 
-export function useTeams(params?: TeamQueryParams) {
+export function useTeams(params?: TeamQueryParams, enabled = true) {
   return useQuery({
     queryKey: teamKeys.list(params),
+    enabled,
     queryFn: async () => {
       const searchParams = new URLSearchParams();
       if (params?.page) searchParams.set("page", String(params.page));

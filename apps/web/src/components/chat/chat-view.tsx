@@ -1,15 +1,16 @@
 "use client";
 import { useAuthStore } from "@/lib/stores/auth-store";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { ChatSidebar } from "./chat-sidebar";
 import { MessageList } from "./message-list";
 import { MessageInput } from "./message-input";
 import { ChannelHeader } from "./channel-header";
 import {
   useChannel,
+  useMyChannels,
   useChatSocket,
   useSendMessage,
   useEditMessage,
@@ -23,7 +24,8 @@ interface ChatViewProps {
   token: string;
   currentUserId: string;
   currentUserType: SenderType;
-  defaultChannelId?: string;
+  requestedChannelId?: string | null;
+  requestedTeamId?: string | null;
   className?: string;
 }
 
@@ -31,27 +33,36 @@ export function ChatView({
   token,
   currentUserId,
   currentUserType,
-  defaultChannelId,
+  requestedChannelId,
+  requestedTeamId,
   className,
 }: ChatViewProps) {
   const view = useAuthStore(state => state.user?.impersonation);
-  const [selectedChannelId, setSelectedChannelId] = useState<string | undefined>(undefined);
-  const [hasUserSelected, setHasUserSelected] = useState(false);
+  const [selectedId, setSelectedId] = useState<string>();
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [typingUsers, setTypingUsers] = useState<
     Map<string, Array<{ userId: string; userName: string }>>
   >(new Map());
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const drafts = useRef(new Map<string, string>());
+  const channelMenuButton = useRef<HTMLButtonElement | null>(null);
 
-  // Auto-select default channel when available (only if user hasn't manually selected one)
-  useEffect(() => {
-    if (defaultChannelId && !hasUserSelected) {
-      setSelectedChannelId(defaultChannelId);
-    }
-  }, [defaultChannelId, hasUserSelected]);
+  function openChannels(event: MouseEvent<HTMLButtonElement>) {
+    channelMenuButton.current = event.currentTarget;
+    setSidebarOpen(true);
+  }
 
-  const { data: channel } = useChannel(selectedChannelId || "");
+  const channels = useMyChannels();
+  const available = channels.data?.map(({ channel }) => channel) ?? [];
+  const linkedChannel = requestedChannelId
+    ? available.find(({ id }) => id === requestedChannelId)
+    : requestedTeamId ? available.find(({ teamId, type }) => teamId === requestedTeamId && type === "mentor_team")
+      ?? available.find(({ teamId }) => teamId === requestedTeamId) : undefined;
+  const selected = available.find(({ id }) => id === selectedId) ?? linkedChannel;
+  const selectedChannelId = selected?.id;
+  const { data: channelDetails } = useChannel(selectedChannelId ?? "");
+  const channel = channelDetails ?? selected;
   const sendMessage = useSendMessage();
   const editMessage = useEditMessage();
 
@@ -82,20 +93,15 @@ export function ChatView({
     },
   });
 
-  // Join channel when selected
+  const { isConnected, joinChannel, leaveChannel, sendTyping } = socket;
   useEffect(() => {
-    if (selectedChannelId && socket.isConnected) {
-      socket.joinChannel(selectedChannelId);
-
-      return () => {
-        socket.leaveChannel(selectedChannelId);
-      };
-    }
-  }, [selectedChannelId, socket.isConnected]);
+    if (!selectedChannelId || !isConnected) return;
+    joinChannel(selectedChannelId);
+    return () => { leaveChannel(selectedChannelId); };
+  }, [selectedChannelId, isConnected, joinChannel, leaveChannel]);
 
   const handleSelectChannel = (channelId: string) => {
-    setSelectedChannelId(channelId);
-    setHasUserSelected(true);
+    setSelectedId(channelId);
     setReplyTo(null);
     setEditingMessage(null);
     setSidebarOpen(false);
@@ -111,7 +117,6 @@ export function ChatView({
           messageId: editingMessage.id,
           content,
         });
-        setEditingMessage(null);
       } else {
         // Try WebSocket first, fall back to REST
         try {
@@ -130,10 +135,10 @@ export function ChatView({
   const handleTyping = useCallback(
     (isTyping: boolean) => {
       if (selectedChannelId) {
-        socket.sendTyping(selectedChannelId, isTyping);
+        sendTyping(selectedChannelId, isTyping);
       }
     },
-    [selectedChannelId, socket]
+    [selectedChannelId, sendTyping]
   );
 
   const currentTypingUsers = selectedChannelId
@@ -141,75 +146,85 @@ export function ChatView({
     : [];
 
   return (
-    <div className={cn("flex h-full", className)}>
+    <div className={cn("flex h-full min-h-0 min-w-0", className)}>
       {/* Desktop Sidebar */}
-      <div className="hidden md:block w-72 flex-shrink-0">
+      <aside aria-label="Chat channels" className="hidden w-64 shrink-0 lg:block xl:w-[17.5rem]">
         <ChatSidebar
           selectedChannelId={selectedChannelId}
           onSelectChannel={handleSelectChannel}
         />
-      </div>
+      </aside>
 
-      {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 relative">
+      <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
         {selectedChannelId && channel ? (
           <>
-            {/* Header - sticky at top */}
-            <div className="sticky top-0 z-10 bg-background">
-              <ChannelHeader
-                channel={channel}
-                isConnected={socket.isConnected}
-                onMenuClick={() => setSidebarOpen(true)}
-              />
-            </div>
-
-            {/* Messages - scrollable, with padding for input */}
-            <div className="flex-1 overflow-y-auto pb-20">
-              <MessageList
+            <ChannelHeader
+              channel={channel}
+              isConnected={isConnected}
+              onMenuClick={openChannels}
+              menuClassName="lg:hidden"
+              readOnly={!!view}
+            />
+            <MessageList
+              key={selectedChannelId}
+              channelId={selectedChannelId}
+              currentUserId={currentUserId}
+              currentUserType={currentUserType}
+              onReply={(message) => { setEditingMessage(null); setReplyTo(message); }}
+              onEdit={(message) => { setReplyTo(null); setEditingMessage(message); }}
+              typingUsers={currentTypingUsers}
+              pauseReadReceipts={sidebarOpen}
+            />
+            {view ? (
+              <p className="shrink-0 border-t p-4 text-sm text-muted-foreground">Read-only conversation</p>
+            ) : (
+              <MessageInput
+                key={selectedChannelId}
                 channelId={selectedChannelId}
-                currentUserId={currentUserId}
-                currentUserType={currentUserType}
-                onReply={setReplyTo}
-                onEdit={setEditingMessage}
-                typingUsers={currentTypingUsers}
-              />
-            </div>
-
-            {/* Input - fixed at bottom */}
-            <div className="absolute bottom-0 left-0 right-0 bg-background border-t">
-              {view ? <p className="p-4 text-sm text-muted-foreground">Messages can be viewed only during participant impersonation.</p> : <MessageInput
-                channelId={selectedChannelId}
+                channelName={channel.name}
+                initialDraft={drafts.current.get(selectedChannelId)}
+                onDraftChange={(draft) => {
+                  if (draft) drafts.current.set(selectedChannelId, draft);
+                  else drafts.current.delete(selectedChannelId);
+                }}
                 replyTo={replyTo}
                 editingMessage={editingMessage}
                 onSend={handleSendMessage}
-                onCancelReply={() => setReplyTo(null)}
-                onCancelEdit={() => setEditingMessage(null)}
+                onCancelReply={() => setReplyTo((value) => value === replyTo ? null : value)}
+                onCancelEdit={() => setEditingMessage((value) => value === editingMessage ? null : value)}
                 onTyping={handleTyping}
-              />}
-            </div>
+              />
+            )}
           </>
         ) : (
-          // No channel selected
-          <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground">
-            <MessageSquare className="h-12 w-12 mb-4" />
-            <p className="text-lg font-medium">Select a channel to start chatting</p>
-            <p className="text-sm">Choose a channel from the sidebar</p>
-            <Button
-              variant="outline"
-              className="mt-4 md:hidden"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <Menu className="h-4 w-4 mr-2" />
-              View Channels
-            </Button>
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-5 text-center text-muted-foreground">
+            <span className="grid size-12 place-items-center rounded-xl bg-muted"><MessageSquare aria-hidden className="size-5" /></span>
+            {channels.isPending ? <p role="status" className="text-sm">Loading conversations…</p> :
+              channels.isError ? <>
+                <p role="alert" className="font-semibold">Couldn’t load conversations</p>
+                <Button variant="outline" size="sm" onClick={() => void channels.refetch()}>Try again</Button>
+              </> : <>
+                <h2 className="font-bold text-foreground">{requestedChannelId || requestedTeamId ? "This conversation isn’t available" : available.length ? "Choose a conversation" : "No conversations yet"}</h2>
+                {available.length > 0 && <Button variant="outline" className="mt-2 lg:hidden" onClick={openChannels}><Menu aria-hidden className="size-4" /> View Channels</Button>}
+              </>}
           </div>
         )}
-      </div>
+      </section>
 
       {/* Mobile Sidebar Sheet */}
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-        <SheetContent side="left" className="p-0 w-80">
-          <ChatSidebar
+        <SheetContent
+          side="left"
+          className="w-[min(22rem,90vw)] p-0 motion-reduce:animate-none"
+          onCloseAutoFocus={(event) => {
+            if (!channelMenuButton.current?.isConnected) return;
+            event.preventDefault();
+            channelMenuButton.current.focus();
+          }}
+        >
+          <SheetTitle className="sr-only">Chat channels</SheetTitle>
+          <SheetDescription className="sr-only">Search or select a conversation.</SheetDescription>
+          <ChatSidebar inDrawer
             selectedChannelId={selectedChannelId}
             onSelectChannel={handleSelectChannel}
           />

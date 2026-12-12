@@ -1,17 +1,22 @@
 "use client";
 
-import { Award, Download } from "lucide-react";
+import { useState } from "react";
+import { Award } from "lucide-react";
+import { toast } from "sonner";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { CertificateCard } from "@/components/certificates";
+import { ParticipantPageHeader, ParticipantPageState } from "@/components/participants/participant-page";
 import { useMyCertificates } from "@/lib/api/hooks/use-certificates";
-import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api/client";
 
 function CertificatesContent() {
-  const { data: certificates, isLoading } = useMyCertificates();
+  const { data: certificates, isLoading, isError, refetch } = useMyCertificates();
+  const [downloading, setDownloading] = useState<string | null>(null);
 
-  const handleDownload = async (certificateId: string) => {
+  const download = async (certificateId: string) => {
+    if (downloading) return;
+    setDownloading(certificateId);
     try {
       const document = await api.get<Blob>(`/certificates/my/${certificateId}/download`, { responseType: "blob" });
       const url = URL.createObjectURL(document);
@@ -20,70 +25,36 @@ function CertificatesContent() {
       link.download = `${certificateId}.pdf`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      console.error("Download failed:", error);
+    } catch {
+      toast.error("Could not download the certificate. Try again.");
+    } finally {
+      setDownloading(null);
     }
   };
 
-  if (isLoading) {
-    return (
-      <ParticipantLayout>
-        <div className="space-y-6">
-          <div>
-            <Skeleton className="h-8 w-48" />
-            <Skeleton className="mt-2 h-4 w-64" />
-          </div>
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-64 rounded-lg" />
-            ))}
-          </div>
-        </div>
-      </ParticipantLayout>
-    );
-  }
-
-  const hasCertificates = certificates && certificates.length > 0;
-
   return (
     <ParticipantLayout>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold">My Certificates</h1>
-          <p className="text-muted-foreground">
-            View and download your earned certificates
-          </p>
-        </div>
-
-        {!hasCertificates ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16">
-            <Award className="h-12 w-12 text-muted-foreground" />
-            <h3 className="mt-4 text-lg font-medium">No certificates yet</h3>
-            <p className="mt-2 text-sm text-muted-foreground text-center max-w-md">
-              Certificates are issued after program completion. Keep working on your
-              submissions to earn your certificate.
-            </p>
-          </div>
-        ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {certificates.map((certificate) => (
+      <div className="space-y-5 pb-6 sm:space-y-6">
+        <ParticipantPageHeader title="My Certificates" description="Download and verify certificates issued through the Build Challenge." />
+        {isLoading ? <ParticipantPageState loading title="Loading certificates…" />
+          : isError ? <ParticipantPageState icon={Award} title="Could not load your certificates" retry={() => void refetch()} />
+          : !certificates?.length ? <ParticipantPageState icon={Award} title="No certificates yet" description="Your Build Challenge certificates will appear here after ATF issues them." />
+          : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {certificates.map(certificate => (
               <CertificateCard
                 key={certificate.id}
                 certificate={certificate}
-                onDownload={() => handleDownload(certificate.certificateId)}
+                downloading={downloading === certificate.certificateId}
+                downloadDisabled={downloading !== null}
+                onDownload={() => void download(certificate.certificateId)}
               />
             ))}
-          </div>
-        )}
+          </div>}
       </div>
     </ParticipantLayout>
   );
 }
 
 export default function ParticipantCertificatesPage() {
-  return (
-    <ProtectedRoute portal="participant">
-      <CertificatesContent />
-    </ProtectedRoute>
-  );
+  return <ProtectedRoute portal="participant"><CertificatesContent /></ProtectedRoute>;
 }

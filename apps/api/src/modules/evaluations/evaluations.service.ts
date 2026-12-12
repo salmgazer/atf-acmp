@@ -10,7 +10,10 @@ import {
   Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, In, Not, IsNull } from "typeorm";
+import { Repository, In, Not, IsNull, EntityManager } from "typeorm";
+import { Brief, BriefStatus } from "@/database/entities/brief.entity";
+import { PROPOSAL_REVIEW_RUBRIC_VERSION } from "@acmp/shared";
+import { latestProposalEvaluationJob, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
 import {
@@ -63,11 +66,19 @@ export class EvaluationsService {
   async triggerBatchEvaluation(dto: TriggerEvaluationDto): Promise<{ queued: number; skipped: number; jobs: EvaluationJob[] }> {
     const stage = await this.stageRepo.findOne({ where: { id: dto.stageId, cohortId: dto.cohortId } });
     if (!stage?.isActive || !stage.requiresAiEvaluation) throw new BadRequestException("Stage is not eligible for AI evaluation");
-    const submissions = await this.submissionRepo.find({ where: { stageId: stage.id, status: In(stage.requiresManualApproval ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED]) } });
+    const allowed = stage.workflowKey === "proposal" ? PROPOSAL_REVIEW_STATUSES : stage.requiresManualApproval
+      ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
+    const submissions = await this.submissionRepo.find({ where: { stageId: stage.id, status: In(allowed) } });
     const jobs: EvaluationJob[] = [];
     let skipped = 0;
     for (const submission of submissions) {
       if (dto.teamIds?.length && !dto.teamIds.includes(submission.teamId)) continue;
+      if (stage.workflowKey === "proposal") {
+        const job = await this.queueExistingProposal(submission.teamId, stage.id);
+        if (job) jobs.push(job);
+        else skipped++;
+        continue;
+      }
       const existing = await this.evaluationRepo.findOne({ where: { teamId: submission.teamId, stageId: stage.id } });
       if (existing?.aiEvaluatedAt) { skipped++; continue; }
       const pending = await this.evaluationJobRepo.findOne({ where: { teamId: submission.teamId, stageId: stage.id, status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) } });
@@ -83,6 +94,11 @@ export class EvaluationsService {
     if (!team || team.status === "disqualified") throw new NotFoundException("Eligible team not found");
     const stage = await this.stageRepo.findOne({ where: { id: stageId, cohortId: team.cohortId } });
     if (!stage?.isActive || !stage.requiresAiEvaluation) throw new BadRequestException("Stage is not eligible for AI evaluation");
+    if (stage.workflowKey === "proposal") {
+      const job = await this.queueExistingProposal(teamId, stageId);
+      if (!job) throw new BadRequestException("The proposal is already scored, queued, or no longer eligible for AI review");
+      return job;
+    }
     const submission = await this.submissionRepo.findOne({ where: { teamId, stageId } });
     const allowed = stage.requiresManualApproval ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
     if (!submission || !allowed.includes(submission.status)) throw new BadRequestException("An eligible submitted or approved submission is required");
@@ -94,21 +110,67 @@ export class EvaluationsService {
     return this.enqueue(record);
   }
 
+  private async queueExistingProposal(teamId: string, stageId: string) {
+    const job = await this.evaluationJobRepo.manager.transaction(async manager => {
+      await manager.query("SELECT id FROM teams WHERE id = $1 FOR UPDATE", [teamId]);
+      const team = await manager.findOneBy(Team, { id: teamId });
+      const stage = await manager.findOneBy(Stage, { id: stageId });
+      const submission = await manager.findOneBy(Submission, { teamId, stageId });
+      if (team && stage && submission) return this.recordProposalJob(manager, stage, team, submission);
+    });
+    if (job) await this.dispatchPendingJob(job.id).catch(() => this.logger.warn(`Proposal job ${job.id} will be dispatched by queue reconciliation`));
+    return job;
+  }
+
+  /** Called in a transaction that holds the team lock, including during submission. */
+  async recordProposalJob(manager: EntityManager, stage: Stage, team: Team, submission: Submission) {
+    const context = proposalEvaluationContext(stage, team, submission);
+    if (!context || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status)) return;
+    if (!await manager.existsBy(Brief, { id: context.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED })) return;
+    const existing = await manager.findOneBy(Evaluation, { teamId: team.id, stageId: stage.id });
+    if (existing?.aiEvaluatedAt && sameProposalEvaluation(context, existing.proposalContext) && !stage.requirements?.proposalAiAutoApproval) return;
+    const pending = await manager.findOneBy(EvaluationJob, { teamId: team.id, stageId: stage.id,
+      status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) });
+    if (pending && sameProposalEvaluation(context, pending.proposalContext)) return;
+    if (pending) await manager.update(EvaluationJob, pending.id, { status: EvaluationJobStatus.CANCELLED, error: "A newer proposal replaced this review" });
+    const id = randomUUID();
+    return manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id,
+      stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING, proposalContext: context }));
+  }
+
+  async getProposalReview(submissionId: string) {
+    const submission = await this.submissionRepo.findOne({ where: { id: submissionId }, relations: ["stage", "team", "team.brief"] });
+    if (!submission?.stage || submission.stage.workflowKey !== "proposal") throw new NotFoundException("Proposal not found");
+    const context = submission.team?.brief?.status === BriefStatus.APPROVED
+      ? proposalEvaluationContext(submission.stage, submission.team, submission) : undefined;
+    if (!context) return { evaluation: null, job: null, canQueue: false };
+    const [evaluation, job] = await Promise.all([
+      this.evaluationRepo.findOneBy({ teamId: submission.teamId, stageId: submission.stageId }),
+      latestProposalEvaluationJob(this.evaluationJobRepo.manager, submission.teamId, submission.stageId, context),
+    ]);
+    const current = sameProposalEvaluation(context, evaluation?.proposalContext) ? evaluation : null;
+    return { evaluation: current, job: job ? { status: job.status, progress: job.progress } : null,
+      canQueue: (!current || !!submission.stage.requirements?.proposalAiAutoApproval) && !submission.approvedAt && PROPOSAL_REVIEW_STATUSES.includes(submission.status) &&
+        (!job || ![EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING].includes(job.status)) };
+  }
+
   async dispatchPendingJob(id: string): Promise<void> {
     const record = await this.evaluationJobRepo.findOne({ where: { id, status: EvaluationJobStatus.PENDING } });
     if (record && !await this.evaluationQueue.getJob(record.bullJobId || id)) await this.enqueue(record);
   }
 
   private async enqueue(record: EvaluationJob): Promise<EvaluationJob> {
-    record.bullJobId = record.id;
-    await this.evaluationJobRepo.save(record);
+    if (record.bullJobId !== record.id) {
+      record.bullJobId = record.id;
+      await this.evaluationJobRepo.update({ id: record.id, status: EvaluationJobStatus.PENDING }, { bullJobId: record.id });
+    }
     try {
       await this.evaluationQueue.add(EVALUATION_JOB_TYPES.EVALUATE_SUBMISSION,
         { teamId: record.teamId, stageId: record.stageId, cohortId: record.cohortId, evaluationJobId: record.id },
-        { ...DEFAULT_JOB_OPTIONS, jobId: record.id });
+        { ...DEFAULT_JOB_OPTIONS, jobId: record.id, ...(record.proposalContext ? { priority: 10 } : {}) });
       return record;
     } catch (error) {
-      await this.evaluationJobRepo.update(record.id, { status: EvaluationJobStatus.PENDING, error: "Queue enqueue failed: " + (error as Error).message });
+      await this.evaluationJobRepo.update({ id: record.id, status: EvaluationJobStatus.PENDING }, { error: "Queue enqueue failed: " + (error as Error).message });
       throw error;
     }
   }
@@ -174,10 +236,7 @@ export class EvaluationsService {
   }> {
     const { cohortId, stageId, teamId, needsHumanReview, isPublished, page = 1, limit = 20 } = query;
 
-    const qb = this.evaluationRepo
-      .createQueryBuilder("evaluation")
-      .leftJoinAndSelect("evaluation.team", "team")
-      .leftJoinAndSelect("evaluation.stage", "stage");
+    const qb = this.currentEvaluations();
 
     if (cohortId) {
       qb.andWhere("evaluation.cohortId = :cohortId", { cohortId });
@@ -210,6 +269,23 @@ export class EvaluationsService {
     return { data, total, page, limit };
   }
 
+  private currentEvaluations() {
+    return this.evaluationRepo.createQueryBuilder("evaluation")
+      .leftJoinAndSelect("evaluation.team", "team")
+      .leftJoinAndSelect("evaluation.stage", "stage")
+      .andWhere(`(stage.workflow_key IS DISTINCT FROM 'proposal' OR EXISTS (
+        SELECT 1 FROM submissions s JOIN briefs b ON b.id = team.brief_id AND b.deleted_at IS NULL AND b.status = 'approved'
+        WHERE s.id::text = evaluation.proposal_context->>'submissionId' AND s.deleted_at IS NULL
+          AND s.team_id = evaluation.team_id AND s.stage_id = evaluation.stage_id AND s.submitted_at IS NOT NULL
+          AND s.status <> 'draft' AND (s.status <> 'rejected' OR s.feedback->>'proposalDecisionSource' = 'ai') AND team.status <> 'disqualified'
+          AND s.version::text = evaluation.proposal_context->>'submissionVersion'
+          AND b.id::text = evaluation.proposal_context->>'briefId'
+          AND s.content->>'briefId' = b.id::text
+          AND team.brief_assignment_id::text = evaluation.proposal_context->>'briefAssignmentId'
+          AND evaluation.proposal_context->>'rubricVersion' = :proposalRubricVersion
+      ))`, { proposalRubricVersion: String(PROPOSAL_REVIEW_RUBRIC_VERSION) });
+  }
+
   async getEvaluation(id: string): Promise<Evaluation> {
     const evaluation = await this.evaluationRepo.findOne({
       where: { id },
@@ -219,15 +295,19 @@ export class EvaluationsService {
     if (!evaluation) {
       throw new NotFoundException("Evaluation not found");
     }
+    if (evaluation.stage?.workflowKey === "proposal" && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id }).getExists()) {
+      throw new NotFoundException("This review belongs to a previous proposal version");
+    }
 
     return evaluation;
   }
 
   async getEvaluationForTeam(teamId: string, stageId: string): Promise<Evaluation | null> {
-    return this.evaluationRepo.findOne({
+    const evaluation = await this.evaluationRepo.findOne({
       where: { teamId, stageId },
       relations: ["stage"],
     });
+    return evaluation?.stage?.workflowKey === "proposal" ? null : evaluation;
   }
 
   async getJobs(query: JobQueryDto): Promise<{
@@ -282,18 +362,19 @@ export class EvaluationsService {
   // ============ Queue Status Methods ============
 
   async getQueueStatus(): Promise<QueueStatusResponse> {
-    const [waiting, active, completed, failed, delayed] = await Promise.all([
+    const [waiting, active, completed, failed, delayed, prioritized] = await Promise.all([
       this.evaluationQueue.getWaitingCount(),
       this.evaluationQueue.getActiveCount(),
       this.evaluationQueue.getCompletedCount(),
       this.evaluationQueue.getFailedCount(),
       this.evaluationQueue.getDelayedCount(),
+      this.evaluationQueue.getPrioritizedCount(),
     ]);
 
     const isPaused = await this.evaluationQueue.isPaused();
 
     return {
-      waiting,
+      waiting: waiting + prioritized,
       active,
       completed,
       failed,
@@ -319,14 +400,21 @@ export class EvaluationsService {
   // ============ Stats Methods ============
 
   async getStageStats(cohortId: string, stageId: string): Promise<EvaluationStatsResponse> {
-    const submissions = await this.submissionRepo.count({
-      where: {
-        stageId,
-        status: In([SubmissionStatus.SUBMITTED, SubmissionStatus.LATE]),
-      },
+    const stage = await this.stageRepo.findOne({ where: { id: stageId, cohortId } });
+    const isProposal = stage?.workflowKey === "proposal";
+    const submissions = isProposal ? await this.submissionRepo.createQueryBuilder("proposal")
+      .where("proposal.stageId = :stageId", { stageId })
+      .andWhere("(proposal.status IN (:...statuses) OR (proposal.status = :rejected AND proposal.feedback->>'proposalDecisionSource' = 'ai'))", {
+        statuses: [...PROPOSAL_REVIEW_STATUSES, SubmissionStatus.APPROVED],
+        rejected: SubmissionStatus.REJECTED,
+      })
+      .getCount() : await this.submissionRepo.count({
+      where: { stageId, status: In([SubmissionStatus.SUBMITTED, SubmissionStatus.LATE]) },
     });
 
-    const evaluations = await this.evaluationRepo.find({
+    const evaluations = isProposal ? await this.currentEvaluations()
+      .andWhere("evaluation.cohortId = :cohortId AND evaluation.stageId = :stageId", { cohortId, stageId })
+      .select(["evaluation.id", "evaluation.aiEvaluatedAt", "evaluation.finalScore"]).getMany() : await this.evaluationRepo.find({
       where: { cohortId, stageId },
       select: ["id", "aiEvaluatedAt", "finalScore"],
     });
@@ -354,7 +442,7 @@ export class EvaluationsService {
     return {
       totalTeams: submissions,
       evaluated,
-      pending: submissions - evaluated,
+      pending: Math.max(0, submissions - evaluated),
       failed: failedJobs,
       averageScore: Math.round(avgScore * 100) / 100,
       averageProcessingTime: Math.round(avgProcessingTime),
@@ -378,6 +466,7 @@ export class EvaluationsService {
     }
 
     if (!evaluation.stage) throw new BadRequestException("Evaluation stage is missing");
+    if (evaluation.stage.workflowKey === "proposal") throw new BadRequestException("Record the decision in the proposal review screen");
     const humanOverallScore = scoreAgainstRubric(evaluation.stage.evaluationCriteria || DEFAULT_EVALUATION_CRITERIA, dto.scores);
 
     evaluation.humanScores = dto.scores;
@@ -394,6 +483,10 @@ export class EvaluationsService {
   }
 
   async publishEvaluations(evaluationIds: string[]): Promise<number> {
+    const selected = await this.evaluationRepo.find({ where: { id: In(evaluationIds) }, relations: ["stage"] });
+    if (selected?.some(evaluation => evaluation.stage?.workflowKey === "proposal")) {
+      throw new BadRequestException("Share proposal feedback through the proposal review decision");
+    }
     const result = await this.evaluationRepo.update(
       { id: In(evaluationIds) },
       { isPublished: true, publishedAt: new Date() },

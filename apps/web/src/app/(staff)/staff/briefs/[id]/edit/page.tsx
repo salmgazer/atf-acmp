@@ -90,7 +90,7 @@ function StaffEditBriefContent({ id }: { id: string }) {
           </Button>
           <div className="flex-1">
             <div className="flex items-center gap-3 mb-1">
-              <h1 className="text-2xl font-bold tracking-tight">Edit Brief</h1>
+              <h1 className="staff-page-title">Edit Brief</h1>
               <Badge variant={config.variant}>{config.label}</Badge>
             </div>
             <p className="text-muted-foreground">{brief.title}</p>

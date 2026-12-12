@@ -1,16 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   useChannelMembers,
@@ -19,13 +19,12 @@ import {
   type SenderType,
 } from "@/lib/api/hooks/use-chat";
 import {
-  Menu,
+  PanelLeft,
   Users,
   UserCircle,
   Megaphone,
   MessageSquare,
   Hash,
-  Wifi,
   WifiOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -41,80 +40,86 @@ const channelIcons: Record<ChannelType, typeof Hash> = {
 interface ChannelHeaderProps {
   channel: ChatChannel;
   isConnected: boolean;
-  onMenuClick: () => void;
-  actions?: React.ReactNode;
+  onMenuClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  menuClassName?: string;
+  readOnly?: boolean;
+  actions?: ReactNode;
 }
 
 export function ChannelHeader({
   channel,
   isConnected,
   onMenuClick,
+  menuClassName = "md:hidden",
+  readOnly,
   actions,
 }: ChannelHeaderProps) {
   const [showMembers, setShowMembers] = useState(false);
-  const { data: members } = useChannelMembers(channel.id);
+  const { data: members, isLoading, isError, refetch } = useChannelMembers(channel.id);
 
   const Icon = channelIcons[channel.type] || Hash;
 
   return (
-    <div className="flex items-center gap-3 px-4 py-2.5 border-b bg-background">
-      {/* Mobile menu button */}
+    <header className="flex min-h-16 shrink-0 items-center gap-1.5 border-b border-border/70 bg-card px-2.5 py-2 sm:gap-3 sm:px-5">
       <Button
         variant="ghost"
         size="icon"
-        className="md:hidden h-8 w-8"
+        aria-label="Browse channels"
+        className={cn("size-10 shrink-0 rounded-xl", menuClassName)}
         onClick={onMenuClick}
       >
-        <Menu className="h-4 w-4" />
+        <PanelLeft aria-hidden className="size-5" />
       </Button>
-
-      {/* Channel icon */}
-      <Icon className="h-4 w-4 text-muted-foreground hidden md:block" />
-
-      {/* Channel name */}
-      <div className="flex-1 min-w-0">
-        <h2 className="font-medium text-sm truncate">{channel.name}</h2>
+      <span className="hidden size-10 shrink-0 place-items-center rounded-xl bg-sidebar-accent text-sidebar-accent-foreground lg:grid">
+        <Icon aria-hidden className="size-5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate text-base font-bold tracking-tight" title={channel.name}>{channel.name}</h2>
         {channel.description && (
-          <p className="text-xs text-muted-foreground truncate hidden sm:block">
+          <p className="mt-0.5 hidden truncate text-xs text-muted-foreground sm:block">
             {channel.description}
           </p>
         )}
       </div>
-
-      {actions}
-      {/* Connection status indicator */}
-      {isConnected ? (
-        <Wifi className="h-3.5 w-3.5 text-green-500" />
-      ) : (
-        <WifiOff className="h-3.5 w-3.5 text-muted-foreground" />
+      {!readOnly && (
+        <span
+          title={isConnected ? "Live updates connected" : "Live updates paused"}
+          className="mr-0.5 flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
+        >
+          {isConnected ? (
+            <span aria-hidden className="size-2 rounded-full bg-emerald-500" />
+          ) : (
+            <WifiOff aria-hidden className="size-3.5" />
+          )}
+          <span className="sr-only md:not-sr-only">{isConnected ? "Live" : "Live updates paused"}</span>
+        </span>
       )}
-
-      {/* Members button */}
+      {actions}
       <Sheet open={showMembers} onOpenChange={setShowMembers}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="h-8 w-8">
-            <Users className="h-4 w-4" />
+          <Button variant="ghost" size="icon" aria-label="Channel members" className="size-10 shrink-0 rounded-xl text-muted-foreground">
+            <Users aria-hidden className="size-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>Channel Members</SheetTitle>
+        <SheetContent className="flex w-[min(22rem,90vw)] flex-col motion-reduce:animate-none">
+          <SheetHeader className="shrink-0 pr-5 text-left">
+            <SheetTitle>Channel members</SheetTitle>
+            <SheetDescription>{channel.name}</SheetDescription>
           </SheetHeader>
-          <ScrollArea className="h-[calc(100vh-100px)] mt-4">
-            <div className="space-y-2">
-              {members?.map((member) => (
-                <MemberItem key={member.id} member={member} />
-              ))}
-              {(!members || members.length === 0) && (
-                <p className="text-sm text-muted-foreground text-center py-4">
-                  No members found
-                </p>
-              )}
-            </div>
-          </ScrollArea>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+            {members?.map((member) => <MemberItem key={member.id} member={member} />)}
+            {isLoading && <p role="status" className="py-3 text-sm text-muted-foreground">Loading members…</p>}
+            {isError && !members && (
+              <div className="space-y-2 py-3 text-sm">
+                <p>Members couldn’t load.</p>
+                <Button variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button>
+              </div>
+            )}
+            {members?.length === 0 && <p className="py-3 text-sm text-muted-foreground">No members found.</p>}
+          </div>
         </SheetContent>
       </Sheet>
-    </div>
+    </header>
   );
 }
 

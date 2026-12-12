@@ -191,7 +191,7 @@ function MentorDetailContent({ id }: { id: string }) {
                 </div>
               )}
               <div>
-                <h1 className="text-2xl font-bold tracking-tight">
+                <h1 className="staff-page-title">
                   {mentor.firstName} {mentor.lastName}
                 </h1>
                 <div className="flex items-center gap-2 mt-1">

@@ -148,12 +148,12 @@ export function AdminPeerReviews({ cohortId, stages }: AdminPeerReviewsProps) {
         <CardContent className="pt-6">
           <div className="flex items-center gap-4">
             <Label>Filter by Stage:</Label>
-            <Select value={selectedStageId} onValueChange={setSelectedStageId}>
-              <SelectTrigger className="w-64">
+            <Select value={selectedStageId || "all"} onValueChange={(value) => setSelectedStageId(value === "all" ? "" : value)}>
+              <SelectTrigger aria-label="Filter reviews by stage" className="w-full sm:w-64">
                 <SelectValue placeholder="All Stages" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">All Stages</SelectItem>
+                <SelectItem value="all">All Stages</SelectItem>
                 {stages?.map((stage) => (
                   <SelectItem key={stage.id} value={stage.id}>
                     Stage {stage.number}: {stage.name}

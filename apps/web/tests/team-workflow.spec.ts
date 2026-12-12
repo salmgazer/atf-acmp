@@ -4,7 +4,7 @@ const date = "2040-02-01T23:59:00.000Z";
 const briefAnswers = { hasOrganization: "No", setting: "Community clinics", sector: "Healthcare", country: "Ghana", city: "Accra", title: "Missed clinic appointments", problemStatement: "Patients miss appointments in community clinics.", description: "Patients cannot easily track their appointments.", affected: "About 100 people, based on clinic records.", cost: "Lost time and delayed care.", workarounds: "Paper cards are often misplaced.", urgency: "The clinic serves more patients now.", expectedOutcomes: "Fewer missed appointments.", improvement: "More patients attend on time.", dataDescription: "Two years of clinic appointment records.", contactName: "External Contact", contactRole: "Clinic manager", contactEmail: "contact@example.test", contactPhone: "+233123456789", contactConnection: "Manages appointments.", contactSupport: "Yes", contactConsent: true, discovery: "Research", discoveryDetails: "We interviewed clinic users.", consultationCount: 3, findings: "Appointment cards are often lost.", q1: "judgement", q2: "good_records", q3: "hard", q4: "yes", q5: "clear", q6: "very_often", contactReviewed: "Yes", q7: "meaningful", q8: "local", sensitivities: ["Health information"], conflict: "No", original: true, acceptReview: true, shareWithTeams: false };
 const proposalAnswers = { projectName: "Clinic reminders", summary: "Help patients keep their appointments.", learning: "Patients need reminders.", solution: "A reminder service.", aiApproach: "Classify incoming requests.", whyAi: "Understand varied messages.", technology: "TypeScript and PostgreSQL.", dataPermission: "Clinic data with permission.", llmPlatform: "To be agreed with ATF", creditsPlan: "Small prototype tests.", demoScope: "Working reminders.", milestones: [1, 2, 3].map(i => ({ milestone: `Milestone ${i}`, date: `2040-01-0${i}` })), testing: "Test with clinic volunteers.", risks: "Data delays; start with synthetic data.", responsibleAi: "Keep a human reviewer.", directBeneficiaries: "Clinic patients.", indirectBeneficiaries: "Families.", indicators: [1, 2].map(i => ({ indicator: `Metric ${i}`, measurement: "Survey", target: "20" })), impactType: "Social impact", impactExplanation: "Improved access to care.", afterChallenge: "Pilot with another clinic.", skills: "Research and engineering.", mentorSupport: ["Technical or AI"], mentorSupportDetails: "Review the architecture.", weeklyHours: 6, original: true, aiWriting: "No", acceptRules: true, shareWithContact: true, surveyConsent: true };
 
-async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; viewer?: boolean; passed?: boolean; own?: boolean; choosing?: boolean; noTeam?: boolean; failProgress?: boolean; warmup?: boolean; missingExercise?: boolean; rolling?: boolean; formationClosed?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { staff?: boolean; viewer?: boolean; passed?: boolean; own?: boolean; choosing?: boolean; noTeam?: boolean; failProgress?: boolean; warmup?: boolean; missingExercise?: boolean; rolling?: boolean; formationClosed?: boolean; suitabilityWarning?: boolean } = {}) {
   const portal = options.staff ? "staff" : "participant";
   const user = { id: participantId, role: options.staff ? options.viewer ? "viewer" : "program_manager" : "participant", firstName: "Synthetic", lastName: "Lead", email: "synthetic@example.test", participantId: "SYNTHETIC-ID", participant: { id: participantId, cohortId }, cohortId, status: "assigned", onboardingComplete: true, mustChangePassword: false, country: "Ghana", skills: [], interests: [] };
   const team = { id: teamId, name: "Synthetic team", cohortId, briefId: options.choosing ? null : briefId, briefPreference: options.own ? "own" : "partner", githubRepoUrl: "https://github.com/example/project" };
@@ -38,7 +38,13 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
       if (method === "POST") { const body = request.postDataJSON(); own = { ...own, answers: body.answers, fileUrls: body.fileUrls, status: body.submit ? "submitted" : "draft" }; }
       data = own;
     } else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}/review`)) data = { id: briefId, status: request.postDataJSON().action };
-    else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}`)) data = { answers: briefAnswers, fileUrls: [], minimumConsultations: 3 };
+    else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}`)) data = {
+      answers: briefAnswers,
+      fileUrls: [],
+      minimumConsultations: 3,
+      suitabilityRevision: date,
+      suitabilityWarnings: options.suitabilityWarning ? ["Confirm what AI would do that simpler automation cannot."] : [],
+    };
     else if (path.includes("/admin/submissions/")) {
       if (path.endsWith("/evaluate")) submission = { ...submission, status: "evaluated", evaluatedAt: "2026-11-18T12:00:00Z", feedback: { proposalScores: request.postDataJSON().criterionScores } };
       else if (path.endsWith("/approve")) submission = { ...submission, status: "approved" };
@@ -63,7 +69,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
 
 test("six steps use completion events, with no evaluation-stage participant submission", async ({ page, context }) => {
   const state = await setup(page, context); await page.goto("/participant/submissions");
-  await expect(page.getByRole("heading", { name: "Your team’s six steps" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Submissions", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /^[1-6]\. / })).toHaveCount(6);
   await expect(page.getByRole("link", { name: "Open proposal", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open final submission" })).toHaveCount(0);
@@ -71,6 +77,41 @@ test("six steps use completion events, with no evaluation-stage participant subm
   await expect(review).toContainText("No separate form is required"); await expect(review.getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Browse mentors and book your first call" })).toHaveCount(0);
   expect(state.writes).toEqual([]);
+});
+
+test("the participant roadmap opens warmup and evaluation during proposal review", async ({ page, context }) => {
+  const state = await setup(page, context);
+  state.progress.automaticProposalReview = true;
+  state.progress.proposal.status = "pending_approval";
+  state.progress.steps[2].status = "awaiting_review";
+  state.progress.steps[3].status = "available";
+  state.progress.steps[4].status = "awaiting_review";
+  await page.goto("/participant/dashboard");
+  const current = page.getByRole("region", { name: "Submit a proposal", exact: true });
+  await expect(current).toContainText("Awaiting AI approval");
+  await expect(current.getByRole("link", { name: "View proposal" })).toHaveAttribute("href", "/participant/submissions/workflow-stage-proposal");
+  await expect(current.getByRole("timer")).toHaveCount(0);
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  const proposal = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) });
+  const warmup = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
+  await expect(proposal).toHaveAttribute("data-state", "current");
+  await expect(proposal).toContainText("Awaiting AI approval");
+  await expect(warmup).toHaveAttribute("data-state", "current");
+  await expect(warmup.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/participant/submissions/workflow-stage-warmup");
+  const evaluation = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Pass evaluation", exact: true }) });
+  await expect(evaluation).toContainText("Awaiting evaluation");
+  await expect(evaluation.getByRole("link", { name: "View stage" })).toHaveAttribute("href", "/participant/submissions#stage-evaluation");
+  const build = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Build and submit", exact: true }) });
+  await expect(build).toHaveAttribute("data-state", "locked");
+  await expect(build).toContainText("Available after your proposal is approved");
+  await page.goto("/participant/submissions");
+  const proposalStage = page.getByRole("region", { name: "3. Submit a proposal", exact: true });
+  await expect(proposalStage.getByText("Awaiting AI approval")).toBeVisible();
+  await expect(proposalStage.getByRole("timer")).toHaveCount(0);
+  await expect(proposalStage.locator("time")).toHaveAttribute("datetime", date);
+  await expect(proposalStage.getByRole("link", { name: "View proposal", exact: true })).toBeVisible();
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByRole("button", { name: "Submit warmup for AI evaluation" })).toBeEnabled();
 });
 
 test("the dashboard roadmap and completed problem stage link directly to the assigned brief", async ({ page, context }) => {
@@ -89,6 +130,73 @@ test("the dashboard roadmap and completed problem stage link directly to the ass
   await stage.getByRole('link', { name: 'Community clinic problem' }).click();
   await expect(page.getByRole('heading', { name: 'Community clinic problem', exact: true })).toBeVisible();
   expect(state.writes).toEqual([]);
+});
+
+test("the dashboard and stages explain that saved rankings are awaiting assignment", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { choosing: true, rolling: true });
+  progress.steps[1].status = "awaiting_assignment";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/participant/dashboard");
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  const problem = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Choose a problem", exact: true }) });
+  await expect(problem).toContainText("Awaiting brief assignment");
+  await expect(problem).toContainText("This stage completes when ATF assigns a brief.");
+  await expect(problem.getByRole("link", { name: "View rankings" })).toHaveAttribute("href", "/participant/briefs/rank");
+  const proposal = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) });
+  await expect(proposal).toHaveAttribute("data-state", "locked");
+
+  await page.goto("/participant/submissions");
+  const stage = page.locator("section").filter({ has: page.getByRole("heading", { name: "2. Choose a problem", exact: true }) });
+  await expect(stage).toContainText("Awaiting brief assignment");
+  await expect(stage.getByRole("link", { name: "View rankings" })).toHaveAttribute("href", "/participant/briefs/rank");
+});
+
+test("an assigned brief waiting for registration links the lead directly to the team page", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { rolling: true });
+  progress.team.registered = false;
+  progress.steps[1].completed = false;
+  progress.steps[1].status = "awaiting_registration";
+  progress.steps[1].timing.dueAt = "2020-12-06T09:10:00.000Z";
+  progress.steps[2].status = "locked";
+  await page.goto("/participant/dashboard");
+  const current = page.getByRole("region", { name: "Choose a problem", exact: true });
+  await expect(current.getByRole("link", { name: "Go to team registration" })).toHaveAttribute("href", "/participant/team");
+  const roadmap = page.getByRole("region", { name: "Programme roadmap" });
+  const problem = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Choose a problem", exact: true }) });
+  await expect(problem).toContainText("Team registration required");
+  await expect(problem.getByRole("link", { name: "Go to team registration" })).toHaveAttribute("href", "/participant/team");
+  await expect(problem.getByRole("link", { name: "Community clinic problem" })).toBeVisible();
+  await expect(problem).not.toContainText("overdue");
+  await expect(roadmap.getByText("Available after your team is registered.")).toBeVisible();
+
+  await page.goto("/participant/submissions");
+  const stage = page.locator("section").filter({ has: page.getByRole("heading", { name: "2. Choose a problem", exact: true }) });
+  await expect(stage.getByRole("link", { name: "Go to team registration" })).toHaveAttribute("href", "/participant/team");
+  await expect(stage.getByRole("link", { name: "Rank briefs" })).toHaveCount(0);
+  await expect(stage).not.toContainText("overdue");
+});
+
+test("saved deadlines display without timers while a stage is locked", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { rolling: true, warmup: true });
+  const warmup = progress.steps.find((step: { key: string }) => step.key === "warmup");
+  warmup.status = "locked";
+  warmup.timing.unlocked = false;
+  await page.goto("/participant/dashboard");
+  const card = page.getByRole("region", { name: "Programme roadmap" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
+  await expect(card).toContainText("Upcoming · Locked");
+  await expect(card.locator("time")).toHaveAttribute("datetime", warmup.deadline);
+  await expect(card.getByRole("timer")).toHaveCount(0);
+  await expect(page.getByText("Stage 4: Team warmup", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("No deadlines for open stages", { exact: true })).toBeVisible();
+
+  await page.goto("/participant/submissions");
+  const stage = page.locator("section").filter({ has: page.getByRole("heading", { name: "4. Team warmup", exact: true }) });
+  await expect(stage.locator("time")).toHaveAttribute("datetime", warmup.deadline);
+  await expect(stage.getByRole("timer")).toHaveCount(0);
+  warmup.status = "available";
+  warmup.timing.unlocked = true;
+  await page.reload();
+  await expect(stage.getByRole("timer")).toContainText("remaining");
 });
 
 test("membership is required and a non-submission step has no form even at a direct URL", async ({ page, context }) => {
@@ -115,7 +223,7 @@ test("the own-problem form validates conditional answers and saves private draft
 
 test("proposal fields preserve milestones and use the assigned brief without asking users to choose it again", async ({ page, context }) => {
   const state = await setup(page, context); await page.goto("/participant/submissions/workflow-stage-proposal");
-  await expect(page.getByText("For your assigned brief: Community clinic problem.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Assigned brief: Community clinic problem", { exact: true })).toBeVisible();
   await page.getByLabel("Project name", { exact: true }).fill("Updated project name");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved successfully" })).toBeVisible();
@@ -182,6 +290,30 @@ test("staff reads private brief evidence and records an explained contact verifi
   expect(state.writes[0]).toMatchObject({ path: `/api/admin/team-workflow/briefs/${briefId}/review`, body: { action: "approved", contactVerified: true } });
 });
 
+test("staff sees recommendations and can approve a suitability exception with a reason", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true, suitabilityWarning: true });
+  await page.goto(`/staff/briefs/${briefId}`);
+  const warnings = page.getByRole("region", { name: "Suitability warnings" });
+  await expect(warnings).toContainText("Confirm what AI would do that simpler automation cannot.");
+  const approve = page.getByRole("button", { name: "Approve with exception", exact: true });
+
+  await expect(approve).toBeDisabled();
+  await page.getByLabel("Review reason (required)").fill("Evidence shows AI can interpret varied notes beyond straightforward rules.");
+  await expect(page.getByRole("button", { name: "Request changes", exact: true })).toBeEnabled();
+  await expect(approve).toBeDisabled();
+  await warnings.getByRole("checkbox").check();
+  await approve.click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(state.writes[0]).toMatchObject({
+    path: `/api/admin/team-workflow/briefs/${briefId}/review`,
+    body: {
+      action: "approved",
+      feedback: "Evidence shows AI can interpret varied notes beyond straightforward rules.",
+      acknowledgedSuitabilityRevision: date,
+    },
+  });
+});
+
 test("staff scores all proposal criteria before an explicit approval", async ({ page, context }) => {
   const state = await setup(page, context, { staff: true }); await page.goto(`/staff/submissions/proposals/${submissionId}`);
   const approve = page.getByRole("button", { name: "Approve proposal", exact: true }); await expect(approve).toBeDisabled();
@@ -199,6 +331,53 @@ test("read-only staff can inspect proposals but cannot score or approve", async 
   await expect(page.getByRole("heading", { name: "Proposal review — Synthetic team" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save criterion scores" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Approve proposal" })).toHaveCount(0);
+});
+
+test("staff can use the AI assessment as a draft without approving the proposal", async ({ page, context }) => {
+  const { stages, writes } = await setup(page, context, { staff: true });
+  await page.route(`**/api/admin/submissions/${submissionId}`, route => route.fulfill({ json: {
+    id: submissionId, teamId, stageId: stages[2].id, stage: { ...stages[2], requiresAiEvaluation: true },
+    team: { id: teamId, name: "Synthetic team" }, status: "pending_approval", content: proposalAnswers,
+    fileUrls: [], version: 2,
+  } }));
+  await page.route(`**/api/admin/evaluations/proposal/${submissionId}`, route => route.fulfill({ json: {
+    canQueue: false, job: { status: "completed", progress: 100 }, evaluation: {
+      aiOverallScore: 70, aiFeedback: "Explain how you will measure missed appointments.",
+      evidenceLimitations: ["survey.pdf could not be read"], proposalContext: { submissionVersion: 2 },
+      aiScores: ["problem", "solution", "feasibility", "responsible_ai", "impact", "capacity"].map(criterionId => ({
+        criterionId, score: 3.5, maxScore: 5, explanation: "The proposal cites a clinic pilot.",
+      })),
+    },
+  } }));
+  await page.goto(`/staff/submissions/proposals/${submissionId}`);
+  await expect(page.getByText("survey.pdf could not be read")).toBeVisible();
+  await page.getByRole("button", { name: "Use AI scores as a draft" }).click();
+  await expect(page.getByLabel("Understanding of the problem")).toHaveValue("3.5");
+  await expect(page.getByRole("button", { name: "Approve proposal", exact: true })).toBeDisabled();
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: "Save criterion scores" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].body).toMatchObject({ expectedVersion: 2, criterionScores: { problem: 3.5 } });
+});
+
+test("automatic proposal decisions are visible to staff without manual decision controls", async ({ page, context }) => {
+  const { stages, writes } = await setup(page, context, { staff: true });
+  await page.route(`**/api/admin/submissions/${submissionId}`, route => route.fulfill({ json: {
+    id: submissionId, teamId, stageId: stages[2].id,
+    stage: { ...stages[2], requiresAiEvaluation: true, requirements: { proposalAiAutoApproval: true } },
+    team: { id: teamId, name: "Synthetic team" }, status: "rejected", content: proposalAnswers, fileUrls: [], version: 2,
+    feedback: { proposalDecisionSource: "ai" },
+    rejectionReason: "Responsible AI (2/5): Explain how you will protect patient data.",
+  } }));
+  await page.route(`**/api/admin/evaluations/proposal/${submissionId}`, route => route.fulfill({ json: {
+    canQueue: false, job: { status: "completed", progress: 100 }, evaluation: { aiOverallScore: 90, proposalContext: { submissionVersion: 2 } },
+  } }));
+  await page.goto(`/staff/submissions/proposals/${submissionId}`);
+  await expect(page.getByText("Status: AI requested changes")).toBeVisible();
+  await expect(page.getByText("Responsible AI (2/5): Explain how you will protect patient data.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use AI scores as a draft" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Approve proposal" })).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { passed: true }]) test(`dashboard shows the full roadmap with only unlocked actions: ${JSON.stringify(options)}`, async ({ page, context }) => {
@@ -219,12 +398,25 @@ for (const options of [{ noTeam: true }, { choosing: true, own: true }, {}, { pa
     } else await expect(card.getByRole("link")).toBeVisible();
   }
   await expect(page.getByText(`Stage ${options.noTeam ? 1 : options.passed ? 6 : options.choosing ? 2 : 3} of 6`, { exact: true })).toBeVisible();
-  await expect(page.getByText("No upcoming deadlines", { exact: true })).toHaveCount(0);
+  const current = page.getByRole("region", { name: state.progress.steps.find((step: { completed: boolean }) => !step.completed).name, exact: true });
+  const next = options.noTeam ? ["Find or form a team", "/participant/team"] : options.choosing ? ["Open team brief", "/participant/briefs/own"] : options.passed ? ["Open final submission", "/participant/submissions/workflow-stage-build"] : ["Open proposal", "/participant/submissions/workflow-stage-proposal"];
+  await expect(current.getByRole("link", { name: next[0], exact: true })).toHaveAttribute("href", next[1]);
+  await expect(page.getByText("No deadlines for open stages", { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   if (!options.noTeam && !options.choosing) {
     await roadmap.getByRole("link", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("heading", { name: options.passed ? "Final MVP submission" : "Team proposal", exact: true })).toBeVisible();
   }
+});
+
+test("the dashboard shows the programme as complete when every stage is completed", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { passed: true });
+  for (const step of progress.steps) Object.assign(step, { completed: true, status: "completed" });
+  await page.goto("/participant/dashboard");
+  const summary = page.getByRole("region", { name: "Programme complete", exact: true });
+  await expect(summary.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "6");
+  await expect(summary.getByRole("link", { name: "View programme stages" })).toHaveAttribute("href", "/participant/submissions");
+  await expect(summary.getByRole("timer")).toHaveCount(0);
 });
 
 test("future opening dates keep a visible stage disabled and direct URLs cannot bypass the locked form", async ({ page, context }) => {
@@ -296,7 +488,7 @@ test("rolling dashboard shows the personal countdown and disabled future stages 
   await expect(roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) }).getByRole("timer")).toContainText("remaining");
   const warmup = roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
   await expect(warmup).toHaveAttribute("data-state", "locked");
-  await expect(warmup).toContainText("7 days after Submit a proposal is completed. The countdown has not started.");
+  await expect(warmup).toContainText("7 days after you submit the proposal and complete the learning checks. The countdown has not started.");
   await expect(warmup.getByRole("timer")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
@@ -363,4 +555,20 @@ test("unsaved rolling timing choices survive a stage-data refresh", async ({ pag
   await refreshed;
   await expect(page.getByLabel("Deadline model")).toHaveValue("rolling");
   for (let index = 0; index < 4; index++) await expect(fields.nth(index)).toHaveValue(String(5 + index));
+});
+
+test("participants can jump to the current submission stage on mobile", async ({ page, context }) => {
+  const { progress } = await setup(page, context, { rolling: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/participant/submissions");
+  await expect(page.getByRole("complementary", { name: "Team progress" })).toContainText("2 of 6 stages complete");
+  await page.getByRole("link", { name: "Jump to current stage", exact: true }).click();
+  await expect(page).toHaveURL(/#stage-proposal$/);
+  const proposal = page.getByRole("region", { name: "3. Submit a proposal", exact: true });
+  await expect(proposal.getByRole("link", { name: "Open proposal", exact: true })).toBeInViewport();
+  await expect(proposal.locator("time")).toHaveAttribute("datetime", progress.steps[2].deadline);
+  const warmup = page.getByRole("region", { name: "4. Team warmup", exact: true });
+  await expect(warmup).toHaveAttribute("data-state", "locked");
+  await expect(warmup.getByRole("link")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

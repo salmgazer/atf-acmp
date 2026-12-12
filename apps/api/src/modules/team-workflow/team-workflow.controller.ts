@@ -35,6 +35,9 @@ export class AdminTeamWorkflowController {
   @Get("teams/:id") progress(@Param("id", ParseUUIDPipe) id: string) { return this.workflow.progress(id); }
   @Get("briefs/:id") brief(@Param("id", ParseUUIDPipe) id: string) { return this.workflow.briefDetails(id); }
   @Post("briefs/:id/review") @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR)
-  @Audit({ action: AuditAction.STATUS_CHANGE, entityType: "Brief", getEntityId: result => result?.id, getDescription: result => `Team brief review: ${result?.status}` })
+  @Audit({ action: AuditAction.STATUS_CHANGE, entityType: "Brief", getEntityId: result => result?.id,
+    getDescription: (result, [, body]) => result?.status === "approved" && body?.acknowledgedSuitabilityRevision
+      ? "Team brief approved with a suitability exception"
+      : `Team brief review: ${result?.status}` })
   review(@Param("id", ParseUUIDPipe) id: string, @Body() dto: ReviewTeamBriefDto, @Request() req: any) { return this.workflow.reviewBrief(id, dto, req.user.id); }
 }

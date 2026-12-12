@@ -45,7 +45,7 @@ Fit is scored out of 100 and impact separately out of 9. Impact is no longer add
 
 The draft's recommended consultation minimum is **3**, editable on the cohort's Step 2 configuration. Its new public-data and collectable-data answers currently use the proposed **25** and **12** points. Team sharing is opt-in. These defaults should be confirmed with ATF before rollout.
 
-Proposal reviewers record six separate criterion scores from **0 to 5**. There is no automatic weighted pass threshold: ATF has not agreed weights. An evaluator explicitly approves or requests changes after scoring, and the server rechecks current learning/team eligibility. Approved proposals start the build phase automatically.
+Proposals are scored on six criteria from **0 to 5**. A cohort can use AI for scoring and let staff decide, or configure its proposal stage to let AI approve or request changes. Automatic approval requires **at least 3 on every criterion** and current team and learning eligibility. Teams receive feedback on changes and can resubmit within the applicable submission window. Technical evaluation failures leave the proposal pending for retry. In automatic mode, teams can start warmup after submitting their proposal. Mentor access opens on approval, and building also requires passing warmup.
 
 LLM requests are free text until ATF confirms its platforms and allocations. Staff provision resources through the relevant provider, then record issuance in team details. No provider credentials or provisioning integration were added.
 

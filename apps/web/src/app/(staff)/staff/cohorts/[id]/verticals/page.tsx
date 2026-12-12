@@ -304,7 +304,7 @@ function VerticalsContent({ cohortId }: { cohortId: string }) {
               </Link>
             </Button>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Manage Verticals</h1>
+              <h1 className="staff-page-title">Manage Verticals</h1>
               <p className="text-muted-foreground">{cohort.name}</p>
             </div>
           </div>

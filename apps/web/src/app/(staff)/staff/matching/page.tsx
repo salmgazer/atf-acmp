@@ -251,21 +251,21 @@ function MatchingContent() {
     <StaffLayout>
       <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              <Shuffle className="h-6 w-6" />
+            <h1 className="staff-page-title flex items-center gap-2">
+              <Shuffle aria-hidden className="size-5 shrink-0 text-primary" />
               Partner Brief Assignment
             </h1>
             <p className="text-muted-foreground">
-              Assign partner briefs to existing teams without briefs. Teams creating their own briefs are skipped. This run does not create teams or change team membership.
+              Preview partner brief assignments for teams without a brief. Teams creating their own briefs are skipped.
             </p>
           </div>
           <Select
             value={selectedCohortId || ""}
             onValueChange={setSelectedCohortId}
           >
-            <SelectTrigger className="w-[200px]">
+            <SelectTrigger aria-label="Assignment cohort" className="w-full sm:w-60">
               <SelectValue placeholder="Select Cohort" />
             </SelectTrigger>
             <SelectContent>
@@ -470,7 +470,7 @@ function MatchingContent() {
                       Match Preview ({selectedMatchCount} selected of {preview.matches.length} assignments)
                     </h3>
                   </div>
-                  <div className="overflow-x-auto">
+                  <div role="region" aria-label="Brief assignment preview" tabIndex={0} className="staff-table-scroll overflow-x-auto">
                     <table className="w-full">
                       <thead className="bg-muted/50">
                         <tr>

@@ -153,7 +153,7 @@ function NewMentorContent() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Add New Mentor</h1>
+            <h1 className="staff-page-title">Add New Mentor</h1>
             <p className="text-muted-foreground">Create a new mentor profile</p>
           </div>
         </div>

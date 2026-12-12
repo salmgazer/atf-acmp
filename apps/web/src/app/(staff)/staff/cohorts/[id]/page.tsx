@@ -124,7 +124,7 @@ function CohortDetailContent({ id }: { id: string }) {
             </Button>
             <div>
               <div className="flex items-center gap-3">
-                <h1 className="text-2xl font-bold tracking-tight">{cohort.name}</h1>
+                <h1 className="staff-page-title">{cohort.name}</h1>
                 <CohortStatusBadge status={cohort.status} />
               </div>
             </div>

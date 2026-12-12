@@ -14,11 +14,10 @@ function MentorLoginContent() {
         subtitle="Sign in to guide and support your assigned teams"
         portalName="Mentor Portal"
         portalType="mentor"
-        imageSide="left"
       >
         <MagicLinkForm portal="mentor" />
-        <div className="mt-6 text-center text-sm text-muted-foreground">
-          <p>Having trouble? Contact support at support@atfchallenge.org</p>
+        <div className="mt-5 border-t pt-4 text-sm text-muted-foreground">
+          <p>Need help signing in? <a className="font-semibold hover:underline" href="mailto:support@atfchallenge.org">Contact support</a></p>
         </div>
       </LoginLayout>
     </GuestRoute>
@@ -29,8 +28,8 @@ export default function MentorLoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <div className="min-h-dvh flex items-center justify-center">
+          <Loader2 className="h-8 w-8 motion-safe:animate-spin text-primary" />
         </div>
       }
     >

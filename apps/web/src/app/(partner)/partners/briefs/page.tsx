@@ -1,543 +1,178 @@
 "use client";
 
-import { useState } from "react";
+import { useState, Suspense } from "react";
 import Link from "next/link";
-import { PartnerLayout } from "@/components/layouts";
-import { ProtectedRoute } from "@/components/auth/protected-route";
-import { Button } from "@/components/ui/button";
-import {
-  useBriefs,
-  useDeleteBrief,
-  type Brief,
-  type BriefStatus,
-  type BriefQueryParams,
-} from "@/lib/api/hooks/use-briefs";
-import { useCurrentPartner } from "@/lib/api/hooks/use-organizations";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Search,
-  FileText,
-  Clock,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
-  Eye,
-  Loader2,
-  SlidersHorizontal,
-  X,
-  Plus,
-  Pencil,
-  MoreHorizontal,
-  Trash2,
-  Users,
-  Video,
-  TrendingUp,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-} from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Building2, FileText, MoreHorizontal, Pencil, Plus, Search, Trash2, Video } from "lucide-react";
 import { format } from "date-fns";
+import { ProtectedRoute } from "@/components/auth/protected-route";
+import { PartnerLayout } from "@/components/layouts";
+import { PartnerBriefStatus, partnerBriefStatuses } from "@/components/partners/brief-status";
+import { PartnerPagination } from "@/components/partners/pagination";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useBriefs, useDeleteBrief, type Brief, type BriefStatus } from "@/lib/api/hooks/use-briefs";
+import { useCurrentPartner } from "@/lib/api/hooks/use-organizations";
+import { useDebounce } from "@/lib/hooks/use-debounce";
 
-const statusConfig: Record<BriefStatus, { label: string; bgClass: string; textClass: string; icon: typeof CheckCircle }> = {
-  draft: { label: "Draft", bgClass: "bg-zinc-500/15", textClass: "text-zinc-600", icon: Clock },
-  submitted: { label: "Submitted", bgClass: "bg-blue-500/15", textClass: "text-blue-600", icon: Clock },
-  in_review: { label: "In Review", bgClass: "bg-purple-500/15", textClass: "text-purple-600", icon: Clock },
-  approved: { label: "Approved", bgClass: "bg-emerald-500/15", textClass: "text-emerald-600", icon: CheckCircle },
-  rejected: { label: "Rejected", bgClass: "bg-red-500/15", textClass: "text-red-600", icon: XCircle },
-  revision_requested: { label: "Needs Revision", bgClass: "bg-amber-500/15", textClass: "text-amber-600", icon: AlertCircle },
-};
+const sortOptions = {
+  recent: { label: "Recently updated", sortBy: "updatedAt", sortOrder: "desc" },
+  oldest: { label: "Least recently updated", sortBy: "updatedAt", sortOrder: "asc" },
+  highPriority: { label: "Highest priority", sortBy: "priority", sortOrder: "desc" },
+  lowPriority: { label: "Lowest priority", sortBy: "priority", sortOrder: "asc" },
+} as const;
 
-const statusTabs: { value: BriefStatus | "all"; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "draft", label: "Draft" },
-  { value: "submitted", label: "Submitted" },
-  { value: "in_review", label: "In Review" },
-  { value: "approved", label: "Approved" },
-  { value: "revision_requested", label: "Needs Revision" },
-];
-
-// Priority score badge styling based on score range
-function getPriorityBadgeStyle(score?: number | null): { bgClass: string; textClass: string; label: string } {
-  if (score === undefined || score === null) {
-    return { bgClass: "bg-muted", textClass: "text-muted-foreground", label: "—" };
-  }
-  if (score >= 70) {
-    return { bgClass: "bg-emerald-500/15", textClass: "text-emerald-600", label: String(score) };
-  }
-  if (score >= 60) {
-    return { bgClass: "bg-blue-500/15", textClass: "text-blue-600", label: String(score) };
-  }
-  if (score >= 45) {
-    return { bgClass: "bg-amber-500/15", textClass: "text-amber-600", label: String(score) };
-  }
-  return { bgClass: "bg-red-500/15", textClass: "text-red-600", label: String(score) };
-}
-
-function BriefRow({
-  brief,
-  onEdit,
-  onDelete,
-  canManage,
-}: {
-  brief: Brief;
-  onEdit: (brief: Brief) => void;
-  onDelete: (brief: Brief) => void;
-  canManage: boolean;
-}) {
-  const config = statusConfig[brief.status];
-  const StatusIcon = config.icon;
-  const priorityStyle = getPriorityBadgeStyle(brief.fitScore);
-
+function BriefRow({ brief, canManage, onDelete }: { brief: Brief; canManage: boolean; onDelete: () => void }) {
+  const isEditable = brief.status === "draft" || brief.status === "revision_requested";
+  const href = `/partners/briefs/${brief.id}`;
   return (
-    <tr className="border-b border-border/50 hover:bg-muted transition-colors">
-      <td className="p-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
-            <FileText className="h-5 w-5 text-muted-foreground" />
+    <li className="grid min-w-0 items-start gap-x-4 gap-y-3 px-4 py-4 md:grid-cols-[minmax(0,1fr)_auto] sm:px-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="hidden size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground sm:grid"><FileText aria-hidden className="size-5" /></span>
+        <div className="min-w-0">
+          <Link href={href} className="break-words font-bold tracking-tight hover:text-primary hover:underline">{brief.title}</Link>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-relaxed text-muted-foreground">
+            {brief.vertical && <span>{brief.vertical.name}</span>}
+            <span>{brief.teamsCount}/{brief.maxTeams} teams</span>
+            {brief.fitScore != null && <span>Fit {brief.fitScore}/100</span>}
+            {brief.videoUrl && <span className="inline-flex items-center gap-1"><Video aria-hidden className="size-3.5" /> Video pitch</span>}
+            <span>Updated {format(new Date(brief.updatedAt), "MMM d, yyyy")}</span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <Link
-                href={`/partners/briefs/${brief.id}`}
-                className="font-medium text-foreground hover:underline"
-              >
-                {brief.title}
-              </Link>
-              {brief.videoUrl && (
-                <Video className="h-4 w-4 shrink-0 text-primary" aria-label="Has video pitch" />
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground line-clamp-1 max-w-md">
-              {brief.description}
-            </p>
-          </div>
+          {brief.description && <p className="mt-2 line-clamp-2 break-words text-sm text-muted-foreground">{brief.description.replace(/<[^>]*>/g, "")}</p>}
+          {brief.status === "revision_requested" && brief.reviewFeedback && (
+            <p className="mt-2 line-clamp-2 break-words text-sm text-amber-800 dark:text-amber-300">{brief.reviewFeedback}</p>
+          )}
         </div>
-      </td>
-      <td className="p-4">
-        {brief.vertical ? (
-          <span className="text-sm text-muted-foreground">{brief.vertical.name}</span>
-        ) : (
-          <span className="text-sm text-muted-foreground">—</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+        <PartnerBriefStatus status={brief.status} />
+        {canManage && isEditable && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button aria-label={`Actions for ${brief.title}`} variant="ghost" size="icon"><MoreHorizontal aria-hidden className="size-4" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild><Link href={`${href}/edit`}><Pencil aria-hidden className="size-4" /> Edit</Link></DropdownMenuItem>
+              {brief.status === "draft" && <DropdownMenuItem className="text-destructive" onSelect={onDelete}><Trash2 aria-hidden className="size-4" /> Delete</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
-      </td>
-      <td className="p-4">
-        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${priorityStyle.bgClass} ${priorityStyle.textClass}`}>
-          <TrendingUp className="h-3 w-3" />
-          Fit: {priorityStyle.label} / 100
-        </span>
-      </td>
-      <td className="p-4">
-        <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <Users className="h-3.5 w-3.5" />
-          <span>{brief.teamsCount}/{brief.maxTeams}</span>
-        </div>
-      </td>
-      <td className="p-4">
-        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${config.bgClass} ${config.textClass}`}>
-          <StatusIcon className="h-3 w-3" />
-          {config.label}
-        </span>
-      </td>
-      <td className="p-4 text-sm text-muted-foreground">
-        {format(new Date(brief.updatedAt), "MMM d, yyyy")}
-      </td>
-      <td className="p-4">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8">
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem asChild>
-              <Link href={`/partners/briefs/${brief.id}`}>
-                <Eye className="mr-2 h-4 w-4" />
-                View
-              </Link>
-            </DropdownMenuItem>
-            {canManage && (brief.status === "draft" || brief.status === "revision_requested") && (
-              <DropdownMenuItem asChild>
-                <Link href={`/partners/briefs/${brief.id}/edit`}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Edit
-                </Link>
-              </DropdownMenuItem>
-            )}
-            {canManage && brief.status === "draft" && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => onDelete(brief)}
-                  className="text-destructive"
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </td>
-    </tr>
+      </div>
+    </li>
   );
 }
 
-function BriefsContent() {
-  const { data: currentOrg, isLoading: isOrgLoading } = useCurrentPartner();
-  // Get cohort directly from the organization response
-  const cohort = currentOrg?.cohort;
-  const cohortId = currentOrg?.cohortId;
-  
-  const [statusFilter, setStatusFilter] = useState<BriefStatus | "all">("all");
+function BriefsContent({ requestedStatus }: { requestedStatus: string }) {
+  const organization = useCurrentPartner();
+  const partner = organization.data;
+  const [status, setStatus] = useState<BriefStatus | "all" | "pending">(() =>
+    requestedStatus === "pending" ? "pending" : requestedStatus && Object.hasOwn(partnerBriefStatuses, requestedStatus) ? requestedStatus as BriefStatus : "all"
+  );
   const [search, setSearch] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
+  const searchQuery = useDebounce(search.trim(), 250);
+  const [sort, setSort] = useState<keyof typeof sortOptions>("recent");
+  const [page, setPage] = useState(1);
   const [briefToDelete, setBriefToDelete] = useState<Brief | null>(null);
-  const [sortBy, setSortBy] = useState<BriefQueryParams["sortBy"]>("updatedAt");
-  const [sortOrder, setSortOrder] = useState<BriefQueryParams["sortOrder"]>("desc");
-
-  const { data: briefsData, isLoading } = useBriefs({
-    organizationId: currentOrg?.id,
-    status: statusFilter === "all" ? undefined : statusFilter,
-    search: search || undefined,
-    limit: 100,
-    sortBy,
-    sortOrder,
+  const deletion = useDeleteBrief();
+  const result = useBriefs({
+    organizationId: partner?.id ?? "",
+    status: status === "all" || status === "pending" ? undefined : status,
+    pendingReview: status === "pending" || undefined,
+    search: searchQuery || undefined,
+    page,
+    limit: 20,
+    sortBy: sortOptions[sort].sortBy,
+    sortOrder: sortOptions[sort].sortOrder,
   });
+  const canManage = Boolean(partner?.canManage && partner.cohort);
+  const filtersActive = status !== "all" || search.trim() !== "";
 
-  // Also fetch all briefs without status filter to calculate org-specific stats
-  const { data: allBriefsData } = useBriefs({
-    organizationId: currentOrg?.id,
-    limit: 1000, // Get all briefs for accurate stats
-  });
-
-  const deleteMutation = useDeleteBrief();
-
-  const briefs = briefsData?.data || [];
-  const allBriefs = allBriefsData?.data || [];
-  
-  // Calculate org-specific stats from the briefs list
-  const stats = {
-    total: allBriefs.length,
-    draft: allBriefs.filter(b => b.status === "draft").length,
-    submitted: allBriefs.filter(b => b.status === "submitted").length,
-    inReview: allBriefs.filter(b => b.status === "in_review").length,
-    approved: allBriefs.filter(b => b.status === "approved").length,
-    rejected: allBriefs.filter(b => b.status === "rejected").length,
-    revisionRequested: allBriefs.filter(b => b.status === "revision_requested").length,
-  };
-  
-  const hasActiveFilters = statusFilter !== "all";
-  
-  // hasCohort is true when org has a cohort assigned
-  const hasCohort = !!cohort;
-
-  const handleDeleteClick = (brief: Brief) => {
-    setBriefToDelete(brief);
-  };
-
-  const handleDeleteConfirm = async () => {
+  async function deleteBrief() {
     if (!briefToDelete) return;
-    await deleteMutation.mutateAsync(briefToDelete.id);
-    setBriefToDelete(null);
-  };
-
-  // Placeholder edit handler - navigates to edit page
-  const handleEditClick = (brief: Brief) => {
-    window.location.href = `/partners/briefs/${brief.id}/edit`;
-  };
-
-  // Toggle sort order or change sort field
-  const handleSort = (field: BriefQueryParams["sortBy"]) => {
-    if (sortBy === field) {
-      setSortOrder(sortOrder === "desc" ? "asc" : "desc");
-    } else {
-      setSortBy(field);
-      setSortOrder("desc");
+    try {
+      await deletion.mutateAsync(briefToDelete.id);
+      if (result.data?.data.length === 1 && page > 1) setPage(page - 1);
+      setBriefToDelete(null);
+    } catch {
+      // The mutation reports the error. Keep the dialog open for a retry.
     }
-  };
-
-  // Get sort icon for a column
-  const getSortIcon = (field: BriefQueryParams["sortBy"]) => {
-    if (sortBy !== field) {
-      return <ArrowUpDown className="h-3 w-3 ml-1 opacity-50" />;
-    }
-    return sortOrder === "desc" 
-      ? <ArrowDown className="h-3 w-3 ml-1" />
-      : <ArrowUp className="h-3 w-3 ml-1" />;
-  };
-
-  if (isOrgLoading) {
-    return (
-      <PartnerLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </PartnerLayout>
-    );
   }
 
   return (
-    <PartnerLayout>
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold text-foreground">Briefs</h1>
-            <p className="text-sm text-muted-foreground">
-              Create and manage your innovation challenge briefs
-            </p>
-          </div>
-        </div>
+    <div className="space-y-5">
+      <PortalPageHeader title="Briefs" description={partner?.cohort ? `Manage your briefs for ${partner.cohort.name}.` : "Manage your innovation challenge briefs."} action={canManage && (
+        <Button asChild><Link href="/partners/briefs/new"><Plus aria-hidden className="size-4" /> New Brief</Link></Button>
+      )} />
 
-        {/* No Cohort Warning */}
-        {!hasCohort && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 p-4">
-            <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
-              <AlertCircle className="h-5 w-5" />
-              <span className="font-medium">No cohort assigned</span>
-            </div>
-            <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
-              Brief creation is available only when your organization is assigned to a cohort.
-              Please contact the program administrators.
-            </p>
-          </div>
-        )}
-
-        {/* Cohort Info Banner */}
-        {hasCohort && (
-          <div className="rounded-xl bg-primary/5 border border-primary/20 p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-primary">Active Challenge</p>
-                <p className="text-lg font-semibold">{cohort.name}</p>
+      {organization.isPending ? <PortalPageState loading title="Loading your partner account…" /> :
+        organization.isError || !partner ? <PortalPageState title="Couldn’t load your partner account" retry={() => void organization.refetch()} /> :
+        !partner.cohort ? <PortalPageState icon={Building2} title="No cohort assigned" description="Contact the programme team to get your organization linked to a challenge cohort." /> : (
+          <section aria-label="Partner briefs" className="min-w-0 rounded-2xl border bg-card shadow-sm">
+            <div className="flex flex-wrap items-center gap-2.5 border-b p-3 sm:p-4">
+              <div className="relative min-w-0 basis-full sm:max-w-sm sm:flex-1 sm:basis-56">
+                <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input aria-label="Search briefs" placeholder="Search briefs…" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} className="h-10 pl-9" />
               </div>
+              <Select value={status} onValueChange={(value: BriefStatus | "all" | "pending") => { setStatus(value); setPage(1); }}>
+                <SelectTrigger aria-label="Brief status" className="h-10 w-full min-w-0 sm:w-auto"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  <SelectItem value="pending">Pending review</SelectItem>
+                  {Object.entries(partnerBriefStatuses).map(([value, item]) => <SelectItem key={value} value={value}>{item.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Select value={sort} onValueChange={(value: keyof typeof sortOptions) => { setSort(value); setPage(1); }}>
+                <SelectTrigger aria-label="Sort briefs" className="h-10 w-full min-w-0 sm:w-auto"><SelectValue /></SelectTrigger>
+                <SelectContent>{Object.entries(sortOptions).map(([value, item]) => <SelectItem key={value} value={value}>{item.label}</SelectItem>)}</SelectContent>
+              </Select>
             </div>
-          </div>
-        )}
-
-        {/* Stats */}
-        {hasCohort && (
-          <div className="grid gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Total Briefs</div>
-              <div className="mt-1 text-2xl font-semibold text-foreground">{stats?.total || 0}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Draft</div>
-              <div className="mt-1 text-2xl font-semibold text-zinc-600">
-                {stats?.draft || 0}
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Pending Review</div>
-              <div className="mt-1 text-2xl font-semibold text-blue-600">
-                {(stats?.submitted || 0) + (stats?.inReview || 0)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Approved</div>
-              <div className="mt-1 text-2xl font-semibold text-emerald-600">
-                {stats?.approved || 0}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Search and Filter Toggle */}
-        {hasCohort && (
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Search briefs..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus:border-zinc-400 focus:outline-none placeholder:text-muted-foreground"
-              />
-            </div>
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
-                showFilters || hasActiveFilters
-                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-                  : "border-border text-muted-foreground hover:bg-muted"
-              }`}
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-              Filters
-              {hasActiveFilters && (
-                <span className="flex items-center justify-center w-5 h-5 text-xs rounded-full bg-card text-foreground">
-                  1
-                </span>
-              )}
-            </button>
-            {currentOrg?.canManage && <div className="ml-auto">
-              <Button asChild className="gap-2">
-                <Link href="/partners/briefs/new">
-                  <Plus className="h-4 w-4" />
-                  New Brief
-                </Link>
-              </Button>
-            </div>}
-          </div>
-        )}
-
-        {/* Collapsible Filter Row */}
-        {showFilters && (
-          <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-muted border border-border/50">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-muted-foreground">Status:</span>
-              <div className="flex flex-wrap gap-2">
-                {statusTabs.map((tab) => (
-                  <button
-                    key={tab.value}
-                    onClick={() => setStatusFilter(tab.value)}
-                    className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
-                      statusFilter === tab.value
-                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                        : "bg-card text-muted-foreground border border-border hover:bg-muted"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {hasActiveFilters && (
-              <button
-                onClick={() => setStatusFilter("all")}
-                className="ml-auto inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-                Clear
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Table */}
-        {hasCohort && (
-          <>
-            {isLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-              </div>
-            ) : briefs.length === 0 ? (
-              <div className="rounded-xl border border-border bg-card p-12 text-center">
-                <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-xl bg-muted">
-                  <FileText className="h-6 w-6 text-muted-foreground" />
-                </div>
-                <h3 className="mt-4 text-lg font-medium text-foreground">No briefs found</h3>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {statusFilter !== "all"
-                    ? `You don't have any briefs with status "${statusConfig[statusFilter]?.label}".`
-                    : "Create your first brief to get started."}
-                </p>
-                {currentOrg?.canManage && statusFilter === "all" && (
-                  <Button asChild className="mt-4">
-                    <Link href="/partners/briefs/new">
-                      <Plus className="mr-2 h-4 w-4" />
-                      Create Brief
-                    </Link>
-                  </Button>
+            {result.isPending ? <p role="status" className="p-5 text-sm text-muted-foreground">Loading briefs…</p> :
+              result.isError ? <div role="alert" className="flex flex-wrap items-center gap-3 p-5 text-sm">Couldn’t load briefs. <Button size="sm" variant="outline" onClick={() => void result.refetch()}>Try again</Button></div> :
+              <>
+                {result.data.data.length > 0 ? (
+                  <>
+                    <p className="border-b px-4 py-2.5 text-xs font-semibold text-muted-foreground sm:px-5">{result.data.total} {result.data.total === 1 ? "brief" : "briefs"}</p>
+                    <ul className="divide-y">{result.data.data.map((brief) => <BriefRow key={brief.id} brief={brief} canManage={canManage} onDelete={() => setBriefToDelete(brief)} />)}</ul>
+                  </>
+                ) : (
+                  <div className="space-y-2 p-5 sm:p-7">
+                    <h2 className="font-bold">No briefs found</h2>
+                    <p className="text-sm text-muted-foreground">{filtersActive ? "Try a different search or status." : "Your organization’s briefs will appear here."}</p>
+                    {filtersActive && <Button size="sm" variant="outline" onClick={() => { setStatus("all"); setSearch(""); setPage(1); }}>Clear filters</Button>}
+                  </div>
                 )}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-border bg-card overflow-hidden">
-                <table className="w-full">
-                  <thead className="bg-muted">
-                    <tr>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Brief</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Vertical</th>
-                      <th 
-                        className="text-left p-4 text-sm font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none"
-                        onClick={() => handleSort("priority")}
-                      >
-                        <span className="inline-flex items-center">
-                          Fit / Impact
-                          {getSortIcon("priority")}
-                        </span>
-                      </th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Teams</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Status</th>
-                      <th 
-                        className="text-left p-4 text-sm font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none"
-                        onClick={() => handleSort("updatedAt")}
-                      >
-                        <span className="inline-flex items-center">
-                          Updated
-                          {getSortIcon("updatedAt")}
-                        </span>
-                      </th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {briefs.map((brief) => (
-                      <BriefRow
-                        key={brief.id}
-                        brief={brief}
-                        onEdit={handleEditClick}
-                        onDelete={handleDeleteClick}
-                        canManage={currentOrg?.canManage === true}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
+                <PartnerPagination page={page} totalPages={result.data.totalPages} onChange={setPage} />
+              </>}
+          </section>
         )}
-      </div>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={!!briefToDelete} onOpenChange={(open) => !open && setBriefToDelete(null)}>
-        <DialogContent className="rounded-xl">
+      <Dialog open={Boolean(briefToDelete)} onOpenChange={(open) => { if (!open && !deletion.isPending) setBriefToDelete(null); }}>
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle className="text-foreground">Delete Brief</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              Are you sure you want to delete &quot;{briefToDelete?.title}&quot;? This action cannot be undone.
-            </DialogDescription>
+            <DialogTitle>Delete Brief</DialogTitle>
+            <DialogDescription className="break-words">Delete “{briefToDelete?.title}”? This action cannot be undone.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBriefToDelete(null)} className="border-border">
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDeleteConfirm}
-              disabled={deleteMutation.isPending}
-            >
-              {deleteMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Delete
-            </Button>
+            <Button variant="outline" disabled={deletion.isPending} onClick={() => setBriefToDelete(null)}>Cancel</Button>
+            <Button variant="destructive" disabled={deletion.isPending} onClick={() => void deleteBrief()}>{deletion.isPending ? "Deleting…" : "Delete"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </PartnerLayout>
+    </div>
   );
+}
+
+function BriefsWithFilters() {
+  const status = useSearchParams().get("status") || "all";
+  return <BriefsContent key={status} requestedStatus={status} />;
 }
 
 export default function PartnerBriefsPage() {
   return (
-    <ProtectedRoute portal="partner">
-      <BriefsContent />
-    </ProtectedRoute>
+    <ProtectedRoute portal="partner"><PartnerLayout>
+      <Suspense fallback={<PortalPageState loading title="Loading briefs…" />}><BriefsWithFilters /></Suspense>
+    </PartnerLayout></ProtectedRoute>
   );
 }

@@ -3,7 +3,7 @@ import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { ParticipantBackLink, ParticipantPageState } from "@/components/participants/participant-page";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,6 @@ import {
   AlertCircle,
   MessageSquare,
   Star,
-  ArrowLeft,
   ExternalLink,
   Edit,
   Trash2,
@@ -644,7 +643,6 @@ function RateSessionDialog({
 }
 
 function SessionsPageContent() {
-  const router = useRouter();
   const [showBookDialog, setShowBookDialog] = useState(false);
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [showRateDialog, setShowRateDialog] = useState(false);
@@ -654,7 +652,7 @@ function SessionsPageContent() {
   const { data: claimStatus, isLoading: claimLoading, isError: claimError, refetch: refetchClaim } = useTeamClaimStatus();
 
   const claimId = claimStatus?.mentorClaimUnlocked ? claimStatus.claim?.id : undefined;
-  const { data: sessions, isLoading: sessionsLoading } = useClaimSessions(claimId || "");
+  const { data: sessions, isLoading: sessionsLoading, isError: sessionsError, refetch: refetchSessions } = useClaimSessions(claimId || "");
 
   const isLoading = claimLoading || sessionsLoading;
 
@@ -711,17 +709,11 @@ function SessionsPageContent() {
   return (
     <ParticipantLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="sm" onClick={() => router.push("/participant/mentors")}>
-            <ArrowLeft className="h-4 w-4 mr-1" />
-            Back
-          </Button>
-        </div>
+        <ParticipantBackLink href="/participant/mentors">Back to mentors</ParticipantBackLink>
 
         {/* Mentor Info Card */}
         {mentor && (
-          <div className="rounded-lg border bg-card p-4">
+          <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-center gap-4">
               <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
                 {mentor.profileImageUrl ? (
@@ -737,8 +729,8 @@ function SessionsPageContent() {
                   </span>
                 )}
               </div>
-              <div className="flex-1">
-                <h1 className="text-lg font-semibold">
+              <div className="min-w-0 flex-1">
+                <h1 className="text-xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
                   Sessions with {mentor.firstName} {mentor.lastName}
                 </h1>
                 <p className="text-sm text-muted-foreground">
@@ -755,8 +747,8 @@ function SessionsPageContent() {
         )}
 
         {/* Quick Actions */}
-        {canBookMore && (
-          <div className="flex items-center justify-between p-4 bg-primary/5 rounded-lg border border-primary/20">
+        {canBookMore && !sessionsError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-sidebar-accent/35 p-4">
             <div>
               <p className="font-medium">Ready for your next session?</p>
               <p className="text-sm text-muted-foreground">
@@ -780,7 +772,7 @@ function SessionsPageContent() {
             <div className="flex justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
-          ) : sortedSessions.length > 0 ? (
+          ) : sessionsError ? <ParticipantPageState icon={Calendar} title="Could not load mentor sessions" retry={() => void refetchSessions()} /> : sortedSessions.length > 0 ? (
             <div className="space-y-4">
               {sortedSessions.map((session) => (
                 <SessionCard

@@ -12,7 +12,8 @@ import { useMyTeam } from "@/lib/api/hooks/use-teams";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import { Button } from "@/components/ui/button";
 import { TeamWorkflowOverview } from "@/components/submissions/team-workflow-overview";
-import { useTeamWorkflow } from "@/lib/api/hooks/use-team-workflow";
+import { workflowStepHref, workflowStepState } from "@/components/submissions/programme-roadmap";
+import { useTeamWorkflow, type TeamWorkflowProgress } from "@/lib/api/hooks/use-team-workflow";
 import { useStages, Stage } from "@/lib/api/hooks/use-stages";
 import { 
   Loader2, 
@@ -20,7 +21,7 @@ import {
   FileText, 
   Calendar, 
   Clock, 
-  CheckCircle, 
+  ArrowRight,
   AlertCircle,
   ChevronRight,
   Lock
@@ -28,6 +29,7 @@ import {
 import { isPast, isFuture, differenceInDays } from "date-fns";
 
 type TeamRole = "lead" | "co_lead" | "member";
+type WorkflowStep = TeamWorkflowProgress["steps"][number];
 
 interface StageWithStatus extends Stage {
   status: "upcoming" | "open" | "closed";
@@ -86,6 +88,26 @@ function canUserSubmit(role: TeamRole | null): boolean {
   return role === "lead" || role === "co_lead";
 }
 
+function workflowAction(step: WorkflowStep, progress: TeamWorkflowProgress) {
+  const state = workflowStepState(step, progress);
+  if (state.locked) return { label: "View programme stages", href: "/participant/submissions" };
+
+  const labels = {
+    team: "Find or form a team",
+    problem: "Browse briefs",
+    proposal: "Open proposal",
+    warmup: "Open team warmup",
+    evaluation: "View evaluation status",
+    build: "Open final submission",
+  };
+  let label = labels[step.key];
+  if (state.awaitingRegistration) label = "Go to team registration";
+  else if (state.awaitingAssignment) label = "View rankings";
+  else if (step.key === "problem" && progress.team?.briefPreference === "own") label = "Open team brief";
+  else if (step.key === "proposal" && (step.status === "awaiting_review" || !progress.canEdit)) label = "View proposal";
+  return { label, href: workflowStepHref(step, progress) };
+}
+
 function DashboardLoading() {
   const [takingLonger, setTakingLonger] = useState(false);
   useEffect(() => {
@@ -93,7 +115,7 @@ function DashboardLoading() {
     return () => clearTimeout(timer);
   }, []);
   return <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
-    <Loader2 aria-label="Loading your dashboard" className="h-8 w-8 animate-spin text-primary" />
+    <Loader2 aria-label="Loading your dashboard" className="h-8 w-8 text-primary motion-safe:animate-spin" />
     <p role="status">Loading your dashboard…</p>
     {takingLonger && <>
       <p className="max-w-sm text-sm text-muted-foreground">This is taking longer than expected. Check your connection, then try reloading.</p>
@@ -110,8 +132,9 @@ function DashboardContent() {
   // The authenticated profile already includes this participant's cohort.
   // The general /cohorts/:id endpoint is restricted to staff.
   const cohort = participant?.cohort;
-  const { data: workflow } = useTeamWorkflow();
+  const { data: workflow, isLoading: workflowLoading } = useTeamWorkflow();
   const { data: stages, isLoading: stagesLoading } = useStages(participant?.cohortId, true);
+  const hasFixedWorkflow = stages?.some(stage => !!stage.workflowKey);
 
   useEffect(() => {
     // Redirect to onboarding if not complete
@@ -164,11 +187,7 @@ function DashboardContent() {
   }, [stagesWithStatus, workflow]);
 
   // Calculate overall progress
-  const { currentPhase, progressPercent, totalStages } = useMemo(() => {
-    if (workflow?.steps?.length) {
-      const next = workflow.steps.find(step => !step.completed) || workflow.steps[4];
-      return { currentPhase: { phase: "challenge" as const, label: next.name, number: next.number }, progressPercent: Math.round(workflow.steps.filter(step => step.completed).length / workflow.steps.length * 100), totalStages: workflow.steps.length };
-    }
+  const { currentPhase, legacyProgress } = useMemo(() => {
     const hasTeam = !!team;
     const hasBrief = !!team?.briefId;
     const phase = getCurrentPhase(hasTeam, hasBrief);
@@ -190,10 +209,9 @@ function DashboardContent() {
 
     return {
       currentPhase: phase,
-      progressPercent: Math.round(percent),
-      totalStages: stagesWithStatus.length,
+      legacyProgress: Math.round(percent),
     };
-  }, [team, stagesWithStatus, workflow]);
+  }, [team, stagesWithStatus]);
 
   if (!isLoading && !participant) {
     return <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
@@ -215,125 +233,110 @@ function DashboardContent() {
 
   const hasTeam = !!team;
   const hasBrief = !!team?.briefId;
-  const hasFixedWorkflow = stages?.some(stage => !!stage.workflowKey);
+  const currentStep = hasFixedWorkflow ? workflow?.steps.find(step => !step.completed) : undefined;
+  const currentState = currentStep && workflow ? workflowStepState(currentStep, workflow) : undefined;
+  const completedSteps = workflow?.steps.filter(step => step.completed).length ?? 0;
+  const programmeComplete = hasFixedWorkflow && !!workflow && !currentStep;
+  const awaitingProposalReview = currentStep?.key === "proposal" && currentStep.status === "awaiting_review";
+  const canWorkOnWarmup = workflow?.steps.some(step => step.key === "warmup" && !step.completed && !workflowStepState(step, workflow).locked);
+  const currentDeadline = currentStep && currentState && !currentState.locked && !currentState.awaitingRegistration ? currentStep.deadline : undefined;
+  const upcomingWorkflowDeadlines = workflow ? workflow.steps.filter(step => {
+    const state = workflowStepState(step, workflow);
+    return !step.completed && !!step.deadline && !state.locked && !state.awaitingRegistration && (!currentDeadline || step !== currentStep);
+  }).slice(0, 2) : [];
+  const showDeadlineSummary = !hasFixedWorkflow || (!!workflow && (upcomingWorkflowDeadlines.length > 0 || !currentDeadline));
+
+  const action = currentStep && workflow
+    ? workflowAction(currentStep, workflow)
+    : hasFixedWorkflow || hasBrief
+      ? { label: "View programme stages", href: "/participant/submissions" }
+      : hasTeam
+        ? { label: "Browse briefs", href: "/participant/briefs" }
+        : { label: "Find or form a team", href: "/participant/team" };
+  const stageTitle = programmeComplete ? "Programme complete"
+    : currentStep?.name ?? (hasFixedWorkflow ? workflowLoading ? "Loading programme progress" : "Programme progress unavailable" : currentPhase.label);
+  const stageLabel = hasFixedWorkflow && workflow
+    ? currentStep ? `Stage ${currentStep.number} of ${workflow.steps.length}` : `${completedSteps} of ${workflow.steps.length} stages complete`
+    : hasFixedWorkflow ? "Programme progress" : `Phase ${currentPhase.number} of 3`;
+  const guidance = currentState && (currentState.locked || currentState.awaitingRegistration)
+    ? currentState.explanation
+    : currentState?.awaitingAssignment ? "Your team’s rankings are saved. ATF will assign the brief."
+      : awaitingProposalReview
+        ? canWorkOnWarmup ? "Your proposal is under review. You can work on Team warmup in the meantime." : "Your proposal is submitted. Check the proposal page for the review decision."
+        : undefined;
+  const roleLabel = userRole === "lead" ? "Team lead" : userRole === "co_lead" ? "Co-lead" : userRole === "member" ? "Team member" : undefined;
+  const briefTitle = team?.brief?.title ?? workflow?.team?.briefTitle;
 
   return (
     <ParticipantLayout>
-      <div className="space-y-6">
-        {/* Welcome Card */}
-        <div className="rounded-xl bg-gradient-to-r from-primary to-primary/80 p-6 text-primary-foreground">
-          <h1 className="text-xl font-bold">
-            Welcome, {participant.firstName}!
-          </h1>
-          <p className="mt-1 text-sm opacity-90">
-            Your AI Challenge journey starts here.
-          </p>
-        </div>
+      <div className="space-y-5 pb-6 sm:space-y-6 lg:pb-10">
+        <header className="space-y-1.5 pt-1 sm:pt-3">
+          {cohort?.name && <p className="text-sm font-semibold text-sidebar-foreground">{cohort.name}</p>}
+          <h1 className="text-2xl font-bold tracking-tight sm:text-4xl">Welcome, {participant.firstName}</h1>
+        </header>
 
-        {/* Current Stage */}
-        <div className="rounded-lg border bg-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-sm text-muted-foreground">Current Phase</div>
-              <div className="font-semibold">{currentPhase.label}</div>
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,21rem)] xl:gap-5">
+          <section aria-labelledby="dashboard-stage-title" className="relative isolate flex min-w-0 flex-col overflow-hidden rounded-2xl border border-rose-200/80 bg-card p-5 shadow-sm sm:p-7 lg:p-8 dark:border-rose-900/60">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,var(--accent),transparent_72%)]" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-rose-700 dark:text-rose-300">{stageLabel}</span>
+              {currentState && <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground">
+                {currentState.locked ? <Lock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <Clock aria-hidden="true" className="h-3 w-3 shrink-0 text-rose-700 dark:text-rose-300" />}
+                {currentState.label}
+              </span>}
             </div>
-            <div className={`rounded-full px-3 py-1 text-xs font-medium ${
-              hasTeam && hasBrief
-                ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-                : hasTeam
-                ? "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
-                : "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
-            }`}>
-              {workflow?.steps.find(step => step.key === "evaluation")?.completed ? "Building" : hasTeam && hasBrief ? "Proposal and review" : hasTeam ? "Team Formed" : "In Progress"}
+            <h2 id="dashboard-stage-title" className="mt-3 text-2xl font-bold tracking-tight text-foreground [overflow-wrap:anywhere] sm:text-3xl lg:text-4xl">{stageTitle}</h2>
+            {guidance && <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">{guidance}</p>}
+            <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3">
+              <Button asChild className="group min-h-11 rounded-lg bg-[#cf002d] px-4 text-white hover:bg-[#b60027] motion-reduce:transition-none">
+                <Link href={action.href}>{action.label}<ArrowRight aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" /></Link>
+              </Button>
+              {currentStep && currentDeadline && <StageCountdown timing={currentStep.timing} deadline={currentDeadline} locked={awaitingProposalReview} />}
             </div>
-          </div>
-          <div className="mt-3">
-            <div className="h-2 rounded-full bg-muted">
-              <div 
-                className="h-2 rounded-full bg-primary transition-all duration-500" 
-                style={{ width: `${progressPercent}%` }}
-              />
+            <div className="mt-auto pt-5 sm:pt-6">
+              {hasFixedWorkflow && workflow ? <>
+                <div className="flex items-center justify-between gap-3 text-[0.8125rem] font-semibold text-sidebar-foreground">
+                  <span>Programme progress</span>
+                  <span className="tabular-nums">{completedSteps}/{workflow.steps.length} complete</span>
+                </div>
+                <div role="progressbar" aria-label="Programme progress" aria-valuenow={completedSteps} aria-valuemin={0} aria-valuemax={workflow.steps.length} aria-valuetext={`${completedSteps} of ${workflow.steps.length} stages complete`} className="mt-2 flex gap-1.5">
+                  {workflow.steps.map(step => (
+                    <span key={step.key} className={`h-1.5 flex-1 rounded-full motion-safe:transition-colors ${step.completed ? "bg-primary" : step === currentStep ? "bg-rose-200 dark:bg-rose-900" : "bg-muted"}`} />
+                  ))}
+                </div>
+              </> : !hasFixedWorkflow && <div role="progressbar" aria-label="Programme progress" aria-valuenow={legacyProgress} className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div className="h-full rounded-full bg-primary motion-safe:transition-[width]" style={{ width: `${legacyProgress}%` }} />
+              </div>}
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              {hasFixedWorkflow ? `Stage ${currentPhase.number} of ${totalStages}` : `Phase ${currentPhase.number} of 3`}
-              {!hasFixedWorkflow && totalStages > 0 && hasBrief && ` • ${totalStages} challenge stage${totalStages !== 1 ? "s" : ""}`}
-            </div>
-          </div>
-        </div>
+          </section>
 
-        {/* Role Badge (if in team) */}
-        {hasTeam && userRole && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Your role:</span>
-            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-              userRole === "lead" 
-                ? "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
-                : userRole === "co_lead"
-                ? "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
-                : "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400"
-            }`}>
-              {userRole === "lead" ? "Team Lead" : userRole === "co_lead" ? "Co-Lead" : "Member"}
-            </span>
-            {userRole === "member" && (
-              <span className="text-xs text-muted-foreground flex items-center gap-1">
-                <Lock className="h-3 w-3" />
-                View only for submissions
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Quick Actions */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-          {hasTeam ? (
-            <Link
-              href="/participant/team"
-              className="rounded-lg border bg-card p-4 text-left transition-colors hover:bg-accent"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100 dark:bg-green-900/30">
-                <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400" />
-              </div>
-              <div className="mt-3 font-medium">My Team</div>
-              <div className="text-xs text-muted-foreground">{team.name}</div>
-            </Link>
-          ) : (
-            <Link
-              href="/participant/team"
-              className="rounded-lg border bg-card p-4 text-left transition-colors hover:bg-accent"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                <Users className="h-5 w-5 text-primary" />
-              </div>
-              <div className="mt-3 font-medium">Find Team</div>
-              <div className="text-xs text-muted-foreground">Join or create a team</div>
-            </Link>
-          )}
-          {hasBrief && team?.brief ? (
-            <Link
-              href={`/participant/briefs/${team.briefId}`}
-              className="rounded-lg border bg-card p-4 text-left transition-colors hover:bg-accent"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100 dark:bg-green-900/30">
-                <FileText className="h-5 w-5 text-green-600 dark:text-green-400" />
-              </div>
-              <div className="mt-3 font-medium">Our Brief</div>
-              <div className="break-words text-xs text-muted-foreground">{team.brief.title}</div>
-              {team.brief.organization?.name && (
-                <div className="text-xs text-muted-foreground/70 line-clamp-1">{team.brief.organization.name}</div>
-              )}
-            </Link>
-          ) : (
-            <Link
-              href="/participant/briefs"
-              className="rounded-lg border bg-card p-4 text-left transition-colors hover:bg-accent"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                <FileText className="h-5 w-5 text-primary" />
-              </div>
-              <div className="mt-3 font-medium">View Briefs</div>
-              <div className="text-xs text-muted-foreground">Browse challenges</div>
-            </Link>
-          )}
+          <section aria-labelledby="dashboard-team-brief-title" className="min-w-0 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+            <h2 id="dashboard-team-brief-title" className="px-1 text-base font-semibold tracking-tight">Team and brief</h2>
+            <div className="mt-2 divide-y">
+              <Link href="/participant/team" className="group flex min-w-0 items-center gap-3 rounded-md px-1 py-3 motion-safe:transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border bg-muted/50 text-foreground">
+                  <Users aria-hidden="true" className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{team?.name ? "My team" : "Find a team"}</span>
+                  {team?.name && <span className="mt-0.5 block text-sm leading-snug text-sidebar-foreground [overflow-wrap:anywhere]">{team.name}{roleLabel && ` · ${roleLabel}`}</span>}
+                </span>
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
+              </Link>
+              <Link href={team?.briefId ? `/participant/briefs/${team.briefId}` : "/participant/briefs"} className="group flex min-w-0 items-center gap-3 rounded-md px-1 py-3 motion-safe:transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border bg-muted/50 text-foreground">
+                  <FileText aria-hidden="true" className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{hasBrief ? "Our brief" : "View briefs"}</span>
+                  {hasBrief && briefTitle && <span className="mt-0.5 block text-sm leading-snug text-sidebar-foreground [overflow-wrap:anywhere]">{briefTitle}</span>}
+                  {team?.brief?.organization?.name && <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{team.brief.organization.name}</span>}
+                </span>
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
+              </Link>
+            </div>
+            {userRole === "member" && <p className="mt-2 px-1 text-xs leading-relaxed text-muted-foreground">Your team lead or co-lead submits on behalf of the team.</p>}
+          </section>
         </div>
 
         {hasFixedWorkflow && <TeamWorkflowOverview compact />}
@@ -392,16 +395,15 @@ function DashboardContent() {
           </div>
         )}
 
-        {/* Upcoming Deadlines */}
-        <div className="rounded-lg border bg-card p-4">
+        {showDeadlineSummary && <section aria-labelledby="dashboard-deadlines-title" className="rounded-2xl border bg-card p-4 sm:p-6">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-muted-foreground" />
-            <h2 className="font-semibold">Upcoming Deadlines</h2>
+            <h2 id="dashboard-deadlines-title" className="font-semibold">Upcoming deadlines</h2>
           </div>
           <div className="mt-3 space-y-3">
             {hasFixedWorkflow ? <>
-              {workflow?.steps.filter(step => !step.completed && step.deadline).slice(0, 2).map(step => <DeadlineItem key={step.key} title={`Stage ${step.number}: ${step.name}`} subtitle="Programme milestone" deadline={step.deadline!} timing={step.timing} />)}
-              {workflow && !workflow.steps.some(step => !step.completed && step.deadline) && <p className="text-sm text-muted-foreground">No upcoming deadlines</p>}
+              {upcomingWorkflowDeadlines.map(step => <DeadlineItem key={step.key} title={`Stage ${step.number}: ${step.name}`} subtitle="Programme milestone" deadline={step.deadline!} timing={step.timing} />)}
+              {workflow && !upcomingWorkflowDeadlines.length && <p className="text-sm text-muted-foreground">No deadlines for open stages</p>}
             </> : <>
             {/* Team Formation Deadline */}
             {!hasTeam && cohort?.deadlines?.teamFormationEnd && (
@@ -451,7 +453,7 @@ function DashboardContent() {
             )}
             </>}
           </div>
-        </div>
+        </section>}
       </div>
     </ParticipantLayout>
   );

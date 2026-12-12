@@ -31,7 +31,7 @@ export function CohortsTable({ cohorts, onDuplicate, onDelete }: CohortsTablePro
   }
 
   return (
-    <div className="rounded-lg border bg-card overflow-hidden">
+    <div role="region" aria-label="Cohorts" tabIndex={0} className="staff-table-scroll rounded-xl border bg-card">
       <table className="w-full">
         <thead className="border-b bg-muted/50">
           <tr>

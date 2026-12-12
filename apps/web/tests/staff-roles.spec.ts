@@ -83,3 +83,78 @@ test('viewer reads evaluations without scoring, publishing or queue controls', a
   await expect(page.getByRole('menuitem', { name: 'View Details' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Human Score' })).toHaveCount(0);
 });
+
+test('evaluation jobs only show running for an active attempt', async ({ page, context }) => {
+  await staffSession(page, context, 'super_admin');
+  const time = '2026-01-01T00:00:00Z';
+  const jobs = [
+    { name: 'Queued Team', status: 'pending', attempts: 0, progress: 0 },
+    { name: 'Retrying Team', status: 'pending', attempts: 1, progress: 60, startedAt: time },
+    { name: 'Processing Team', status: 'processing', attempts: 0, progress: 60, startedAt: time },
+    { name: 'Failed Team', status: 'failed', attempts: 3, progress: 60, startedAt: time },
+    { name: 'Completed Team', status: 'completed', attempts: 0, progress: 100, startedAt: time, processingTimeMs: 12500 },
+  ].map(({ name, ...job }, index) => ({
+    ...job, id: `job-${index}`, team: { id: `team-${index}`, name },
+    stage: { ...stage, name: 'Submit a proposal', number: 3 }, createdAt: time, maxAttempts: 3,
+  }));
+  await page.route('**/api/admin/evaluations/jobs?**', route => route.fulfill({ json: { data: jobs, total: jobs.length } }));
+  await page.goto('/staff/evaluations');
+  await page.getByRole('tab', { name: 'Jobs (5)' }).click();
+
+  const row = (name: string) => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
+  await expect(row('Queued Team')).toContainText('Queued');
+  await expect(row('Retrying Team')).toContainText('Waiting to retry');
+  await expect(row('Retrying Team')).not.toContainText('60%');
+  await expect(row('Processing Team')).toContainText('Running...');
+  await expect(row('Processing Team')).toContainText('60%');
+  await expect(row('Failed Team')).toContainText('Stopped at 60%');
+  await expect(row('Completed Team')).toContainText('12.5s');
+  await expect(page.getByRole('cell', { name: 'Running...', exact: true })).toHaveCount(1);
+});
+
+test('an empty proposal queue explains how to start the evaluation and shows the queued job', async ({ page, context }) => {
+  await staffSession(page, context, 'super_admin');
+  const proposalStage = { ...stage, name: 'Submit a proposal', number: 3, workflowKey: 'proposal' };
+  const job = { id: 'proposal-job', status: 'pending', progress: 0, attempts: 0, stage: proposalStage,
+    team: { name: 'Ready Team' }, createdAt: '2026-01-01T00:00:00Z' };
+  let queued = false;
+  await page.route('**/api/stages?**', route => route.fulfill({ json: [proposalStage] }));
+  await page.route('**/api/admin/evaluations/jobs?**', route => route.fulfill({ json: { data: queued ? [job] : [], total: Number(queued) } }));
+  await page.route('**/api/admin/evaluations/trigger', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ cohortId: cohorts[0].id, stageId: proposalStage.id });
+    queued = true;
+    await route.fulfill({ json: { queued: 1, skipped: 0 } });
+  });
+  await page.goto('/staff/evaluations');
+  await page.getByRole('combobox').filter({ hasText: 'All Stages' }).click();
+  await page.getByRole('option', { name: 'Stage 3: Submit a proposal' }).click();
+  await page.getByRole('tab', { name: 'Jobs (0)' }).click();
+  await expect(page.getByText('Jobs appear here after staff queue submissions for evaluation.')).toBeVisible();
+  await page.getByRole('button', { name: 'Queue eligible submissions' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Evaluate outstanding proposals' }).click();
+  await expect(page.getByRole('tab', { name: 'Jobs (1)' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('cell', { name: 'Ready Team', exact: true })).toBeVisible();
+});
+
+test('warmup results show the new quality score and preserve earlier pass decisions', async ({ page, context }) => {
+  await staffSession(page, context, 'super_admin');
+  const warmup = { ...stage, number: 4, name: 'Team warmup', workflowKey: 'warmup' };
+  const warmupEvaluation = { ...evaluation, stage: warmup, humanOverallScore: null };
+  const results = [
+    { ...warmupEvaluation, id: 'legacy-pass', team: { id: 'old-pass', name: 'Earlier passing team' }, aiOverallScore: 100, finalScore: 100, aiScores: [{ criterionId: 'warmup_web_app', score: 1 }] },
+    { ...warmupEvaluation, id: 'legacy-reject', team: { id: 'old-reject', name: 'Earlier rejected team' }, aiOverallScore: 0, finalScore: 0, aiScores: [{ criterionId: 'warmup_web_app', score: 0 }] },
+    { ...warmupEvaluation, id: 'graded-warmup', team: { id: 'graded-team', name: 'Newly graded team' }, aiOverallScore: 68, finalScore: 68 },
+  ];
+  await page.route('**/api/admin/evaluations?**', route => route.fulfill({ json: { data: results, total: results.length } }));
+  await page.route('**/api/admin/evaluations/legacy-pass', route => route.fulfill({ json: results[0] }));
+  await page.goto('/staff/evaluations');
+  const row = (name: string) => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
+  await expect(row('Earlier passing team')).toContainText('Passed');
+  await expect(row('Earlier rejected team')).toContainText('Needs changes');
+  await expect(row('Newly graded team')).toContainText('68%');
+  await expect(page.getByRole('cell', { name: /^(100|0)%$/ })).toHaveCount(0);
+  await page.goto('/staff/evaluations/legacy-pass');
+  await expect(page.getByText('Warmup result', { exact: true })).toBeVisible();
+  await expect(page.getByText('Passed', { exact: true })).toBeVisible();
+  await expect(page.getByText('100%', { exact: true })).toHaveCount(0);
+});

@@ -200,7 +200,7 @@ function RemovalRequestsContent() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-semibold text-foreground">Member Removal Requests</h1>
+            <h1 className="staff-page-title">Member Removal Requests</h1>
             <p className="text-sm text-muted-foreground">
               Review and approve removal requests from team leads
             </p>

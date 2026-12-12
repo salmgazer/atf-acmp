@@ -177,7 +177,7 @@ function ImportPartnersContent() {
             <ArrowLeft className="h-5 w-5" />
           </Link>
           <div>
-            <h1 className="text-2xl font-semibold text-foreground">Import Partners</h1>
+            <h1 className="staff-page-title">Import Partners</h1>
             <p className="text-sm text-muted-foreground">
               Bulk import partners from CSV file or paste data directly
             </p>
@@ -304,7 +304,7 @@ function ImportPartnersContent() {
               </Button>
             </div>
 
-            <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <div role="region" aria-label="Partner import preview" tabIndex={0} className="staff-table-scroll rounded-xl border border-border bg-card">
               <table className="w-full text-sm">
                 <thead className="bg-muted">
                   <tr>

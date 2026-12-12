@@ -136,6 +136,12 @@ export class EvaluationsController {
   // ============ Evaluation Results ============
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("proposal/:submissionId")
+  getProposalReview(@Param("submissionId", ParseUUIDPipe) id: string) {
+    return this.evaluationsService.getProposalReview(id);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
   @Get()
   @ApiOperation({ summary: "Get evaluations with filters" })
   @ApiResponse({ status: 200, description: "List of evaluations" })

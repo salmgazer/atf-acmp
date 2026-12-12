@@ -30,7 +30,9 @@ export interface Submission {
   evaluatedAt?: string;
   evaluationNotes?: string;
   feedback?: {
+    warmup?: { passed: boolean; qualityScore?: number; summary: string };
     proposalScores?: Record<string, number>;
+    proposalDecisionSource?: "ai";
     strengths?: string[];
     improvements?: string[];
     comments?: string;
@@ -237,8 +239,8 @@ export function useAdminSubmission(id: string) {
 export function useApproveSubmission() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, approvalNotes }: { id: string; approvalNotes?: string }) =>
-      api.post<AdminSubmission>(`/admin/submissions/${id}/approve`, { approvalNotes }),
+    mutationFn: ({ id, approvalNotes, expectedVersion }: { id: string; approvalNotes?: string; expectedVersion?: number }) =>
+      api.post<AdminSubmission>(`/admin/submissions/${id}/approve`, { approvalNotes, expectedVersion }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminSubmissionKeys.all });
       toast.success("Submission approved");
@@ -253,8 +255,8 @@ export function useApproveSubmission() {
 export function useRejectSubmission() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, rejectionReason }: { id: string; rejectionReason: string }) =>
-      api.post<AdminSubmission>(`/admin/submissions/${id}/reject`, { rejectionReason }),
+    mutationFn: ({ id, rejectionReason, expectedVersion }: { id: string; rejectionReason: string; expectedVersion?: number }) =>
+      api.post<AdminSubmission>(`/admin/submissions/${id}/reject`, { rejectionReason, expectedVersion }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminSubmissionKeys.all });
       toast.success("Submission rejected");

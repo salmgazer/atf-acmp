@@ -115,7 +115,8 @@ jobs:
         uses: dorny/paths-filter@v3
         id: filter
         with:
-          base: ${{ github.event.before }}
+          # Manual dispatches use the deployment inputs instead of branch differences.
+          base: ${{ github.event.before || github.sha }}
           filters: |
             api:
               - '.github/workflows/deploy-staging.yml'

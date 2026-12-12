@@ -42,7 +42,7 @@ test('a temporary profile failure shows recovery controls and retries without ch
   await expect(page.locator('svg.animate-spin')).toHaveCount(0);
   unavailable = false;
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, Loading!' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome, Loading', exact: true })).toBeVisible();
   await expect(page.getByText('2040-01-01 23:59 UTC', { exact: true })).toBeVisible();
   expect(state.staffCohortRequests).toEqual([]);
 });
@@ -71,7 +71,7 @@ test('a slow profile request offers an escape and still completes if the connect
   await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Back to sign in' })).toBeVisible();
   release();
-  await expect(page.getByRole('heading', { name: 'Welcome, Loading!' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome, Loading', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload page' })).toHaveCount(0);
 });
 
@@ -89,7 +89,7 @@ test('saved browser storage outliving its cookies restores the marker and loads 
   await setup(page, context);
   await context.clearCookies();
   await page.goto('/participant/login');
-  await expect(page.getByRole('heading', { name: 'Welcome, Loading!' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome, Loading', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/participant\/dashboard$/);
   expect((await context.cookies()).some(cookie => cookie.name === 'auth_token' && cookie.value === 'present')).toBe(true);
 });

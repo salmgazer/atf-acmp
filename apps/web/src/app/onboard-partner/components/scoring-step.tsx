@@ -157,7 +157,7 @@ export function ScoringStep({
     <div className="space-y-8">
       {/* Header */}
       <div>
-        <h2 className="text-2xl font-semibold text-foreground">AI-Challenge Fit Assessment</h2>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">AI-Challenge Fit Assessment</h1>
         <p className="mt-1 text-muted-foreground">
           Answer these questions to see how well this opportunity fits the AI Challenge criteria.
         </p>
@@ -170,7 +170,7 @@ export function ScoringStep({
             <button
               key={index}
               onClick={() => setActiveIndex(index)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              className={`rounded-lg px-3 py-2 text-sm font-semibold motion-safe:transition-colors ${
                 activeIndex === index
                   ? "bg-primary text-primary-foreground"
                   : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
@@ -288,7 +288,7 @@ function QuestionCard({
 }: QuestionCardProps) {
   return (
     <div
-      className={`rounded-xl border bg-card p-6 shadow-sm ${
+      className={`rounded-2xl border bg-card p-4 shadow-sm sm:p-6 ${
         hasError ? "border-red-500" : "border-border"
       }`}
     >

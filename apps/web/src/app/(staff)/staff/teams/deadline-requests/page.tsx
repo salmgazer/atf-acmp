@@ -34,7 +34,7 @@ function DeadlineRequestsContent() {
   };
   return <StaffLayout><div className="space-y-5">
     <Link href="/staff/teams" className="inline-flex items-center gap-2 text-sm hover:underline"><ArrowLeft className="h-4 w-4" />Back to teams</Link>
-    <div><h1 className="text-2xl font-semibold">Deadline extension requests</h1><p className="mt-1 text-sm text-muted-foreground">Review team requests and their previous extensions. Approved days extend only the requesting team’s stage deadline.</p></div>
+    <div><h1 className="staff-page-title">Deadline extension requests</h1><p className="mt-1 text-sm text-muted-foreground">Review team requests and their previous extensions. Approved days extend only the requesting team’s stage deadline.</p></div>
     {!canManage ? <p role="alert">Only super admins and programme managers can review deadline requests.</p> : <>
       <div className="flex flex-wrap items-center gap-3"><Label htmlFor="extension-status">Status</Label><Select value={status} onValueChange={value => { setStatus(value as typeof status); setPage(1); }}><SelectTrigger id="extension-status" className="w-44"><SelectValue /></SelectTrigger><SelectContent>{["pending", "approved", "declined", "all"].map(value => <SelectItem key={value} value={value}>{value === "all" ? "All decisions" : value.charAt(0).toUpperCase() + value.slice(1)}</SelectItem>)}</SelectContent></Select>
         {history && <><p className="text-sm">History: {history.label}</p><Button variant="outline" size="sm" onClick={() => { setHistory(null); setPage(1); }}>Clear history filter</Button></>}

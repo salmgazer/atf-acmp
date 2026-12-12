@@ -1,439 +1,247 @@
 "use client";
 
-import Link from "next/link";
-import { canAccessStaffPage } from "@/lib/auth/staff-permissions";
+import { useEffect } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Megaphone,
-  LayoutDashboard,
-  Users,
-  FileText,
-  Building2,
-  UserCog,
-  LogOut,
-  Menu,
-  X,
-  ChevronLeft,
-  Layers,
-  Bell,
-  GraduationCap,
-  User,
-  ChevronDown,
-  Sun,
-  Moon,
-  Monitor,
-  ScrollText,
-  Shield,
-  MessageSquare,
-  ClipboardCheck,
-  Bot,
-  ChevronsUpDown,
-  Check,
+  Bell, Bot, Building2, Check, ChevronDown, ClipboardCheck, FileText, GraduationCap, Layers,
+  LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Monitor, Moon, PanelLeftClose,
+  PanelLeftOpen, ScrollText, Shield, Sun, User, UserCog, Users,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { useUIStore, useStaffCohortStore } from "@/lib/stores";
-import { signOut } from "@/lib/auth";
-import { useAuthStore } from "@/lib/stores/auth-store";
-import { useChatContext } from "@/lib/contexts/chat-context";
-import { useCohorts } from "@/lib/api/hooks/use-cohorts";
-import { useState, useEffect } from "react";
+import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-  DropdownMenuPortal,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { useCohorts } from "@/lib/api/hooks/use-cohorts";
+import { useNotificationCount } from "@/lib/api/hooks/use-notifications";
+import { signOut } from "@/lib/auth";
+import { canAccessStaffPage } from "@/lib/auth/staff-permissions";
+import { useChatContext } from "@/lib/contexts/chat-context";
+import { useUIStore, useStaffCohortStore } from "@/lib/stores";
+import { useAuthStore } from "@/lib/stores/auth-store";
+import { cn } from "@/lib/utils";
 
-const overviewItems = [
-  { icon: LayoutDashboard, label: "Dashboard", href: "/staff/dashboard" },
-  { icon: Layers, label: "Cohorts", href: "/staff/cohorts" },
-  { icon: Users, label: "Teams", href: "/staff/teams" },
-  { icon: ClipboardCheck, label: "Submissions Review", href: "/staff/submissions/review" },
-  { icon: Bot, label: "Evaluations", href: "/staff/evaluations" },
-  { icon: FileText, label: "Briefs", href: "/staff/briefs" },
-  { icon: MessageSquare, label: "Chat", href: "/staff/chat" },
-  { icon: Megaphone, label: "Announcements", href: "/staff/announcements" },
+const navSections = [
+  { title: "Overview", items: [
+    { icon: LayoutDashboard, label: "Dashboard", href: "/staff/dashboard" },
+    { icon: Layers, label: "Cohorts", href: "/staff/cohorts" },
+    { icon: Users, label: "Teams", href: "/staff/teams" },
+    { icon: ClipboardCheck, label: "Submissions Review", href: "/staff/submissions/review" },
+    { icon: Bot, label: "Evaluations", href: "/staff/evaluations" },
+    { icon: FileText, label: "Briefs", href: "/staff/briefs" },
+    { icon: MessageSquare, label: "Chat", href: "/staff/chat" },
+    { icon: Megaphone, label: "Announcements", href: "/staff/announcements" },
+  ] },
+  { title: "Management", items: [
+    { icon: UserCog, label: "Participants", href: "/staff/participants" },
+    { icon: GraduationCap, label: "Mentors", href: "/staff/mentors" },
+    { icon: Building2, label: "Partners", href: "/staff/partners" },
+    { icon: Shield, label: "Staff", href: "/staff/staff" },
+  ] },
+  { title: "Settings", items: [{ icon: ScrollText, label: "Audit Logs", href: "/staff/audit-logs" }] },
 ];
 
-const managementItems = [
-  { icon: UserCog, label: "Participants", href: "/staff/participants" },
-  { icon: GraduationCap, label: "Mentors", href: "/staff/mentors" },
-  { icon: Building2, label: "Partners", href: "/staff/partners" },
-  { icon: Shield, label: "Staff", href: "/staff/staff" },
+const themes = [
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
 ];
 
-const settingsItems = [
-  { icon: ScrollText, label: "Audit Logs", href: "/staff/audit-logs" },
-];
-
-interface StaffLayoutProps {
-  children: React.ReactNode;
-}
-
-export function StaffLayout({ children }: StaffLayoutProps) {
+export function StaffLayout({ children, noPadding = false }: { children: React.ReactNode; noPadding?: boolean }) {
   const pathname = usePathname();
+  const sectionPath = pathname === "/staff/matching"
+    ? "/staff/teams"
+    : pathname.startsWith("/staff/submissions/proposals/") ? "/staff/submissions/review" : pathname;
   const router = useRouter();
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
   const { sidebarCollapsed, toggleSidebarCollapse } = useUIStore();
-  const { user, logout } = useAuthStore();
+  const user = useAuthStore((state) => state.user);
   const { totalUnreadCount } = useChatContext();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const { data: notificationCount } = useNotificationCount();
+  const { globalCohort, globalCohortId, cohorts, setCohorts, setGlobalCohortById, initializeGlobalCohort } = useStaffCohortStore();
+  const { data: cohortsData, isLoading: cohortsLoading, isError: cohortsError, refetch: refetchCohorts } = useCohorts({ limit: 100 });
+  const unread = notificationCount?.unread ?? 0;
+  const displayName = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || "Staff";
+  const initials = user?.firstName?.[0] || user?.email?.[0]?.toUpperCase() || "S";
 
-  // Global cohort context
-  const {
-    globalCohort,
-    globalCohortId,
-    cohorts,
-    setCohorts,
-    setGlobalCohortById,
-    initializeGlobalCohort
-  } = useStaffCohortStore();
-
-  // Fetch cohorts
-  const { data: cohortsData } = useCohorts({ limit: 100 });
-
-  // Update store when cohorts are fetched
   useEffect(() => {
     if (cohortsData?.data && cohortsData.data.length > 0) {
-      const cohortList = cohortsData.data.map((c) => ({ id: c.id, name: c.name }));
-      setCohorts(cohortList);
+      setCohorts(cohortsData.data.map(({ id, name }) => ({ id, name })));
       initializeGlobalCohort();
     }
   }, [cohortsData, setCohorts, initializeGlobalCohort]);
 
-  const handleLogout = async () => {
-    // Clear all cached queries to prevent stale data on next login
+  async function handleLogout() {
     queryClient.clear();
     await signOut();
     router.push("/staff/login");
-  };
+  }
 
-  const NavSection = ({
-    title,
-    items,
-  }: {
-    title: string;
-    items: typeof overviewItems;
-  }) => (
-    <div className="space-y-1">
-      {!sidebarCollapsed && (
-        <p className="px-4 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          {title}
-        </p>
-      )}
-      {items.filter(item => canAccessStaffPage(user?.role, item.href)).map((item) => {
-        const isActive = pathname.startsWith(item.href);
-        const isChatItem = item.href === "/staff/chat";
-        const showBadge = isChatItem && totalUnreadCount > 0;
+  function renderCohortSelector(collapsed: boolean) {
+    const label = globalCohort?.name || "Select cohort";
+    if (collapsed) {
+      return (
+        <div className="flex justify-center">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon" variant="outline" aria-label={`Select cohort, ${label}`} title={label}>
+                <Layers aria-hidden className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right" align="start" className="w-60">
+              {cohorts.map((cohort) => (
+                <DropdownMenuItem key={cohort.id} onSelect={() => setGlobalCohortById(cohort.id)}>
+                  <span className="min-w-0 break-words">{cohort.name}</span>
+                  {globalCohortId === cohort.id && <Check aria-label="Selected" className="ml-auto size-4 shrink-0 text-primary" />}
+                </DropdownMenuItem>
+              ))}
+              {!cohorts.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">{cohortsLoading ? "Loading cohorts…" : "No cohorts found"}</p>}
+              {cohortsError && <DropdownMenuItem onSelect={() => void refetchCohorts()}>Retry loading cohorts</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      );
+    }
 
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              "group flex items-center gap-3 px-4 py-3 text-[15px] font-medium transition-all duration-200",
-              isActive
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <div className="relative">
-              <item.icon
-                className={cn(
-                  "h-5 w-5 shrink-0 transition-all",
-                  isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                )}
-              />
-              {showBadge && sidebarCollapsed && (
-                <span className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">
-                  {totalUnreadCount > 9 ? "9+" : totalUnreadCount}
-                </span>
-              )}
+    return (
+      <div className="space-y-1.5">
+        <p className="portal-nav-heading px-1">Cohort</p>
+        <Select value={globalCohortId ?? ""} onValueChange={setGlobalCohortById} disabled={!cohorts.length}>
+          <SelectTrigger aria-label="Select cohort" title={label} className="h-10 w-full min-w-0 border-border bg-background font-semibold text-sidebar-foreground">
+            <SelectValue placeholder={cohortsLoading ? "Loading cohorts…" : "Select cohort"} />
+          </SelectTrigger>
+          <SelectContent className="max-w-[min(85vw,22rem)]">
+            {cohorts.map((cohort) => <SelectItem key={cohort.id} value={cohort.id} className="whitespace-normal">{cohort.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        {cohortsError && <Button variant="ghost" size="sm" onClick={() => void refetchCohorts()}>Retry loading cohorts</Button>}
+      </div>
+    );
+  }
+
+  function renderNavigation(collapsed: boolean, mobile = false) {
+    return (
+      <nav aria-label="Portal navigation" className="space-y-4 px-3 py-4">
+        {renderCohortSelector(collapsed)}
+        {navSections.map(({ title, items }) => {
+          const allowed = items.filter((item) => canAccessStaffPage(user?.role, item.href));
+          if (!allowed.length) return null;
+          return (
+            <div role="group" aria-label={title} key={title} className="space-y-0.5">
+              {!collapsed && <p className="portal-nav-heading px-3 pb-1">{title}</p>}
+              {allowed.map(({ icon: Icon, href, label }) => {
+                const count = href === "/staff/chat" ? totalUnreadCount : 0;
+                const current = pathname === href ? "page" : sectionPath === href || sectionPath.startsWith(`${href}/`) ? "location" : undefined;
+                const link = (
+                  <Link href={href} aria-current={current} title={collapsed ? label : undefined} className={cn("portal-nav-link flex min-h-10 items-center gap-2.5 px-3 py-2", collapsed && "justify-center")}>
+                    <span className="relative shrink-0">
+                      <Icon aria-hidden className="size-4.5" />
+                      {collapsed && count > 0 && <span className="absolute -right-2 -top-1.5 rounded-full bg-primary px-1 text-[0.625rem] text-primary-foreground">{count > 9 ? "9+" : count}</span>}
+                    </span>
+                    <span className={cn("flex-1", collapsed && "sr-only")}>{label}</span>
+                    {!collapsed && count > 0 && <span aria-label={`${count} unread`} className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground">{count > 99 ? "99+" : count}</span>}
+                  </Link>
+                );
+                return mobile ? <SheetClose key={href} asChild>{link}</SheetClose> : <div key={href}>{link}</div>;
+              })}
             </div>
-            {!sidebarCollapsed && (
-              <span className="flex-1">{item.label}</span>
-            )}
-            {showBadge && !sidebarCollapsed && (
-              <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
-                {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
-              </span>
-            )}
-          </Link>
-        );
-      })}
-    </div>
+          );
+        })}
+      </nav>
+    );
+  }
+
+  const brand = (
+    <>
+      <Image src="/logos/image_only/Brand-Mark_Red.png" alt="" width={32} height={32} />
+      <span className="text-lg font-bold tracking-tight">ACMP</span>
+    </>
   );
 
   return (
-    <div className="flex h-screen bg-background overflow-hidden">
-      {/* Mobile overlay */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-card border-r border-border/50 transition-all duration-300 lg:static",
-          sidebarCollapsed ? "w-20" : "w-72",
-          mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-        )}
-      >
-        {/* Logo */}
-        <div className="flex h-20 items-center justify-between px-5">
-          {!sidebarCollapsed && (
-            <Link href="/staff/dashboard" className="flex items-center gap-3">
-              <Image
-                src="/logos/image_only/Brand-Mark_Red.png"
-                alt="ATF Logo"
-                width={40}
-                height={40}
-                className="rounded-lg"
-              />
-              <span className="text-xl font-bold text-foreground">ACMP</span>
-            </Link>
-          )}
-          {sidebarCollapsed && (
-            <Link href="/staff/dashboard" className="mx-auto">
-              <Image
-                src="/logos/image_only/Brand-Mark_Red.png"
-                alt="ATF Logo"
-                width={40}
-                height={40}
-                className="rounded-lg"
-              />
-            </Link>
-          )}
-          <button
-            onClick={toggleSidebarCollapse}
-            className="hidden rounded-lg p-2 hover:bg-accent transition-colors lg:block"
-          >
-            <ChevronLeft
-              className={cn(
-                "h-5 w-5 text-muted-foreground transition-transform duration-300",
-                sidebarCollapsed && "rotate-180"
-              )}
-            />
-          </button>
-          <button
-            onClick={() => setMobileOpen(false)}
-            className="rounded-lg p-2 hover:bg-accent lg:hidden"
-          >
-            <X className="h-5 w-5" />
-          </button>
+    <div className="flex h-dvh overflow-hidden bg-background">
+      <aside className={cn("hidden shrink-0 flex-col border-r border-border/70 bg-card motion-safe:transition-[width] motion-safe:duration-200 lg:flex", sidebarCollapsed ? "w-20" : "w-64")}>
+        <div className={cn("flex shrink-0 border-b border-border/70 px-3", sidebarCollapsed ? "flex-col items-center gap-1 py-3" : "h-16 items-center justify-between gap-2")}>
+          <Link href="/staff/dashboard" aria-label="ACMP dashboard" className="flex min-w-0 items-center gap-2 pl-1">
+            {sidebarCollapsed ? <Image src="/logos/image_only/Brand-Mark_Red.png" alt="" width={32} height={32} /> : brand}
+          </Link>
+          <Button variant="ghost" size="icon" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebarCollapse} className="shrink-0 text-muted-foreground">
+            {sidebarCollapsed ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
+          </Button>
         </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-          {/* Global Cohort Selector */}
-          {!sidebarCollapsed ? (
-            <div className="px-1 pb-2">
-              <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Cohort
-              </p>
-              <Select
-                value={globalCohortId || ""}
-                onValueChange={(value) => setGlobalCohortById(value)}
-              >
-                <SelectTrigger className="w-full bg-accent/50 border-border/50">
-                  <SelectValue placeholder="Select cohort">
-                    {globalCohort?.name || "Select cohort"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {cohorts.map((cohort) => (
-                    <SelectItem key={cohort.id} value={cohort.id}>
-                      {cohort.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : (
-            <div className="flex justify-center pb-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent/50 hover:bg-accent transition-colors"
-                    title={globalCohort?.name || "Select cohort"}
-                  >
-                    <Layers className="h-5 w-5 text-muted-foreground" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="right" align="start" className="w-56">
-                  <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
-                    Select Cohort
-                  </div>
-                  <DropdownMenuSeparator />
-                  {cohorts.map((cohort) => (
-                    <DropdownMenuItem
-                      key={cohort.id}
-                      onClick={() => setGlobalCohortById(cohort.id)}
-                      className="flex items-center justify-between cursor-pointer"
-                    >
-                      {cohort.name}
-                      {globalCohortId === cohort.id && (
-                        <Check className="h-4 w-4 text-primary" />
-                      )}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
-
-          <NavSection title="Overview" items={overviewItems} />
-          <NavSection title="Management" items={managementItems} />
-          <NavSection title="Settings" items={settingsItems} />
-        </nav>
-
-        {/* Version number */}
-        <div className={cn(
-          "border-t border-border/50 py-3",
-          sidebarCollapsed ? "px-2 text-center" : "px-5"
-        )}>
-          <p className="text-xs text-muted-foreground">
-            {sidebarCollapsed ? `v${process.env.APP_VERSION}` : `Version ${process.env.APP_VERSION}`}
-          </p>
-        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">{renderNavigation(sidebarCollapsed)}</div>
+        <p className={cn("border-t border-border/70 py-3 text-xs text-muted-foreground", sidebarCollapsed ? "text-center" : "px-4")}>
+          {sidebarCollapsed ? `v${process.env.APP_VERSION}` : `Version ${process.env.APP_VERSION}`}
+        </p>
       </aside>
 
-      {/* Main content */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Top bar */}
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 bg-background px-4 lg:px-8">
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="rounded-lg p-2 hover:bg-accent transition-colors lg:hidden"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="z-30 flex h-16 shrink-0 items-center gap-2 border-b border-border/70 bg-background px-3 sm:px-5 lg:px-8">
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="Open navigation menu" className="lg:hidden"><Menu aria-hidden className="size-5" /></Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="flex w-[min(88vw,19rem)] flex-col gap-0 overflow-y-auto p-0 motion-reduce:animate-none">
+              <SheetTitle className="flex h-16 shrink-0 items-center gap-2 border-b px-4">{brand}</SheetTitle>
+              <SheetDescription className="sr-only">Staff navigation and cohort selector</SheetDescription>
+              {renderNavigation(false, true)}
+            </SheetContent>
+          </Sheet>
+          <Link href="/staff/dashboard" aria-label="ACMP dashboard" className="flex shrink-0 items-center gap-2 lg:hidden">{brand}</Link>
+          {globalCohort && <span className="hidden min-w-0 truncate text-sm font-medium text-muted-foreground sm:block" title={globalCohort.name}>{globalCohort.name}</span>}
 
-          {/* Spacer to push right side content */}
-          <div className="flex-1" />
-
-          {/* Right side - notifications and user dropdown */}
-          <div className="flex items-center gap-3 ml-auto md:ml-0">
-            {/* Notifications - rounded square style */}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button asChild variant="ghost" size="icon" className="relative">
+              <Link href="/staff/notifications" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"} aria-current={pathname === "/staff/notifications" ? "page" : undefined}>
+                <Bell aria-hidden className="size-5 text-muted-foreground" />
+                {unread > 0 && <span aria-hidden className="absolute right-0 top-0 grid size-4 place-items-center rounded-full bg-primary text-[0.625rem] text-primary-foreground">{unread > 9 ? "9+" : unread}</span>}
+              </Link>
+            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card hover:bg-accent transition-colors">
-                  <Bell className="h-[18px] w-[18px] text-muted-foreground" />
+                <button aria-label="Account menu" className="flex items-center gap-2.5 rounded-xl p-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-foreground">{initials}</span>
+                  <span className="hidden min-w-0 max-w-40 sm:block">
+                    <span className="block truncate text-sm font-semibold">{displayName}</span>
+                    <span className="block truncate text-xs capitalize text-muted-foreground">{user?.role?.replaceAll("_", " ") || "Staff"}</span>
+                  </span>
+                  <ChevronDown aria-hidden className="hidden size-4 text-muted-foreground sm:block" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-72">
-                <div className="p-3 border-b border-border/50">
-                  <p className="font-semibold">Notifications</p>
+              <DropdownMenuContent align="end" className="w-60">
+                <div className="space-y-0.5 px-2 py-2">
+                  <p className="break-words text-sm font-semibold">{displayName}</p>
+                  <p className="break-all text-xs text-muted-foreground">{user?.email}</p>
                 </div>
-                <div className="p-4 text-center text-sm text-muted-foreground">
-                  No new notifications
-                </div>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {/* User menu dropdown - cleaner style like Coursue */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-accent transition-colors">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-white text-sm font-semibold">
-                    {user?.firstName?.[0] || user?.email?.[0]?.toUpperCase() || "U"}
-                  </div>
-                  <div className="hidden sm:block text-left">
-                    <p className="text-sm font-medium text-foreground">
-                      {user?.firstName || "User"}
-                    </p>
-                    <p className="text-xs text-muted-foreground capitalize">
-                      {user?.role?.replace("_", " ") || "Staff"}
-                    </p>
-                  </div>
-                  <ChevronDown className="h-4 w-4 text-muted-foreground hidden sm:block" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <div className="p-2 border-b border-border/50">
-                  <p className="font-semibold text-sm">{user?.firstName} {user?.lastName}</p>
-                  <p className="text-xs text-muted-foreground">{user?.email}</p>
-                </div>
-                <DropdownMenuItem asChild>
-                  <Link href="/staff/profile" className="flex items-center gap-2 cursor-pointer">
-                    <User className="h-4 w-4" />
-                    Profile
-                  </Link>
-                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild><Link href="/staff/profile"><User aria-hidden className="size-4" /> Profile</Link></DropdownMenuItem>
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="flex items-center gap-2 cursor-pointer">
-                    {theme === "dark" ? (
-                      <Moon className="h-4 w-4" />
-                    ) : theme === "light" ? (
-                      <Sun className="h-4 w-4" />
-                    ) : (
-                      <Monitor className="h-4 w-4" />
-                    )}
-                    Theme
-                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger><Monitor aria-hidden className="mr-2 size-4" /> Theme</DropdownMenuSubTrigger>
                   <DropdownMenuPortal>
                     <DropdownMenuSubContent>
-                      <DropdownMenuItem
-                        onClick={() => setTheme("light")}
-                        className="flex items-center gap-2 cursor-pointer"
-                      >
-                        <Sun className="h-4 w-4" />
-                        Light
-                        {theme === "light" && <span className="ml-auto text-primary">&#10003;</span>}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => setTheme("dark")}
-                        className="flex items-center gap-2 cursor-pointer"
-                      >
-                        <Moon className="h-4 w-4" />
-                        Dark
-                        {theme === "dark" && <span className="ml-auto text-primary">&#10003;</span>}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => setTheme("system")}
-                        className="flex items-center gap-2 cursor-pointer"
-                      >
-                        <Monitor className="h-4 w-4" />
-                        System
-                        {theme === "system" && <span className="ml-auto text-primary">&#10003;</span>}
-                      </DropdownMenuItem>
+                      {themes.map(({ value, label, icon: Icon }) => (
+                        <DropdownMenuItem key={value} onSelect={() => setTheme(value)}>
+                          <Icon aria-hidden className="size-4" /> {label}
+                          {theme === value && <Check aria-label="Selected" className="ml-auto size-4 text-primary" />}
+                        </DropdownMenuItem>
+                      ))}
                     </DropdownMenuSubContent>
                   </DropdownMenuPortal>
                 </DropdownMenuSub>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={handleLogout}
-                  className="flex items-center gap-2 text-destructive focus:text-destructive cursor-pointer"
-                >
-                  <LogOut className="h-4 w-4" />
-                  Logout
-                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void handleLogout()} className="text-destructive focus:text-destructive"><LogOut aria-hidden className="size-4" /> Log out</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </header>
-
-        {/* Page content - scrollable */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-8">{children}</main>
+        <main className={cn("staff-content min-h-0 min-w-0 flex-1", noPadding ? "overflow-hidden" : "overflow-y-auto px-4 py-5 sm:px-6 sm:py-7 lg:px-8")}>{children}</main>
       </div>
     </div>
   );

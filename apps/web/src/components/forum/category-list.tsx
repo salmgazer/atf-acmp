@@ -44,7 +44,7 @@ export function CategoryList({
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-muted-foreground" />
       </div>
     );
   }
@@ -92,7 +92,7 @@ function CategoryCard({
     <Link
       href={`${basePath}/category/${category.id}`}
       className={cn(
-        "block rounded-lg border bg-card p-4 transition-colors hover:bg-muted/50",
+        "block rounded-2xl border bg-card p-4 transition-colors hover:bg-muted/50",
         category.isLocked && "opacity-75"
       )}
     >
@@ -105,7 +105,7 @@ function CategoryCard({
         {/* Content */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <h3 className="font-semibold truncate">{category.name}</h3>
+            <h3 className="font-semibold [overflow-wrap:anywhere]">{category.name}</h3>
             {category.isLocked && (
               <Lock className="h-3.5 w-3.5 text-muted-foreground" />
             )}

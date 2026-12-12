@@ -98,7 +98,7 @@ function ProfileContent() {
       <div className="max-w-3xl mx-auto space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Profile</h1>
+          <h1 className="staff-page-title">Profile</h1>
           <p className="text-sm text-muted-foreground">
             Manage your account settings and preferences
           </p>

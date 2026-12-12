@@ -209,7 +209,7 @@ jane.smith@example.com,Jane,Smith,+0987654321,StartupInc,Product Manager,"Experi
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Import Mentors</h1>
+            <h1 className="staff-page-title">Import Mentors</h1>
             <p className="text-muted-foreground">
               Bulk import mentors from a CSV file
             </p>
@@ -320,7 +320,7 @@ jane.smith@example.com,Jane,Smith,+0987654321,StartupInc,Product Manager,"Experi
               </div>
             </div>
 
-            <div className="rounded-lg border overflow-hidden max-h-[400px] overflow-y-auto">
+            <div role="region" aria-label="Mentor import preview" tabIndex={0} className="staff-table-scroll rounded-lg border max-h-[400px] overflow-y-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/50 sticky top-0">
                   <tr>

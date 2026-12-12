@@ -1,393 +1,147 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { PartnerLayout } from "@/components/layouts";
+import { Building2, ExternalLink, FileText, GitBranch, Search, Users } from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
 import { ProtectedRoute } from "@/components/auth/protected-route";
-import { Badge } from "@/components/ui/badge";
-import {
-  useTeams,
-  type Team,
-  type TeamStatus,
-} from "@/lib/api/hooks/use-teams";
+import { PartnerLayout } from "@/components/layouts";
+import { PartnerPagination } from "@/components/partners/pagination";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBriefs } from "@/lib/api/hooks/use-briefs";
 import { useCurrentPartner } from "@/lib/api/hooks/use-organizations";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Search,
-  Users,
-  Loader2,
-  SlidersHorizontal,
-  X,
-  Award,
-  GitBranch,
-  FileText,
-  ExternalLink,
-  AlertCircle,
-} from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { useDebounce } from "@/lib/hooks/use-debounce";
+import { useTeams, type Team, type TeamStatus } from "@/lib/api/hooks/use-teams";
+import { cn } from "@/lib/utils";
 
-const statusConfig: Record<TeamStatus, { label: string; bgClass: string; textClass: string }> = {
-  forming: { label: "Forming", bgClass: "bg-zinc-500/15", textClass: "text-zinc-600" },
-  active: { label: "Active", bgClass: "bg-blue-500/15", textClass: "text-blue-600" },
-  submitted: { label: "Submitted", bgClass: "bg-purple-500/15", textClass: "text-purple-600" },
-  evaluated: { label: "Evaluated", bgClass: "bg-emerald-500/15", textClass: "text-emerald-600" },
-  disqualified: { label: "Disqualified", bgClass: "bg-red-500/15", textClass: "text-red-600" },
+const teamStatuses: Record<TeamStatus, { label: string; color: string }> = {
+  forming: { label: "Forming", color: "bg-muted text-muted-foreground" },
+  active: { label: "Active", color: "bg-blue-500/10 text-blue-700 dark:text-blue-300" },
+  submitted: { label: "Submitted", color: "bg-violet-500/10 text-violet-700 dark:text-violet-300" },
+  evaluated: { label: "Evaluated", color: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
+  disqualified: { label: "Disqualified", color: "bg-red-500/10 text-red-700 dark:text-red-300" },
 };
 
-const statusOptions: { value: TeamStatus | "all"; label: string }[] = [
-  { value: "all", label: "All Statuses" },
-  { value: "forming", label: "Forming" },
-  { value: "active", label: "Active" },
-  { value: "submitted", label: "Submitted" },
-  { value: "evaluated", label: "Evaluated" },
-];
-
 function TeamRow({ team }: { team: Team }) {
-  const config = statusConfig[team.status];
-
+  const status = teamStatuses[team.status];
   return (
-    <tr className="border-b border-border/50 hover:bg-muted transition-colors">
-      <td className="p-4">
-        <div>
-          <div className="font-medium text-foreground">{team.name}</div>
-          {team.description && (
-            <p className="text-sm text-muted-foreground line-clamp-1 max-w-xs">
-              {team.description}
-            </p>
-          )}
-        </div>
-      </td>
-      <td className="p-4">
-        {team.brief ? (
-          <Link
-            href={`/partners/briefs/${team.brief.id}`}
-            className="text-sm text-foreground hover:underline"
-          >
-            {team.brief.title}
-          </Link>
-        ) : (
-          <span className="text-sm text-muted-foreground">—</span>
-        )}
-      </td>
-      <td className="p-4">
-        <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <Users className="h-3.5 w-3.5" />
-          <span>{team.memberCount}</span>
-        </div>
-      </td>
-      <td className="p-4">
-        {team.mentor ? (
-          <div className="flex items-center gap-1.5 text-sm">
-            <Award className="h-3.5 w-3.5 text-amber-500" />
-            <span className="text-muted-foreground">
-              {team.mentor.firstName} {team.mentor.lastName}
-            </span>
+    <li className="grid min-w-0 gap-3 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)] md:gap-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="hidden size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground sm:grid"><Users aria-hidden className="size-5" /></span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h2 className="break-words font-bold tracking-tight">{team.name}</h2>
+            <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", status.color)}>{status.label}</span>
           </div>
-        ) : (
-          <span className="text-sm text-muted-foreground">—</span>
+          {team.description && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{team.description}</p>}
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span>{team.memberCount} {team.memberCount === 1 ? "member" : "members"}</span>
+            {team.mentor && <span>Mentor {team.mentor.firstName} {team.mentor.lastName}</span>}
+            <span>Updated {formatDistanceToNow(new Date(team.updatedAt), { addSuffix: true })}</span>
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0 space-y-2.5">
+        {team.brief && (
+          <Link href={`/partners/briefs/${team.brief.id}`} className="flex min-w-0 items-start gap-2 rounded-xl bg-muted/55 px-3 py-2 text-sm font-semibold hover:text-primary hover:underline">
+            <FileText aria-hidden className="mt-0.5 size-4 shrink-0" /> <span className="min-w-0 break-words">{team.brief.title}</span>
+          </Link>
         )}
-      </td>
-      <td className="p-4">
-        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${config.bgClass} ${config.textClass}`}>
-          {config.label}
-        </span>
-      </td>
-      <td className="p-4">
-        {team.githubRepoUrl ? (
-          <a
-            href={team.githubRepoUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            <span>Repo</span>
-            <ExternalLink className="h-3 w-3" />
+        {team.githubRepoUrl && (
+          <a href={team.githubRepoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:underline">
+            <GitBranch aria-hidden className="size-4" /> GitHub repository <ExternalLink aria-hidden className="size-3" />
           </a>
-        ) : (
-          <span className="text-sm text-muted-foreground">—</span>
         )}
-      </td>
-      <td className="p-4 text-sm text-muted-foreground">
-        {formatDistanceToNow(new Date(team.updatedAt), { addSuffix: true })}
-      </td>
-    </tr>
+      </div>
+    </li>
   );
 }
 
-function TeamsContent() {
-  const { data: currentOrg, isLoading: isOrgLoading } = useCurrentPartner();
-  const cohort = currentOrg?.cohort;
-  const searchParams = useSearchParams();
-  const initialBriefId = searchParams.get("briefId");
-
-  const [statusFilter, setStatusFilter] = useState<TeamStatus | "all">("all");
-  const [briefFilter, setBriefFilter] = useState<string>(initialBriefId || "all");
+function TeamsContent({ initialBriefId }: { initialBriefId: string }) {
+  const organization = useCurrentPartner();
+  const partner = organization.data;
+  const organizationId = partner?.id ?? "";
+  const [status, setStatus] = useState<TeamStatus | "all">("all");
+  const [briefId, setBriefId] = useState(initialBriefId);
   const [search, setSearch] = useState("");
-  const [showFilters, setShowFilters] = useState(!!initialBriefId);
-
-  // Fetch all briefs for this organization (for the filter dropdown)
-  const { data: briefsData } = useBriefs({
-    organizationId: currentOrg?.id,
-    status: "approved",
-    limit: 100,
-  });
-
-  // Fetch teams for this organization
-  const { data: teamsData, isLoading } = useTeams({
-    organizationId: currentOrg?.id,
-    status: statusFilter === "all" ? undefined : statusFilter,
-    briefId: briefFilter === "all" ? undefined : briefFilter,
-    search: search || undefined,
-    limit: 100,
-  });
-
-  const briefs = briefsData?.data || [];
-  const teams = teamsData?.data || [];
-
-  // Calculate stats
-  const stats = useMemo(() => {
-    const allTeams = teams;
-    return {
-      total: allTeams.length,
-      forming: allTeams.filter(t => t.status === "forming").length,
-      active: allTeams.filter(t => t.status === "active").length,
-      submitted: allTeams.filter(t => t.status === "submitted").length,
-      evaluated: allTeams.filter(t => t.status === "evaluated").length,
-    };
-  }, [teams]);
-
-  const hasActiveFilters = statusFilter !== "all" || briefFilter !== "all";
-  const hasCohort = !!cohort;
-
-  const clearFilters = () => {
-    setStatusFilter("all");
-    setBriefFilter("all");
-  };
-
-  if (isOrgLoading) {
-    return (
-      <PartnerLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </PartnerLayout>
-    );
-  }
+  const searchQuery = useDebounce(search.trim(), 250);
+  const [page, setPage] = useState(1);
+  const briefs = useBriefs({ organizationId, status: "approved", limit: 100 });
+  const teams = useTeams({
+    organizationId,
+    status: status === "all" ? undefined : status,
+    briefId: briefId === "all" ? undefined : briefId,
+    search: searchQuery || undefined,
+    page,
+    limit: 20,
+  }, Boolean(organizationId));
+  const filtersActive = status !== "all" || briefId !== "all" || Boolean(search.trim());
+  const briefOptions = briefs.data?.data ?? [];
 
   return (
-    <PartnerLayout>
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold text-foreground">Teams</h1>
-            <p className="text-sm text-muted-foreground">
-              Track teams working on your organization&apos;s briefs
-            </p>
+    <div className="space-y-5">
+      <PortalPageHeader title="Teams" description="Track the teams working on your organization’s briefs." />
+      {organization.isPending ? <PortalPageState loading title="Loading your partner account…" /> :
+        organization.isError || !partner ? <PortalPageState title="Couldn’t load your partner account" retry={() => void organization.refetch()} /> :
+        !partner.cohort ? <PortalPageState icon={Building2} title="No cohort assigned" description="Teams will appear after your organization joins a challenge cohort and its briefs are assigned." /> :
+        <section aria-label="Assigned teams" className="min-w-0 rounded-2xl border bg-card shadow-sm">
+          <div className="flex flex-wrap items-center gap-2.5 border-b p-3 sm:p-4">
+            <div className="relative min-w-0 basis-full sm:max-w-sm sm:flex-1 sm:basis-56">
+              <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input aria-label="Search teams" placeholder="Search teams…" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} className="h-10 pl-9" />
+            </div>
+            <Select value={status} onValueChange={(value: TeamStatus | "all") => { setStatus(value); setPage(1); }}>
+              <SelectTrigger aria-label="Team status" className="h-10 w-full min-w-0 sm:w-auto"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {Object.entries(teamStatuses).map(([value, item]) => <SelectItem key={value} value={value}>{item.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Select value={briefId} onValueChange={(value) => { setBriefId(value); setPage(1); }}>
+              <SelectTrigger aria-label="Filter by brief" className="h-10 w-full min-w-0 max-w-full sm:w-auto sm:max-w-64"><SelectValue /></SelectTrigger>
+              <SelectContent className="max-w-[min(85vw,25rem)]">
+                <SelectItem value="all">All briefs</SelectItem>
+                {briefId !== "all" && !briefOptions.some((brief) => brief.id === briefId) && <SelectItem value={briefId}>Selected brief</SelectItem>}
+                {briefOptions.map((brief) => <SelectItem key={brief.id} value={brief.id} className="whitespace-normal">{brief.title}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {filtersActive && <Button size="sm" variant="ghost" onClick={() => { setStatus("all"); setBriefId("all"); setSearch(""); setPage(1); }}>Clear filters</Button>}
           </div>
-        </div>
-
-        {/* No Cohort Warning */}
-        {!hasCohort && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 p-4">
-            <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
-              <AlertCircle className="h-5 w-5" />
-              <span className="font-medium">No cohort assigned</span>
-            </div>
-            <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
-              Team data is available only when your organization is assigned to a cohort.
-              Please contact the program administrators.
-            </p>
-          </div>
-        )}
-
-        {/* Cohort Info Banner */}
-        {hasCohort && (
-          <div className="rounded-xl bg-primary/5 border border-primary/20 p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-primary">Active Challenge</p>
-                <p className="text-lg font-semibold">{cohort.name}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Stats */}
-        {hasCohort && (
-          <div className="grid gap-4 sm:grid-cols-5">
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Total Teams</div>
-              <div className="mt-1 text-2xl font-semibold text-foreground">{stats.total}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Forming</div>
-              <div className="mt-1 text-2xl font-semibold text-zinc-600">{stats.forming}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Active</div>
-              <div className="mt-1 text-2xl font-semibold text-blue-600">{stats.active}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Submitted</div>
-              <div className="mt-1 text-2xl font-semibold text-purple-600">{stats.submitted}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-card p-4">
-              <div className="text-sm text-muted-foreground">Evaluated</div>
-              <div className="mt-1 text-2xl font-semibold text-emerald-600">{stats.evaluated}</div>
-            </div>
-          </div>
-        )}
-
-        {/* Search and Filter Toggle */}
-        {hasCohort && (
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Search teams..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus:border-zinc-400 focus:outline-none placeholder:text-muted-foreground"
-              />
-            </div>
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
-                showFilters || hasActiveFilters
-                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-                  : "border-border text-muted-foreground hover:bg-muted"
-              }`}
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-              Filters
-              {hasActiveFilters && (
-                <span className="flex items-center justify-center w-5 h-5 text-xs rounded-full bg-card text-foreground">
-                  {(statusFilter !== "all" ? 1 : 0) + (briefFilter !== "all" ? 1 : 0)}
-                </span>
-              )}
-            </button>
-          </div>
-        )}
-
-        {/* Collapsible Filter Row */}
-        {showFilters && (
-          <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-muted border border-border/50">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-muted-foreground">Status:</span>
-              <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as TeamStatus | "all")}>
-                <SelectTrigger className="w-[160px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {statusOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-muted-foreground">Brief:</span>
-              <Select value={briefFilter} onValueChange={setBriefFilter}>
-                <SelectTrigger className="w-[200px]">
-                  <SelectValue placeholder="All Briefs" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Briefs</SelectItem>
-                  {briefs.map((brief) => (
-                    <SelectItem key={brief.id} value={brief.id}>
-                      {brief.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {hasActiveFilters && (
-              <button
-                onClick={clearFilters}
-                className="ml-auto inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-                Clear
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Table */}
-        {hasCohort && (
-          <>
-            {isLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-              </div>
-            ) : teams.length === 0 ? (
-              <div className="rounded-xl border border-border bg-card p-12 text-center">
-                <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-xl bg-muted">
-                  <Users className="h-6 w-6 text-muted-foreground" />
+          {briefs.isError && <div role="alert" className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm">Couldn’t load the brief filter. <Button size="sm" variant="outline" onClick={() => void briefs.refetch()}>Try again</Button></div>}
+          {teams.isPending ? <p role="status" className="p-5 text-sm text-muted-foreground">Loading teams…</p> :
+            teams.isError ? <div role="alert" className="flex flex-wrap items-center gap-3 p-5 text-sm">Couldn’t load teams. <Button size="sm" variant="outline" onClick={() => void teams.refetch()}>Try again</Button></div> :
+            <>
+              {teams.data.data.length > 0 ? (
+                <>
+                  <p className="border-b px-4 py-2.5 text-xs font-semibold text-muted-foreground sm:px-5">{teams.data.total} {teams.data.total === 1 ? "team" : "teams"}</p>
+                  <ul className="divide-y">{teams.data.data.map((team) => <TeamRow key={team.id} team={team} />)}</ul>
+                </>
+              ) : (
+                <div className="space-y-2 p-5 sm:p-7">
+                  <h2 className="font-bold">No teams found</h2>
+                  <p className="text-sm text-muted-foreground">{filtersActive ? "Try a different search or filter." : "Teams will appear here when they’re assigned to one of your briefs."}</p>
                 </div>
-                <h3 className="mt-4 text-lg font-medium text-foreground">No teams found</h3>
-                <p className="mt-2 text-sm text-muted-foreground max-w-md mx-auto">
-                  {hasActiveFilters
-                    ? "No teams match your current filters. Try adjusting your search criteria."
-                    : "No teams have been assigned to your briefs yet. Teams will appear here once the matching process is complete."}
-                </p>
-                {hasActiveFilters && (
-                  <button
-                    onClick={clearFilters}
-                    className="mt-4 inline-flex items-center gap-1 text-sm text-primary hover:underline"
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-border bg-card overflow-hidden">
-                <table className="w-full">
-                  <thead className="bg-muted">
-                    <tr>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Team</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Brief</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Members</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Mentor</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Status</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Repository</th>
-                      <th className="text-left p-4 text-sm font-medium text-muted-foreground">Updated</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {teams.map((team) => (
-                      <TeamRow key={team.id} team={team} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </PartnerLayout>
+              )}
+              <PartnerPagination page={page} totalPages={teams.data.totalPages} onChange={setPage} />
+            </>}
+        </section>}
+    </div>
   );
+}
+
+function TeamsWithFilters() {
+  const briefId = useSearchParams().get("briefId") || "all";
+  return <TeamsContent key={briefId} initialBriefId={briefId} />;
 }
 
 export default function PartnerTeamsPage() {
   return (
-    <ProtectedRoute portal="partner">
-      <TeamsContent />
-    </ProtectedRoute>
+    <ProtectedRoute portal="partner"><PartnerLayout>
+      <Suspense fallback={<PortalPageState loading title="Loading teams…" />}><TeamsWithFilters /></Suspense>
+    </PartnerLayout></ProtectedRoute>
   );
 }

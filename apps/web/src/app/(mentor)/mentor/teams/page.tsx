@@ -1,343 +1,94 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { MentorLayout } from "@/components/layouts";
+import { ArrowRight, CalendarDays, FileText, Search, Users } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
-import { Button } from "@/components/ui/button";
+import { MentorLayout } from "@/components/layouts";
 import { Badge } from "@/components/ui/badge";
-import { DataTableCard } from "@/components/dashboard/data-table-card";
-import {
-  useMyMentorTeams,
-  useMyScheduledSessions,
-} from "@/lib/api/hooks/use-mentors";
-import {
-  Users,
-  FileText,
-  ChevronRight,
-  Loader2,
-  Clock,
-  Calendar,
-  Building2,
-  CalendarDays,
-  ExternalLink,
-} from "lucide-react";
-
-interface TeamTableRow {
-  id: string;
-  name: string;
-  brief: { title: string; organization?: { name: string } } | null;
-  members: any[];
-  status: string;
-  sessionCount: number;
-  upcomingCount: number;
-}
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
+import { useMyMentorTeams, useMyScheduledSessions } from "@/lib/api/hooks/use-mentors";
 
 function TeamsContent() {
-  const { data: teams, isLoading } = useMyMentorTeams();
-  const { data: scheduledSessions } = useMyScheduledSessions();
+  const teams = useMyMentorTeams();
+  const sessions = useMyScheduledSessions();
+  const [search, setSearch] = useState("");
+  const searchTerm = search.trim().toLowerCase();
+  const now = Date.now();
+  const sessionsByTeam = new Map<string, { total: number; upcoming: number }>();
 
-  // Group scheduled sessions by team
-  const sessionsByTeam = scheduledSessions?.reduce((acc, session) => {
-    if (!acc[session.teamId]) acc[session.teamId] = [];
-    acc[session.teamId].push(session);
-    return acc;
-  }, {} as Record<string, typeof scheduledSessions>);
-
-  // Count upcoming sessions across all teams
-  const upcomingCount = scheduledSessions?.filter(
-    (s) => s.status === "scheduled" || s.status === "confirmed"
-  ).length || 0;
-
-  // Transform teams data for table
-  const tableData: TeamTableRow[] = (teams || []).map((team: any) => {
-    const teamSessions = sessionsByTeam?.[team.id] || [];
-    const upcomingSessions = teamSessions.filter(
-      (s) => s.status === "scheduled" || s.status === "confirmed"
-    );
-
-    return {
-      id: team.id,
-      name: team.name,
-      brief: team.brief,
-      members: team.members || [],
-      status: team.status,
-      sessionCount: teamSessions.length,
-      upcomingCount: upcomingSessions.length,
-    };
-  });
-
-  // Table columns definition
-  const columns = [
-    {
-      key: "name",
-      header: "Team",
-      render: (_: unknown, row: TeamTableRow) => (
-        <div>
-          <div className="font-medium">{row.name}</div>
-          {row.members.length > 0 && (
-            <div className="flex items-center gap-1 mt-1">
-              {row.members.slice(0, 3).map((member: any, idx: number) => (
-                <div
-                  key={member.id}
-                  className="w-6 h-6 rounded-full bg-muted flex items-center justify-center text-[10px] font-medium border-2 border-background"
-                  style={{ marginLeft: idx > 0 ? -8 : 0 }}
-                  title={`${member.participant.firstName} ${member.participant.lastName}`}
-                >
-                  {member.participant.firstName[0]}
-                  {member.participant.lastName[0]}
-                </div>
-              ))}
-              {row.members.length > 3 && (
-                <span className="text-xs text-muted-foreground ml-1">
-                  +{row.members.length - 3}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "brief",
-      header: "Brief",
-      render: (_: unknown, row: TeamTableRow) =>
-        row.brief ? (
-          <div className="max-w-[200px]">
-            <p className="font-medium truncate">{row.brief.title}</p>
-          </div>
-        ) : (
-          <span className="text-muted-foreground text-sm">—</span>
-        ),
-    },
-    {
-      key: "organization",
-      header: "Partner",
-      render: (_: unknown, row: TeamTableRow) =>
-        row.brief?.organization ? (
-          <div className="flex items-center gap-1.5">
-            <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="text-sm">{row.brief.organization.name}</span>
-          </div>
-        ) : (
-          <span className="text-muted-foreground text-sm">—</span>
-        ),
-    },
-    {
-      key: "members",
-      header: "Members",
-      align: "center" as const,
-      render: (_: unknown, row: TeamTableRow) => (
-        <div className="flex items-center justify-center gap-1">
-          <Users className="h-3.5 w-3.5 text-muted-foreground" />
-          <span>{row.members.length}</span>
-        </div>
-      ),
-    },
-    {
-      key: "sessionCount",
-      header: "Sessions",
-      align: "center" as const,
-      render: (_: unknown, row: TeamTableRow) => (
-        <div className="flex flex-col items-center gap-0.5">
-          <span className="font-medium">{row.sessionCount}</span>
-          {row.upcomingCount > 0 && (
-            <span className="text-xs text-primary flex items-center gap-0.5">
-              <Clock className="h-3 w-3" />
-              {row.upcomingCount} upcoming
-            </span>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "status",
-      header: "Status",
-      align: "center" as const,
-      render: (_: unknown, row: TeamTableRow) => (
-        <Badge
-          variant={row.status === "active" ? "default" : "secondary"}
-          className="text-xs"
-        >
-          {row.status}
-        </Badge>
-      ),
-    },
-    {
-      key: "actions",
-      header: "Actions",
-      align: "right" as const,
-      render: (_: unknown, row: TeamTableRow) => (
-        <Button asChild variant="ghost" size="sm">
-          <Link href={`/mentor/teams/${row.id}`}>
-            View
-            <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
-          </Link>
-        </Button>
-      ),
-    },
-  ];
-
-  if (isLoading) {
-    return (
-      <MentorLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </MentorLayout>
-    );
+  for (const session of sessions.data ?? []) {
+    const counts = sessionsByTeam.get(session.teamId) ?? { total: 0, upcoming: 0 };
+    counts.total++;
+    if ((session.status === "scheduled" || session.status === "confirmed") && new Date(session.scheduledAt).getTime() >= now) counts.upcoming++;
+    sessionsByTeam.set(session.teamId, counts);
   }
 
+  const visibleTeams = (teams.data ?? []).filter((team) => [team.name, team.brief?.title, team.brief?.organization?.name]
+    .some((value) => value?.toLowerCase().includes(searchTerm)));
+
   return (
-    <MentorLayout>
-      <div className="space-y-6">
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="text-xl font-bold">Your Teams</h1>
-            <p className="text-sm text-muted-foreground">
-              {teams?.length || 0} teams connected through sessions
-            </p>
-          </div>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/mentor/calendar">
-              <CalendarDays className="mr-2 h-4 w-4" />
-              Calendar
-              {upcomingCount > 0 && (
-                <Badge variant="default" className="ml-2 h-5 px-1.5 text-xs">
-                  {upcomingCount}
-                </Badge>
-              )}
-            </Link>
-          </Button>
-        </div>
+    <div className="space-y-5 sm:space-y-6">
+      <PortalPageHeader title="Your Teams" description="Review the teams you mentor, their briefs, and their sessions." action={
+        <Button asChild variant="outline"><Link href="/mentor/calendar"><CalendarDays aria-hidden className="size-4" /> Calendar</Link></Button>
+      } />
 
-        {teams?.length === 0 ? (
-          <div className="rounded-lg border bg-card p-8 text-center">
-            <Users className="mx-auto h-12 w-12 text-muted-foreground/50" />
-            <h3 className="mt-4 font-medium">No teams yet</h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Teams will appear here once you have booked sessions with them.
-            </p>
-          </div>
-        ) : (
-          <>
-            {/* Desktop Table View - Hidden on mobile */}
-            <div className="hidden md:block">
-              <DataTableCard<TeamTableRow>
-                columns={columns}
-                data={tableData}
-                emptyMessage="No teams yet"
-              />
+      {teams.isPending ? <PortalPageState loading title="Loading teams…" /> :
+        teams.isError ? <PortalPageState icon={Users} title="Couldn’t load your teams" retry={() => void teams.refetch()} /> :
+        teams.data.length === 0 ? <PortalPageState icon={Users} title="No teams yet" description="Teams will appear here once you’re connected to them." /> :
+        <section aria-label="Mentored teams" className="rounded-2xl border bg-card shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b p-3 sm:p-4">
+            <div className="relative w-full sm:max-w-sm">
+              <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input aria-label="Search teams" placeholder="Search teams, briefs, or partners…" value={search} onChange={(event) => setSearch(event.target.value)} className="h-10 pl-9" />
             </div>
+            <p className="px-1 text-xs font-semibold text-muted-foreground">{visibleTeams.length} {visibleTeams.length === 1 ? "team" : "teams"}</p>
+          </div>
 
-            {/* Mobile Card View - Hidden on desktop */}
-            <div className="md:hidden space-y-4">
-              {teams?.map((team: any) => {
-                const teamSessions = sessionsByTeam?.[team.id] || [];
-                const upcomingSessions = teamSessions.filter(
-                  (s) => s.status === "scheduled" || s.status === "confirmed"
-                );
-
+          {sessions.isError && <div role="alert" className="flex flex-wrap items-center gap-3 border-b px-4 py-3 text-sm">Couldn’t load session counts. <Button size="sm" variant="outline" onClick={() => void sessions.refetch()}>Try again</Button></div>}
+          {visibleTeams.length === 0 ? (
+            <div className="space-y-2 p-5">
+              <h2 className="font-bold">No matching teams</h2>
+              <Button size="sm" variant="outline" onClick={() => setSearch("")}>Clear search</Button>
+            </div>
+          ) : (
+            <ul className="divide-y">
+              {visibleTeams.map((team) => {
+                const counts = sessionsByTeam.get(team.id);
+                const members = team.members?.length ?? 0;
                 return (
-                  <div key={team.id} className="rounded-lg border bg-card overflow-hidden">
-                    <Link
-                      href={`/mentor/teams/${team.id}`}
-                      className="block p-4 hover:bg-muted/50 transition-colors"
-                    >
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-semibold truncate">{team.name}</h3>
-                            <Badge
-                              variant={team.status === "active" ? "default" : "secondary"}
-                              className="text-xs"
-                            >
-                              {team.status}
-                            </Badge>
-                          </div>
-
-                          {team.brief ? (
-                            <div className="mt-2">
-                              <div className="flex items-center gap-1 text-sm">
-                                <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-                                <span className="font-medium">{team.brief.title}</span>
-                              </div>
-                              {team.brief.organization && (
-                                <div className="flex items-center gap-1 text-sm text-muted-foreground mt-0.5">
-                                  <Building2 className="h-3 w-3" />
-                                  <span>{team.brief.organization.name}</span>
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <p className="mt-2 text-sm text-muted-foreground">
-                              No brief assigned
-                            </p>
-                          )}
-
-                          <div className="flex items-center gap-4 mt-3 text-xs text-muted-foreground">
-                            <div className="flex items-center gap-1">
-                              <Users className="h-3 w-3" />
-                              <span>{team.members?.length || 0} members</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <Calendar className="h-3 w-3" />
-                              <span>{teamSessions.length} sessions</span>
-                            </div>
-                            {upcomingSessions.length > 0 && (
-                              <div className="flex items-center gap-1 text-primary">
-                                <Clock className="h-3 w-3" />
-                                <span>{upcomingSessions.length} upcoming</span>
-                              </div>
-                            )}
-                          </div>
+                  <li key={team.id}>
+                    <Link href={`/mentor/teams/${team.id}`} className="group flex min-w-0 items-start gap-3 px-4 py-4 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring motion-safe:transition-colors sm:px-5">
+                      <span className="hidden size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground sm:grid"><Users aria-hidden className="size-5" /></span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="break-words font-bold tracking-tight group-hover:underline">{team.name}</h2>
+                          <Badge variant="secondary" className="capitalize">{team.status.replaceAll("_", " ")}</Badge>
                         </div>
-                        <ChevronRight className="h-5 w-5 text-muted-foreground flex-shrink-0" />
+                        <p className="mt-1.5 flex items-start gap-1.5 break-words text-sm text-muted-foreground">
+                          <FileText aria-hidden className="mt-0.5 size-4 shrink-0" /> <span className="min-w-0 [overflow-wrap:anywhere]">{team.brief?.title || "No brief assigned"}</span>
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          {team.brief?.organization?.name && <span>{team.brief.organization.name}</span>}
+                          <span>{members} {members === 1 ? "member" : "members"}</span>
+                          {sessions.data && <span>{counts?.total ?? 0} booked {counts?.total === 1 ? "session" : "sessions"}</span>}
+                          {Boolean(counts?.upcoming) && <span className="font-semibold text-primary">{counts?.upcoming} upcoming</span>}
+                        </div>
                       </div>
+                      <ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
                     </Link>
-
-                    {/* Team Members Preview */}
-                    {team.members && team.members.length > 0 && (
-                      <div className="border-t px-4 py-3 bg-muted/30">
-                        <div className="flex items-center gap-2 overflow-x-auto">
-                          {team.members.slice(0, 4).map((member: any) => (
-                            <div
-                              key={member.id}
-                              className="flex items-center gap-2 flex-shrink-0 text-xs"
-                            >
-                              <div className="w-6 h-6 rounded-full bg-muted flex items-center justify-center">
-                                <span className="text-[10px] font-medium">
-                                  {member.participant.firstName[0]}
-                                  {member.participant.lastName[0]}
-                                </span>
-                              </div>
-                              <span className="text-muted-foreground">
-                                {member.participant.firstName}
-                              </span>
-                            </div>
-                          ))}
-                          {team.members.length > 4 && (
-                            <span className="text-xs text-muted-foreground">
-                              +{team.members.length - 4} more
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  </li>
                 );
               })}
-            </div>
-          </>
-        )}
-      </div>
-    </MentorLayout>
+            </ul>
+          )}
+        </section>}
+    </div>
   );
 }
 
 export default function MentorTeamsPage() {
-  return (
-    <ProtectedRoute portal="mentor">
-      <TeamsContent />
-    </ProtectedRoute>
-  );
+  return <ProtectedRoute portal="mentor"><MentorLayout><TeamsContent /></MentorLayout></ProtectedRoute>;
 }

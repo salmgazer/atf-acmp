@@ -73,6 +73,30 @@ test('cards count confirmed members only and disable full teams', async ({ page,
   await expect(full.getByRole('button', { name: 'Full', exact: true })).toBeDisabled();
 });
 
+test('invite codes can be submitted with Enter on a narrow screen', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await setup(page, context);
+  const input = page.getByRole('textbox', { name: 'Team invite code', exact: true });
+  await input.fill('join1234');
+  await expect(input).toHaveValue('JOIN1234');
+  const request = page.waitForRequest(value => value.url().endsWith('/teams/join') && value.method() === 'POST');
+  await input.press('Enter');
+  expect((await request).postDataJSON()).toEqual({ inviteCode: 'JOIN1234', participantId: selfId });
+  await expect(page.getByRole('heading', { name: 'Team request pending', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('closing the create team dialog restores focus to its control', async ({ page, context }) => {
+  await setup(page, context);
+  const create = page.getByRole('button', { name: 'Create Team', exact: true });
+  await create.click();
+  const dialog = page.getByRole('dialog', { name: 'Create Team', exact: true });
+  await expect(dialog.getByRole('textbox', { name: 'Team Name *', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(create).toBeFocused();
+});
+
 test('cards honor a smaller cohort team capacity', async ({ page, context }) => {
   await setup(page, context, { open: [team('Four-person cohort', 4, false, 4)] });
   await expect(page.getByRole('article', { name: 'Four-person cohort' }).getByRole('button', { name: 'Full', exact: true })).toBeDisabled();

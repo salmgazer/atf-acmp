@@ -24,7 +24,7 @@ export default function EvaluationDetailPage({ params }: PageProps) {
   return (
     <ProtectedRoute portal="staff">
       <StaffLayout>
-        <div className="container py-6 space-y-6">
+        <div className="space-y-5">
           {/* Header */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
@@ -32,7 +32,7 @@ export default function EvaluationDetailPage({ params }: PageProps) {
                 <ArrowLeft className="h-4 w-4" />
               </Button>
               <div>
-                <h1 className="text-2xl font-bold">
+                <h1 className="staff-page-title">
                   {evaluation?.team?.name || "Evaluation"} Details
                 </h1>
                 {evaluation?.stage && (

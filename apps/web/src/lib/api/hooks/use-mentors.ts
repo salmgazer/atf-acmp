@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiClient } from "@/lib/api/client";
 import { toast } from "sonner";
+import type { Team } from "@/lib/api/hooks/use-teams";
 
 // Types
 export type MentorStatus = "imported" | "active" | "inactive";
@@ -222,8 +223,8 @@ const mentorKeys = {
   suggest: (teamId: string) => [...mentorKeys.all, "suggest", teamId] as const,
   myProfile: () => [...mentorKeys.all, "my-profile"] as const,
   myTeams: () => [...mentorKeys.all, "my-teams"] as const,
-  mySessions: (teamId?: string) => [...mentorKeys.all, "my-sessions", teamId] as const,
-  myScheduledSessions: (teamId?: string) => [...mentorKeys.all, "my-scheduled-sessions", teamId] as const,
+  mySessions: (teamId?: string) => [...mentorKeys.all, "my-sessions", ...(teamId ? [teamId] : [])] as const,
+  myScheduledSessions: (teamId?: string) => [...mentorKeys.all, "my-scheduled-sessions", ...(teamId ? [teamId] : [])] as const,
 };
 
 // ============ Admin Hooks ============
@@ -561,7 +562,7 @@ export function useUpdateMyMentorProfile() {
 export function useMyMentorTeams() {
   return useQuery({
     queryKey: mentorKeys.myTeams(),
-    queryFn: () => api.get<any[]>("/mentor-portal/my/teams"),
+    queryFn: () => api.get<Team[]>("/mentor-portal/my/teams"),
   });
 }
 
@@ -649,23 +650,7 @@ export function useUploadMyMentorProfilePicture() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
-      
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api"}/mentor-portal/me/profile-picture`,
-        {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData,
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ message: "Upload failed" }));
-        throw new Error(error.message || "Failed to upload profile picture");
-      }
-
-      return response.json() as Promise<Mentor>;
+      return api.post<Mentor>("/mentor-portal/me/profile-picture", formData);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: mentorKeys.myProfile() });

@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsISO8601, IsObject, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
 import { FileUrlDto } from "../submissions/dto/submission.dto";
 import { FormAnswers } from "@acmp/shared";
 
@@ -12,4 +12,5 @@ export class ReviewTeamBriefDto {
   @IsIn(["approved", "revision_requested", "rejected"]) action: "approved" | "revision_requested" | "rejected";
   @IsString() @MaxLength(5000) feedback: string;
   @IsOptional() @IsBoolean() contactVerified?: boolean;
+  @IsOptional() @IsISO8601() acknowledgedSuitabilityRevision?: string;
 }

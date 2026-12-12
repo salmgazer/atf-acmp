@@ -226,6 +226,7 @@ export default function SubmissionsReviewPage() {
       render: (_: unknown, row: AdminSubmission) => (
         <div className="flex items-center gap-2">
           {getStatusBadge(row.status)}
+          {row.feedback?.proposalDecisionSource === "ai" && <Badge variant="outline">AI decision</Badge>}
           {row.isLate && (
             <Badge variant="outline" className="text-orange-600 border-orange-300">Late</Badge>
           )}
@@ -250,7 +251,7 @@ export default function SubmissionsReviewPage() {
                 <Eye className="mr-2 h-4 w-4" />
                 View Details
               </DropdownMenuItem>
-              {row.stage?.workflowKey === "proposal" && <DropdownMenuItem asChild><Link href={`/staff/submissions/proposals/${row.id}`}>Score and review proposal</Link></DropdownMenuItem>}
+              {row.stage?.workflowKey === "proposal" && <DropdownMenuItem asChild><Link href={`/staff/submissions/proposals/${row.id}`}>{row.stage.requirements?.proposalAiAutoApproval ? "View proposal and AI decision" : "Score and review proposal"}</Link></DropdownMenuItem>}
               {canReview && row.stage?.workflowKey !== "proposal" && (
                 <>
                   <DropdownMenuSeparator />
@@ -274,9 +275,9 @@ export default function SubmissionsReviewPage() {
   return (
     <ProtectedRoute portal="staff">
       <StaffLayout>
-        <div className="container py-6 space-y-6">
+        <div className="space-y-5">
           <div>
-            <h1 className="text-3xl font-bold">Submission Review</h1>
+            <h1 className="staff-page-title">Submission Review</h1>
             <p className="text-muted-foreground">
               Review and approve team submissions for stages that require manual approval
             </p>
@@ -298,7 +299,7 @@ export default function SubmissionsReviewPage() {
                         setSelectedStageId(""); // Reset stage when cohort changes
                       }}
                     >
-                      <SelectTrigger className="w-56">
+                      <SelectTrigger aria-label="Submission cohort" className="w-full sm:w-56">
                         <SelectValue placeholder="Select cohort" />
                       </SelectTrigger>
                       <SelectContent>
@@ -315,15 +316,15 @@ export default function SubmissionsReviewPage() {
                 <div className="space-y-2">
                   <Label>Stage (Requires Approval)</Label>
                   <Select
-                    value={selectedStageId}
-                    onValueChange={setSelectedStageId}
+                    value={selectedStageId || "all"}
+                    onValueChange={(value) => setSelectedStageId(value === "all" ? "" : value)}
                     disabled={!effectiveCohortId || stagesLoading}
                   >
-                    <SelectTrigger className="w-64">
+                    <SelectTrigger aria-label="Approval stage" className="w-full sm:w-64">
                       <SelectValue placeholder="All approval stages" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="">All approval stages</SelectItem>
+                      <SelectItem value="all">All approval stages</SelectItem>
                       {approvalStages.map((stage) => (
                         <SelectItem key={stage.id} value={stage.id}>
                           Stage {stage.number}: {stage.name}
@@ -335,12 +336,12 @@ export default function SubmissionsReviewPage() {
 
                 <div className="space-y-2">
                   <Label>Status</Label>
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
-                    <SelectTrigger className="w-44">
+                  <Select value={statusFilter || "all"} onValueChange={(value) => setStatusFilter(value === "all" ? "" : value)}>
+                    <SelectTrigger aria-label="Submission status" className="w-full sm:w-44">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="">All</SelectItem>
+                      <SelectItem value="all">All</SelectItem>
                       <SelectItem value="pending_approval">Pending</SelectItem>
                       <SelectItem value="approved">Approved</SelectItem>
                       <SelectItem value="rejected">Rejected</SelectItem>

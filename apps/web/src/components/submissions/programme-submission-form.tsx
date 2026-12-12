@@ -1,5 +1,6 @@
 "use client";
 import { useAuthStore } from "@/lib/stores/auth-store";
+import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
 import { StageCountdown } from "./stage-countdown";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -25,6 +26,13 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const [answers, setAnswers] = useState<FormAnswers>({}), [files, setFiles] = useState<FileUrl[]>([]), [videoUrl, setVideoUrl] = useState("");
   const [errors, setErrors] = useState<string[]>([]), [uploading, setUploading] = useState(false), [saved, setSaved] = useState(false);
   const current = kind === "brief" ? own.data : existing.data;
+  const proposalUpdate = workflow.data?.proposal;
+  const refetchSubmission = existing.refetch;
+  useEffect(() => {
+    if (kind === "proposal" && existing.data && proposalUpdate?.id === existing.data.id && proposalUpdate.status !== existing.data.status) {
+      void refetchSubmission();
+    }
+  }, [kind, existing.data, proposalUpdate?.id, proposalUpdate?.status, refetchSubmission]);
   useEffect(() => {
     const record = kind === "brief" ? own.data : existing.data;
     if (record) { setAnswers("answers" in record ? record.answers : record.content); setFiles(record.fileUrls || []); setVideoUrl("videoUrl" in record ? record.videoUrl || "" : ""); }
@@ -47,6 +55,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const readOnly = !!view || !canEdit || submitted || closed || notYetOpen;
   const fields = kind === "brief" ? TEAM_BRIEF_FIELDS : PROPOSAL_FIELDS;
   const repositoryUrl = submitted && existing.data?.githubUrl ? existing.data.githubUrl : team.githubRepoUrl;
+  const proposalDecision = kind === "proposal" && !forNewBrief ? existing.data : null;
   async function save(final: boolean) {
     setErrors([]); setSaved(false);
     const problems = kind === "build" ? [] : validateProgrammeForm(fields, answers, final);
@@ -64,11 +73,24 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
       if (kind === "brief") toast.success(final ? "Brief submitted for ATF review" : "Brief draft saved");
     } catch (error) { setErrors([error instanceof Error ? error.message : "Could not save. Please retry."]); }
   }
-  return <div className="space-y-6"><Link href="/participant/submissions" className="text-sm underline">Back to the six steps</Link><div><h1 className="text-2xl font-bold">{kind === "brief" ? "Your team's problem brief" : kind === "proposal" ? "Team proposal" : "Final MVP submission"}</h1><p className="mt-2 text-muted-foreground">{kind === "brief" ? "Describe the problem, not the solution. ATF must approve it before you submit a proposal. Team and member details are taken from your team profile." : kind === "proposal" ? `For your assigned brief: ${team.briefTitle || "No brief assigned"}. Team details are taken from your profile.` : "Submit your MVP video, slides and supporting documents."}</p><StageCountdown timing={kind === "brief" ? step?.timing : stage.data?.teamTiming} deadline={deadline} /></div>
+  return <div className="mx-auto max-w-4xl space-y-5 pb-6">
+    <ParticipantBackLink href={kind === "brief" ? "/participant/briefs" : "/participant/submissions"}>{kind === "brief" ? "Back to briefs" : "Back to submissions"}</ParticipantBackLink>
+    <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+      <ParticipantPageHeader
+        title={kind === "brief" ? "Your team's problem brief" : kind === "proposal" ? "Team proposal" : "Final MVP submission"}
+        description={kind === "brief" ? "Describe the problem your team wants to solve. ATF reviews your brief before your team can submit a proposal." : kind === "proposal" ? `Assigned brief: ${team.briefTitle || "No brief assigned"}` : "Upload your MVP video, slides, and supporting documents."}
+      />
+      <p className="text-sm text-muted-foreground">Team: <span className="font-semibold text-foreground">{team.name}</span></p>
+      <StageCountdown timing={kind === "brief" ? step?.timing : stage.data?.teamTiming} deadline={deadline} completed={step?.completed} locked={step?.status === "awaiting_review" || notYetOpen} />
+    </div>
     {forNewBrief && <p className="rounded-lg border p-4 text-sm">Your assigned brief has changed. Review and revise these materials for the new brief; previous versions will be preserved.</p>}
-    <p className="text-sm text-muted-foreground">Team: {team.name}</p>
     {current?.status && <p className="rounded-lg bg-muted p-3 text-sm">Status: {current.status.replace(/_/g, " ")}</p>}
     {kind === "brief" && own.data?.reviewFeedback && <p className="rounded-lg border p-4">ATF feedback: {own.data.reviewFeedback}</p>}
+    {proposalDecision?.status === "approved" && proposalDecision.approvalNotes && <p className="rounded-lg border p-4">{proposalDecision.approvalNotes}</p>}
+    {proposalDecision?.status === "rejected" && proposalDecision.rejectionReason && <div className="space-y-2 rounded-lg border p-4">
+      <h2 className="font-semibold">Changes requested</h2>
+      <p className="whitespace-pre-wrap text-sm">{proposalDecision.rejectionReason}</p>
+    </div>}
     {notYetOpen && <p className="text-sm text-muted-foreground">This submission window has not opened yet.</p>}
     {closed && <p className="text-sm text-amber-600">The submission window is closed. Contact staff if changes are needed.</p>}
     {!canEdit && <p className="text-sm text-muted-foreground">{kind === "brief" ? "Only the team lead can edit this form." : "Only the team lead or co-lead can edit this form."}</p>}

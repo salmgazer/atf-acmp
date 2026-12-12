@@ -8,13 +8,15 @@ import { SafeHtml } from "@/components/ui/safe-html";
 
 import { use, useState, useRef } from "react";
 import Link from "next/link";
+import NextImage from "next/image";
 import { useRouter } from "next/navigation";
 import { format, formatDistanceToNow } from "date-fns";
+import { PartnerBriefStatus } from "@/components/partners/brief-status";
+import { PortalBackLink, PortalPageState } from "@/components/ui/portal-page";
 import { PartnerLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
   DialogContent,
@@ -30,47 +32,32 @@ import {
   useUploadBriefVideoForExisting,
   useUploadBriefImage,
   useRemoveBriefImage,
-  type BriefStatus,
 } from "@/lib/api/hooks/use-briefs";
-import { useTeams, type Team } from "@/lib/api/hooks/use-teams";
+import { useTeams } from "@/lib/api/hooks/use-teams";
 import {
-  ArrowLeft,
   Pencil,
   Trash2,
   Send,
   Loader2,
-  Clock,
   CheckCircle,
   XCircle,
   AlertCircle,
   ExternalLink,
   Users,
-  Calendar,
   Tag,
   FileText,
-  TrendingUp,
   Award,
   GitBranch,
   Video,
   Upload,
-  Play,
-  Image,
+  ImageIcon,
   X,
 } from "lucide-react";
-
-const statusConfig: Record<BriefStatus, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: typeof CheckCircle; color: string }> = {
-  draft: { label: "Draft", variant: "secondary", icon: Clock, color: "text-muted-foreground" },
-  submitted: { label: "Submitted", variant: "default", icon: Clock, color: "text-blue-600" },
-  in_review: { label: "In Review", variant: "default", icon: Clock, color: "text-blue-600" },
-  approved: { label: "Approved", variant: "default", icon: CheckCircle, color: "text-green-600" },
-  rejected: { label: "Rejected", variant: "destructive", icon: XCircle, color: "text-red-600" },
-  revision_requested: { label: "Revision Needed", variant: "outline", icon: AlertCircle, color: "text-yellow-600" },
-};
 
 function BriefDetailContent({ id }: { id: string }) {
   const router = useRouter();
   const { data: currentPartner } = useCurrentPartner();
-  const { data: brief, isLoading, error } = useBrief(id);
+  const { data: brief, isLoading, error, refetch } = useBrief(id);
   const submitMutation = useSubmitBrief();
   const deleteMutation = useDeleteBrief();
   const uploadVideoMutation = useUploadBriefVideoForExisting();
@@ -85,17 +72,16 @@ function BriefDetailContent({ id }: { id: string }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   // Fetch teams assigned to this brief
-  const { data: teamsData, isLoading: isLoadingTeams } = useTeams({
+  const { data: teamsData, isLoading: isLoadingTeams, isError: teamsError, refetch: refetchTeams } = useTeams({
     briefId: id,
+    organizationId: currentPartner?.id,
     limit: 100,
-  });
+  }, Boolean(currentPartner?.id && brief?.status === "approved"));
 
   if (isLoading) {
     return (
       <PartnerLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        <PortalPageState loading title="Loading brief…" />
       </PartnerLayout>
     );
   }
@@ -103,18 +89,14 @@ function BriefDetailContent({ id }: { id: string }) {
   if (error || !brief) {
     return (
       <PartnerLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Brief not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/partners/briefs">Back to Briefs</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/partners/briefs">Back to Briefs</PortalBackLink>
+          <PortalPageState title="Couldn’t load this brief" icon={FileText} retry={() => void refetch()} />
         </div>
       </PartnerLayout>
     );
   }
 
-  const config = statusConfig[brief.status];
-  const StatusIcon = config.icon;
   const canEdit = currentPartner?.canManage === true && ["draft", "revision_requested"].includes(brief.status);
   const canSubmit = currentPartner?.canManage === true && ["draft", "revision_requested"].includes(brief.status);
   const canDelete = currentPartner?.canManage === true && brief.status === "draft";
@@ -196,29 +178,16 @@ function BriefDetailContent({ id }: { id: string }) {
   return (
     <PartnerLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/partners/briefs">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div>
-              <div className="flex items-center gap-3 mb-1">
-                <h1 className="text-2xl font-bold tracking-tight">{brief.title}</h1>
-                <Badge variant={config.variant}>
-                  <StatusIcon className="mr-1 h-3 w-3" />
-                  {config.label}
-                </Badge>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Created {format(new Date(brief.createdAt), "MMM d, yyyy")} • 
-                Updated {formatDistanceToNow(new Date(brief.updatedAt), { addSuffix: true })}
-              </p>
-            </div>
+        <PortalBackLink href="/partners/briefs">Back to Briefs</PortalBackLink>
+        <header className="flex flex-wrap items-end justify-between gap-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+          <div className="min-w-0 space-y-2">
+            <PartnerBriefStatus status={brief.status} />
+            <h1 className="text-2xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">{brief.title}</h1>
+            <p className="text-sm text-muted-foreground">
+              Created {format(new Date(brief.createdAt), "MMM d, yyyy")} · Updated {formatDistanceToNow(new Date(brief.updatedAt), { addSuffix: true })}
+            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {canSubmit && (
               <Button onClick={() => setShowSubmitDialog(true)}>
                 <Send className="mr-2 h-4 w-4" />
@@ -240,7 +209,7 @@ function BriefDetailContent({ id }: { id: string }) {
               </Button>
             )}
           </div>
-        </div>
+        </header>
 
         {/* Revision Feedback */}
         {brief.status === "revision_requested" && brief.reviewFeedback && (
@@ -271,7 +240,7 @@ function BriefDetailContent({ id }: { id: string }) {
 
         {/* Stage B: Video Pitch - Only shown after approval */}
         {brief.status === "approved" && (
-          <div className="rounded-lg border border-primary/30 bg-primary/5 p-6">
+          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-6">
             <div className="flex items-center gap-3 mb-4">
               <div className="flex items-center justify-center w-10 h-10 rounded-full bg-primary/10">
                 <Video className="h-5 w-5 text-primary" />
@@ -296,7 +265,7 @@ function BriefDetailContent({ id }: { id: string }) {
                     Your browser does not support the video tag.
                   </video>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <CheckCircle className="h-4 w-4 text-green-600" />
                     <span>Video uploaded successfully</span>
@@ -317,7 +286,7 @@ function BriefDetailContent({ id }: { id: string }) {
                       disabled={isUploadingVideo}
                     >
                       {isUploadingVideo ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
                       ) : (
                         <Upload className="mr-2 h-4 w-4" />
                       )}
@@ -347,7 +316,7 @@ function BriefDetailContent({ id }: { id: string }) {
                   disabled={isUploadingVideo}
                 >
                   {isUploadingVideo ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
                   ) : (
                     <Upload className="mr-2 h-4 w-4" />
                   )}
@@ -358,9 +327,9 @@ function BriefDetailContent({ id }: { id: string }) {
 
             {/* Image Gallery Section */}
             <div className="mt-6 pt-6 border-t border-border/50">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
-                  <Image className="h-5 w-5 text-muted-foreground" />
+                  <ImageIcon aria-hidden className="h-5 w-5 text-muted-foreground" />
                   <h3 className="font-medium">Image Gallery</h3>
                   <span className="text-sm text-muted-foreground">
                     ({brief.imageUrls?.length || 0}/10)
@@ -383,7 +352,7 @@ function BriefDetailContent({ id }: { id: string }) {
                       disabled={isUploadingImage}
                     >
                       {isUploadingImage ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
                       ) : (
                         <Upload className="mr-2 h-4 w-4" />
                       )}
@@ -400,14 +369,18 @@ function BriefDetailContent({ id }: { id: string }) {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                   {brief.imageUrls.map((url, index) => (
                     <div key={index} className="relative group aspect-square rounded-lg overflow-hidden bg-muted">
-                      <img
+                      <NextImage
                         src={url}
+                        fill
+                        unoptimized
+                        sizes="(min-width: 1024px) 18vw, (min-width: 640px) 30vw, 45vw"
                         alt={`Gallery image ${index + 1}`}
-                        className="w-full h-full object-cover"
+                        className="object-cover"
                       />
                       <button
                         onClick={() => setImageToDelete(index)}
-                        className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80"
+                        aria-label={`Remove image ${index + 1}`}
+                        className="absolute top-2 right-2 grid size-9 place-items-center rounded-full bg-black/70 text-white hover:bg-black/90"
                         title="Remove image"
                       >
                         <X className="h-4 w-4" />
@@ -417,7 +390,7 @@ function BriefDetailContent({ id }: { id: string }) {
                 </div>
               ) : (
                 <div className="border-2 border-dashed border-border rounded-lg p-6 text-center">
-                  <Image className="mx-auto h-10 w-10 text-muted-foreground/50" />
+                  <ImageIcon aria-hidden className="mx-auto h-10 w-10 text-muted-foreground/50" />
                   <p className="mt-2 text-sm text-muted-foreground">
                     No images uploaded yet
                   </p>
@@ -429,35 +402,35 @@ function BriefDetailContent({ id }: { id: string }) {
 
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Main Content */}
-          <div className="lg:col-span-2 space-y-6">
+          <div className="min-w-0 space-y-5 lg:col-span-2">
             <BriefContacts brief={brief} />
             <BriefEvents briefId={id} />
-            <div className="rounded-lg border bg-card p-6">
+            <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
               <h2 className="text-lg font-semibold mb-4">Description</h2>
               <SafeHtml
-                className="prose prose-sm max-w-none dark:prose-invert"
+                className="prose prose-sm max-w-none [overflow-wrap:anywhere] dark:prose-invert"
                 html={brief.description}
               />
             </div>
 
-            <div className="rounded-lg border bg-card p-6">
+            <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
               <h2 className="text-lg font-semibold mb-4">Problem Statement</h2>
               <SafeHtml
-                className="prose prose-sm max-w-none dark:prose-invert"
+                className="prose prose-sm max-w-none [overflow-wrap:anywhere] dark:prose-invert"
                 html={brief.problemStatement}
               />
             </div>
 
-            <div className="rounded-lg border bg-card p-6">
+            <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
               <h2 className="text-lg font-semibold mb-4">Expected Outcomes</h2>
               <SafeHtml
-                className="prose prose-sm max-w-none dark:prose-invert"
+                className="prose prose-sm max-w-none [overflow-wrap:anywhere] dark:prose-invert"
                 html={brief.expectedOutcomes}
               />
             </div>
 
             {brief.resources && brief.resources.length > 0 && (
-              <div className="rounded-lg border bg-card p-6">
+              <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
                 <h2 className="text-lg font-semibold mb-4">Resources</h2>
                 <div className="space-y-2">
                   {brief.resources.map((resource, index) => (
@@ -469,7 +442,7 @@ function BriefDetailContent({ id }: { id: string }) {
                       className="flex items-center gap-3 p-3 rounded-md bg-muted/50 hover:bg-muted transition-colors"
                     >
                       <FileText className="h-4 w-4 text-muted-foreground" />
-                      <span className="flex-1">{resource.name}</span>
+                      <span className="min-w-0 flex-1 break-words">{resource.name}</span>
                       <Badge variant="outline" className="text-xs">{resource.type}</Badge>
                       <ExternalLink className="h-4 w-4 text-muted-foreground" />
                     </a>
@@ -479,9 +452,9 @@ function BriefDetailContent({ id }: { id: string }) {
             )}
 
             {/* Teams Progress Section - Only shown for approved briefs */}
-            {brief.status === "approved" && brief.teamsCount > 0 && (
-              <div className="rounded-lg border bg-card p-6">
-                <div className="flex items-center justify-between mb-4">
+            {brief.status === "approved" && (brief.teamsCount > 0 || teamsError) && (
+              <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <h2 className="text-lg font-semibold flex items-center gap-2">
                     <Users className="h-5 w-5" />
                     Assigned Teams ({brief.teamsCount})
@@ -498,9 +471,11 @@ function BriefDetailContent({ id }: { id: string }) {
                   Teams working on your brief
                 </p>
                 
-                {isLoadingTeams ? (
+                {teamsError ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">Couldn’t load assigned teams. <Button size="sm" variant="outline" onClick={() => void refetchTeams()}>Try again</Button></div>
+                ) : isLoadingTeams ? (
                   <div className="flex items-center justify-center py-8">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    <Loader2 className="h-6 w-6 motion-safe:animate-spin text-muted-foreground" />
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -509,7 +484,7 @@ function BriefDetailContent({ id }: { id: string }) {
                         <div className="flex items-start justify-between">
                           <div className="flex-1">
                             <div className="flex items-center gap-2">
-                              <h3 className="font-medium">{team.name}</h3>
+                              <h3 className="font-semibold break-words">{team.name}</h3>
                               <Badge variant={team.status === "active" ? "default" : "secondary"} className="text-xs">
                                 {team.status}
                               </Badge>
@@ -519,7 +494,7 @@ function BriefDetailContent({ id }: { id: string }) {
                                 {team.description}
                               </p>
                             )}
-                            <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
+                            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                               <span className="flex items-center gap-1">
                                 <Users className="h-3 w-3" />
                                 {team.memberCount} member{team.memberCount !== 1 ? "s" : ""}
@@ -578,9 +553,9 @@ function BriefDetailContent({ id }: { id: string }) {
             )}
 
             {/* Empty state when approved but no teams yet */}
-            {brief.status === "approved" && brief.teamsCount === 0 && (
-              <div className="rounded-lg border bg-card p-6">
-                <div className="flex items-center justify-between mb-4">
+            {brief.status === "approved" && brief.teamsCount === 0 && !teamsError && (
+              <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <h2 className="text-lg font-semibold flex items-center gap-2">
                     <Users className="h-5 w-5" />
                     Assigned Teams
@@ -606,8 +581,8 @@ function BriefDetailContent({ id }: { id: string }) {
           </div>
 
           {/* Sidebar */}
-          <div className="space-y-6">
-            <div className="rounded-lg border bg-card p-6">
+          <div className="min-w-0 space-y-5">
+            <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
               <h2 className="font-semibold mb-4">Details</h2>
               <dl className="space-y-4">
                 {brief.vertical && (
@@ -644,7 +619,7 @@ function BriefDetailContent({ id }: { id: string }) {
 
             {/* AI-Challenge Fit Scoring */}
             {(brief.fitScore !== undefined || brief.priorityScore !== undefined) && (
-              <div className="rounded-lg border bg-card p-6">
+              <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
                 <h2 className="font-semibold mb-4">AI-Challenge Fit</h2>
                 <dl className="space-y-4">
                   {brief.fitScore !== undefined && (
@@ -695,7 +670,7 @@ function BriefDetailContent({ id }: { id: string }) {
             )}
 
             {brief.tags && brief.tags.length > 0 && (
-              <div className="rounded-lg border bg-card p-6">
+              <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
                 <h2 className="font-semibold mb-4">Tags</h2>
                 <div className="flex flex-wrap gap-2">
                   {brief.tags.map((tag) => (
@@ -723,7 +698,7 @@ function BriefDetailContent({ id }: { id: string }) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowSubmitDialog(false)}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={submitMutation.isPending}>
-              {submitMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {submitMutation.isPending && <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />}
               Submit
             </Button>
           </DialogFooter>
@@ -742,7 +717,7 @@ function BriefDetailContent({ id }: { id: string }) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>Cancel</Button>
             <Button variant="destructive" onClick={handleDelete} disabled={deleteMutation.isPending}>
-              {deleteMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {deleteMutation.isPending && <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />}
               Delete
             </Button>
           </DialogFooter>
@@ -761,7 +736,7 @@ function BriefDetailContent({ id }: { id: string }) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setImageToDelete(null)}>Cancel</Button>
             <Button variant="destructive" onClick={handleImageDelete} disabled={removeImageMutation.isPending}>
-              {removeImageMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {removeImageMutation.isPending && <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />}
               Remove
             </Button>
           </DialogFooter>

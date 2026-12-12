@@ -97,6 +97,31 @@ export function LoginLayout({
   imageSide = "left",
   className,
 }: LoginLayoutProps) {
+  if (portalType === "participant" || portalType === "partner" || portalType === "mentor" || portalType === "staff") {
+    const image = portalType === "partner" ? "/login/organization.png" : `/login/${portalType}.png`;
+    return (
+      <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+        <main className={cn("flex flex-col justify-center px-4 py-8 sm:px-8 lg:px-12", className)}>
+          <div className="mx-auto w-full max-w-md">
+            <div className="mb-6 flex items-center gap-3">
+              <Image src="/logos/image_only/Brand-Mark_Red.png" alt="" width={36} height={36} priority />
+              <span className="text-lg font-bold tracking-tight">ATF AI Challenge</span>
+            </div>
+            <div className="rounded-2xl border bg-card p-5 shadow-sm sm:p-7">
+              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
+              {subtitle && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>}
+              <div className="mt-5">{children}</div>
+            </div>
+          </div>
+        </main>
+        <aside aria-hidden className="relative hidden overflow-hidden bg-muted lg:block">
+          <Image src={image} alt="" fill priority sizes="(min-width: 1024px) 48vw, 0px" className="object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent" />
+        </aside>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex">
       {/* Image Section - Hidden on mobile */}

@@ -193,14 +193,14 @@ export function RubricForm({ rubric, cohortId, stages, onSave, onCancel }: Rubri
             <div className="space-y-2">
               <Label htmlFor="stageId">Stage (Optional)</Label>
               <Select
-                value={watch("stageId")}
-                onValueChange={(value) => setValue("stageId", value)}
+                value={watch("stageId") || "all"}
+                onValueChange={(value) => setValue("stageId", value === "all" ? "" : value)}
               >
-                <SelectTrigger>
+                <SelectTrigger id="stageId">
                   <SelectValue placeholder="Apply to all stages" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">All Stages (Default)</SelectItem>
+                  <SelectItem value="all">All Stages (Default)</SelectItem>
                   {stages?.map((stage) => (
                     <SelectItem key={stage.id} value={stage.id}>
                       Stage {stage.number}: {stage.name}
