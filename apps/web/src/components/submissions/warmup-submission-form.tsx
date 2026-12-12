@@ -22,7 +22,7 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   if (workflow.isLoading || stage.isLoading || submission.isLoading) return <p role="status">Loading team warmup…</p>;
   if (workflow.isError || stage.isError || submission.isError || !stage.data) return <p role="alert">Could not load the warmup. <Button onClick={() => { void workflow.refetch(); void stage.refetch(); void submission.refetch(); }}>Retry</Button></p>;
   const team = workflow.data?.team, step = workflow.data?.steps.find(step => step.key === "warmup");
-  if (!team || step?.status === "locked") return <p>{workflow.data?.automaticProposalReview ? "Team warmup opens after AI approves your proposal and your team completes the learning checks." : "Submit your proposal and complete the learning checks before starting team warmup."} <Link href="/participant/submissions" className="underline">View programme progress</Link></p>;
+  if (!team || step?.status === "locked") return <p>Submit your proposal and complete the learning checks before starting team warmup. <Link href="/participant/submissions" className="underline">View programme progress</Link></p>;
   const current = submission.data;
   const sameBrief = current?.content.briefId === team.briefId;
   const result = sameBrief ? current?.feedback?.warmup : undefined;

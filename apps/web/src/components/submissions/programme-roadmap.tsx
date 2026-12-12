@@ -16,8 +16,8 @@ const unlockMessages: Record<WorkflowStep["key"], string> = {
   problem: "Form or join a team first.",
   proposal: "Available once your team's problem brief is approved and assigned.",
   warmup: "Available after proposal submission and all members complete learning.",
-  evaluation: "Requires a submitted proposal and a successfully deployed warmup web app.",
-  build: "Available after your proposal is submitted, the warmup passes AI evaluation and learning checks pass.",
+  evaluation: "Opens after proposal submission and learning completion. This stage completes when the warmup passes AI evaluation.",
+  build: "Available after your proposal is approved, the warmup passes AI evaluation and all members complete learning.",
 };
 
 export function workflowStepState(step: WorkflowStep, progress: TeamWorkflowProgress) {
@@ -36,7 +36,6 @@ export function workflowStepState(step: WorkflowStep, progress: TeamWorkflowProg
   if (opensLater) explanation = `Opens ${formatUtcDeadline(step.startDate)}`;
   else if (awaitingRegistration) explanation = "Your brief is already assigned. The team lead or co-lead must register the team to move to the proposal stage.";
   else if (step.key === "proposal" && progress.steps.some(item => item.key === "problem" && item.status === "awaiting_registration")) explanation = "Available after your team is registered.";
-  else if (step.key === "warmup" && progress.automaticProposalReview) explanation = "Available after AI approves your proposal and all members complete learning.";
   return {
     locked,
     label,
@@ -55,7 +54,7 @@ export function workflowStepHref(step: WorkflowStep, progress: TeamWorkflowProgr
     return step.status === "awaiting_assignment" ? "/participant/briefs/rank" : "/participant/briefs";
   }
   if ((step.key === "proposal" || step.key === "warmup" || step.key === "build") && step.stageId) return `/participant/submissions/${step.stageId}`;
-  return "/participant/submissions";
+  return "/participant/submissions#stage-evaluation";
 }
 
 export function ProgrammeRoadmap({ progress }: { progress: TeamWorkflowProgress }) {
@@ -78,7 +77,7 @@ export function ProgrammeRoadmap({ progress }: { progress: TeamWorkflowProgress 
           <h3 className="text-base font-semibold">{step.name}</h3>
           <span className="text-[0.8125rem] font-semibold">{state.label}</span>
           {state.awaitingAssignment && <p className="text-xs text-muted-foreground">Your team has rankings on file. This stage completes when ATF assigns a brief.</p>}
-          {!state.awaitingRegistration && <StageCountdown timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked} />}
+          {!state.awaitingRegistration && <StageCountdown workflowKey={step.key} timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked || step.key === "proposal" && step.status === "awaiting_review"} />}
           {step.key === "proposal" && progress.team && (progress.mentorAccess?.unlocked ? <Link href="/participant/mentors" className="text-xs font-medium text-primary hover:underline">Access mentors</Link> : <p className="text-xs text-muted-foreground">Mentors unlock after your proposal is approved.</p>)}
           {progress.team && step.stageId && !step.completed && !state.locked && !state.awaitingRegistration && ["problem", "proposal", "warmup", "build"].includes(step.key) && <StageExtensionControl stageId={step.stageId} stageName={step.name} />}
           {(state.locked || state.awaitingRegistration) && <p className="text-xs leading-relaxed">{state.explanation}</p>}

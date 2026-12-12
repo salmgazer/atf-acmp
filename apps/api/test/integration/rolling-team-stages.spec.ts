@@ -127,18 +127,23 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(participants.updateBriefRankings(lead.id, [])).rejects.toThrow('problem-selection window is closed');
     expect((await db.getRepository(ParticipantPreference).findOneByOrFail({ participantId: lead.id })).briefRankings).toEqual([brief.id]);
   });
-  it('advances from submitted proposal through passed warmup and automatic evaluation to the build allowance', async () => {
+  it('starts the build allowance when a passed warmup and approval of the current proposal are both recorded', async () => {
     await enable(); await assign();
     const submitted = new Date();
-    await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt: submitted, content: { briefId: team.briefId } });
+    const proposal = await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt: submitted, content: { briefId: team.briefId } });
     let clocks = await resolveTeamStageTiming(db.manager, team);
     expect(clocks.get(stages[3].id)).toMatchObject({ unlocked: true, startedAt: submitted.toISOString() });
     expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: false, dueAt: null });
+    expect(clocks.get(stages[4].id)).toMatchObject({ unlocked: true, completedAt: null });
     const evaluated = new Date();
     await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[3].id, status: SubmissionStatus.EVALUATED, submittedAt: submitted, evaluatedAt: evaluated, version: 1, content: { briefId: team.briefId, deploymentUrl: 'https://example.test' }, githubUrl: 'https://github.com/example/test', feedback: { warmup: { passed: true, summary: 'Passed', deploymentUrl: 'https://example.test', repositoryUrl: 'https://github.com/example/test', submissionVersion: 1, briefId: team.briefId!, checkedAt: evaluated.toISOString(), configHash: warmupConfigHash(stages[3]) } } });
     clocks = await resolveTeamStageTiming(db.manager, team);
     expect(clocks.get(stages[4].id)?.completedAt).toBe(evaluated.toISOString());
-    expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: true, startedAt: evaluated.toISOString(), dueAt: new Date(evaluated.getTime() + 7 * days).toISOString() });
+    expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: false, dueAt: null });
+    const approvedAt = new Date(evaluated.getTime() + 1000);
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.APPROVED, approvedAt });
+    clocks = await resolveTeamStageTiming(db.manager, team);
+    expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: true, startedAt: approvedAt.toISOString(), dueAt: new Date(approvedAt.getTime() + 7 * days).toISOString() });
   });
   it('does not unlock warmup when certificate evidence fails the personal proposal deadline', async () => {
     await enable(); await assign();

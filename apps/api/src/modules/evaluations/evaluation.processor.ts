@@ -1,6 +1,6 @@
 import { reconcileTeamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "./warmup-deployment";
-import { warmupConfigHash, proposalReadyAt } from "@/common/services/team-workflow";
+import { warmupConfigHash, proposalSubmittedAt } from "@/common/services/team-workflow";
 import { afterCommit, Transactional } from "@/common/decorators/transactional.decorator";
 import { Not } from "typeorm";
 import { DocumentExtractionService, UnreadableEvaluationDocument } from "./document-extraction.service";
@@ -294,8 +294,8 @@ export class EvaluationProcessor extends WorkerHost {
     const configHash = warmupConfigHash(stage);
     const proposalStage = await this.stageRepo.findOne({ where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
     const proposal = proposalStage && await this.submissionRepo.findOne({ where: { teamId: team.id, stageId: proposalStage.id } });
-    if (!proposalReadyAt(proposal, team, proposalStage)) {
-      await this.updateJobStatus(jobId, { status: EvaluationJobStatus.CANCELLED, error: "The proposal stage must be complete before evaluating team warmup" });
+    if (!proposalSubmittedAt(proposal, team)) {
+      await this.updateJobStatus(jobId, { status: EvaluationJobStatus.CANCELLED, error: "A proposal for the current brief must be submitted before evaluating team warmup" });
       return;
     }
     await this.updateJobProgress(jobId, 25, "Checking public warmup deployment");
@@ -338,7 +338,7 @@ export class EvaluationProcessor extends WorkerHost {
     const proposalStage = await this.stageRepo.findOne({ where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
     const proposal = proposalStage && await this.submissionRepo.findOne({ where: { teamId: team.id, stageId: proposalStage.id } });
     if (!current || current.version !== snapshot.version || current.status !== snapshot.status || team.briefId !== snapshotTeam.briefId || team.status === "disqualified" ||
-      !stage.isActive || !stage.requiresAiEvaluation || configHash !== warmupConfigHash(stage) || !proposalReadyAt(proposal, team, proposalStage)) {
+      !stage.isActive || !stage.requiresAiEvaluation || configHash !== warmupConfigHash(stage) || !proposalSubmittedAt(proposal, team)) {
       await this.evaluationJobRepo.update(jobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission, brief or configuration changed during evaluation" }); return;
     }
     current.feedback = { warmup: { passed, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };

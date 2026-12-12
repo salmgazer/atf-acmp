@@ -79,11 +79,13 @@ test("six steps use completion events, with no evaluation-stage participant subm
   expect(state.writes).toEqual([]);
 });
 
-test("the participant roadmap stays at proposal review until automatic approval", async ({ page, context }) => {
+test("the participant roadmap opens warmup and evaluation during proposal review", async ({ page, context }) => {
   const state = await setup(page, context);
   state.progress.automaticProposalReview = true;
   state.progress.proposal.status = "pending_approval";
   state.progress.steps[2].status = "awaiting_review";
+  state.progress.steps[3].status = "available";
+  state.progress.steps[4].status = "awaiting_review";
   await page.goto("/participant/dashboard");
   const current = page.getByRole("region", { name: "Submit a proposal", exact: true });
   await expect(current).toContainText("Awaiting AI approval");
@@ -94,8 +96,14 @@ test("the participant roadmap stays at proposal review until automatic approval"
   const warmup = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
   await expect(proposal).toHaveAttribute("data-state", "current");
   await expect(proposal).toContainText("Awaiting AI approval");
-  await expect(warmup).toHaveAttribute("data-state", "locked");
-  await expect(warmup).toContainText("Available after AI approves your proposal");
+  await expect(warmup).toHaveAttribute("data-state", "current");
+  await expect(warmup.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/participant/submissions/workflow-stage-warmup");
+  const evaluation = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Pass evaluation", exact: true }) });
+  await expect(evaluation).toContainText("Awaiting evaluation");
+  await expect(evaluation.getByRole("link", { name: "View stage" })).toHaveAttribute("href", "/participant/submissions#stage-evaluation");
+  const build = roadmap.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Build and submit", exact: true }) });
+  await expect(build).toHaveAttribute("data-state", "locked");
+  await expect(build).toContainText("Available after your proposal is approved");
   await page.goto("/participant/submissions");
   const proposalStage = page.getByRole("region", { name: "3. Submit a proposal", exact: true });
   await expect(proposalStage.getByText("Awaiting AI approval")).toBeVisible();
@@ -103,8 +111,7 @@ test("the participant roadmap stays at proposal review until automatic approval"
   await expect(proposalStage.locator("time")).toHaveAttribute("datetime", date);
   await expect(proposalStage.getByRole("link", { name: "View proposal", exact: true })).toBeVisible();
   await page.goto("/participant/submissions/workflow-stage-warmup");
-  await expect(page.getByText("Team warmup opens after AI approves your proposal and your team completes the learning checks.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Submit warmup for AI evaluation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Submit warmup for AI evaluation" })).toBeEnabled();
 });
 
 test("the dashboard roadmap and completed problem stage link directly to the assigned brief", async ({ page, context }) => {
@@ -481,7 +488,7 @@ test("rolling dashboard shows the personal countdown and disabled future stages 
   await expect(roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Submit a proposal", exact: true }) }).getByRole("timer")).toContainText("remaining");
   const warmup = roadmap.locator("li").filter({ has: page.getByRole("heading", { name: "Team warmup", exact: true }) });
   await expect(warmup).toHaveAttribute("data-state", "locked");
-  await expect(warmup).toContainText("7 days after Submit a proposal is completed. The countdown has not started.");
+  await expect(warmup).toContainText("7 days after you submit the proposal and complete the learning checks. The countdown has not started.");
   await expect(warmup.getByRole("timer")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);

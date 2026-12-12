@@ -10,10 +10,10 @@ import { CacheService, CACHE_KEYS } from "@/common/cache/cache.service";
 import { Team, TeamMember, TeamMemberStatus, TeamRole, TeamStatus } from "@/database/entities/team.entity";
 import { Brief, BriefFitBand, BriefStatus, calculateBriefScores } from "@/database/entities/brief.entity";
 import { TeamBriefDetails } from "@/database/entities/team-brief-details.entity";
-import { Stage, Submission } from "@/database/entities/stage.entity";
+import { Stage, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
-import { assertProposalPassed, proposalIsSubmitted, proposalReadyAt, warmupIsPassed } from "@/common/services/team-workflow";
+import { assertProposalPassed, proposalApprovedAt, proposalSubmittedAt, warmupIsPassed } from "@/common/services/team-workflow";
 import { latestProposalEvaluationJob, proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
 import { JournalEntry } from "@/database/entities/journal.entity";
 import { teamRuleContext, teamBuildActivation } from "@/common/services/team-rules";
@@ -94,15 +94,17 @@ export class TeamWorkflowService {
     const awaitingBriefAssignment = !!team.registeredAt && !team.briefId && team.briefPreference !== TeamBriefPreference.OWN
       && [TeamStatus.FORMING, TeamStatus.ACTIVE].includes(team.status) && members.some(member => !!member.preference?.briefRankings?.length);
     const automaticProposalReview = !!proposalStage?.requirements?.proposalAiAutoApproval;
-    const proposalReady = !!proposalReadyAt(proposal, team, proposalStage);
-    const proposalAwaitingApproval = automaticProposalReview && !proposalReady && proposalIsSubmitted(proposal, team);
+    const submitted = !!proposalSubmittedAt(proposal, team);
+    const approved = !!proposalApprovedAt(proposal, team);
+    const proposalAwaitingApproval = automaticProposalReview && submitted && !approved && proposal?.status !== SubmissionStatus.REJECTED;
     const learningComplete = !report.challengeIssues.some(issue => ["certificate", "certificate_date", "certificate_deadline"].includes(issue.code)) && members.every(member => member.learningFinishedAllLessons && member.learningCertificateIssued && member.learningCertificateId?.trim());
     const warmupStage = stages.find(stage => stage.workflowKey === "warmup");
     const warmup = submissions.find(submission => submission.stageId === warmupStage?.id);
     const warmupJob = warmup && await this.manager.findOne(EvaluationJob, { where: { teamId, stageId: warmupStage!.id }, order: { createdAt: "DESC" } });
-    const warmupPassed = warmupIsPassed(warmup, warmupStage, team);
-    const passed = warmupStage ? proposalReady && warmupPassed : !!proposal?.approvedAt && ["approved", "evaluated"].includes(proposal.status) && proposal.content.briefId === team.briefId;
-    const completed = [true, problemChosen, proposalReady && learningComplete, passed, passed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
+    const warmupReady = problemChosen && submitted && learningComplete;
+    const warmupPassed = warmupStage ? warmupReady && warmupIsPassed(warmup, warmupStage, team) : approved;
+    const proposalComplete = warmupReady && proposal?.status !== SubmissionStatus.REJECTED && (!automaticProposalReview || approved);
+    const completed = [true, problemChosen, proposalComplete, warmupPassed, warmupPassed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });
     const analysis = await this.manager.findOne(GitHubAnalysis, { where: { teamId }, order: { analyzedAt: "DESC" } });
     const lastPush = Date.parse(analysis?.metrics?.lastPushedAt || "");
@@ -117,14 +119,17 @@ export class TeamWorkflowService {
       resourcesIssuedAt: team.programmeResourcesBriefId === team.briefId ? team.programmeResourcesIssuedAt : null,
       warmup: warmup ? { id: warmup.id, status: warmup.status, jobStatus: warmupJob?.status, result: warmup.feedback?.warmup, rejectionReason: warmup.rejectionReason } : null,
       learningComplete, eligibilityIssues: report.challengeIssues, buildActivation,
-      inactiveFor14Days: passed && report.canStartChallenge && !final?.submittedAt && activity > 0 && Date.now() - activity >= 14 * 86400000,
+      inactiveFor14Days: buildActivation.ready && !final?.submittedAt && activity > 0 && Date.now() - activity >= 14 * 86400000,
       lastBuildActivityAt: activity ? new Date(activity).toISOString() : null,
       serverNow: new Date().toISOString(), timingMode: team.cohort.stageTimingMode || "fixed", formationOpen: team.cohort.formationOpen,
       steps: TEAM_WORKFLOW_STEPS.map((step, index) => {
         const stage = stages.find(item => item.workflowKey === step.key);
         const clock = stage && timing.get(stage.id);
         const isCompleted = clock ? !!clock.completedAt : completed[index];
-        const isLocked = (step.key === "build" && (!report.canStartChallenge || !buildActivation.ready)) || (clock ? !clock.unlocked : index > 0 && !completed[index - 1]);
+        const previousComplete = warmupStage && (step.key === "warmup" || step.key === "evaluation")
+          ? warmupReady
+          : index === 0 || completed[index - 1];
+        const isLocked = (step.key === "build" && !buildActivation.ready) || (clock ? !clock.unlocked : !previousComplete);
         let status = "available";
         if (isCompleted) status = "completed";
         else if (isLocked) status = "locked";

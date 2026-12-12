@@ -15,10 +15,19 @@ export interface ScheduleRecord {
 }
 
 /** A deadline is frozen when its clock starts; later configuration edits affect future clocks. */
-export function rollingSchedule(stages: ScheduleStage[], events: Map<string, Date | null>, old: ScheduleRecord[], baseline: Date, briefId: string | null): ScheduleRecord[] {
+export function rollingSchedule(
+  stages: ScheduleStage[],
+  events: Map<string, Date | null>,
+  old: ScheduleRecord[],
+  baseline: Date,
+  briefId: string | null,
+  prerequisites?: ReadonlyMap<string, Date | null>,
+): ScheduleRecord[] {
   return stages.map(stage => {
     const contextBriefId = ["proposal", "warmup", "evaluation", "build"].includes(stage.workflowKey || "") ? briefId : null;
-    const previous = stage.previousStageId ? events.get(stage.previousStageId) : null;
+    const previous = prerequisites
+      ? prerequisites.get(stage.id)
+      : stage.previousStageId ? events.get(stage.previousStageId) : null;
     const completed = events.get(stage.id) || null;
     const saved = old.find(row => row.stageId === stage.id && row.contextBriefId === contextBriefId);
     const historicallyComplete = !!completed && completed.getTime() < baseline.getTime();

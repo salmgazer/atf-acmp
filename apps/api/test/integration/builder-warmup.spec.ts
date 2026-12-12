@@ -66,7 +66,8 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
       await db.getRepository(ParticipantPreference).save({ participantId: p.id, matchingProfileCompletedAt: new Date(), preferredRole: i === 0 ? "builder" : "sector_specialist", crossCountryWilling: false });
       await db.getRepository(TeamMember).save({ teamId: team.id, participantId: p.id, role: i ? TeamRole.MEMBER : TeamRole.LEAD, status: TeamMemberStatus.CONFIRMED });
     }
-    proposal = await db.getRepository(Submission).save({ teamId: team.id, stageId: proposalStage.id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date(), content: { briefId: team.briefId } });
+    const submittedAt = new Date();
+    proposal = await db.getRepository(Submission).save({ teamId: team.id, stageId: proposalStage.id, status: SubmissionStatus.APPROVED, submittedAt, approvedAt: submittedAt, content: { briefId: team.briefId } });
   });
   const answers = () => ({ preferredLanguage: "Other", otherLanguage: "Elixir", languageProficiency: "Beginner", developmentExperience: true, testingExperience: true, deploymentExperience: true });
   const payload = () => ({ stageId: warmup.id, content: { deploymentUrl: "https://warmup.example.test/", repositoryUrl: "https://github.com/example/warmup" } });
@@ -100,7 +101,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   });
 
   it("requires proposal submission, certification and the supplied ATF exercise before warmup submission", async () => {
-    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.DRAFT });
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.DRAFT, approvedAt: null });
     await expect(submissions.submit(lead.id, payload())).rejects.toThrow("Submit the proposal");
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.SUBMITTED });
     await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: false });
@@ -110,7 +111,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(submissions.submit(lead.id, payload())).rejects.toThrow("exercise link");
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(0);
   });
-  it("durably queues AI review, ignores client pass claims, and unlocks building after a submitted proposal and successful warmup", async () => {
+  it("durably queues AI review, ignores client pass claims, and unlocks building after an approved proposal and successful warmup", async () => {
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Complete Team warmup and pass its AI evaluation to unlock the Build phase");
     const input = payload(); Object.assign(input.content, { passed: true, evaluation: { passed: true } });
     const submitted = await submissions.submit(lead.id, input);
@@ -123,41 +124,59 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const progress = await workflow.progress(team.id);
     expect(progress.steps.map(s => s.key)).toEqual(["team", "problem", "proposal", "warmup", "evaluation", "build"]);
     expect(progress.steps.map(s => s.completed)).toEqual([true, true, true, true, true, false]);
-    expect((await db.getRepository(Submission).findOneByOrFail({ id: proposal.id })).approvedAt).toBeNull();
   });
 
-  it("keeps a team awaiting AI proposal approval and starts the rolling warmup clock on approval", async () => {
+  it("evaluates warmup during AI proposal review and starts the build clock on later approval", async () => {
     const stages = await db.getRepository(Stage).find({ where: { cohortId: cohort.id }, order: { number: "ASC" } });
     await db.getRepository(Cohort).update(cohort.id, { stageTimingMode: "rolling", rollingStartedAt: team.createdAt });
     for (const [index, stage] of stages.entries()) {
       await db.getRepository(Stage).update(stage.id, { previousStageId: stages[index - 1]?.id ?? null,
         allowedDays: ["team", "evaluation"].includes(stage.workflowKey!) ? null : 7 });
     }
-    const legacy = await workflow.progress(team.id);
-    expect(legacy.steps.find(step => step.key === "warmup")?.timing?.startedAt).toBeTruthy();
-
     await db.getRepository(Stage).update(proposalStage.id, {
       requiresAiEvaluation: true,
       requiresManualApproval: true,
       requirements: { proposalAiAutoApproval: true },
     });
-    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.PENDING_APPROVAL });
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.PENDING_APPROVAL, approvedAt: null });
     const pending = await workflow.progress(team.id);
-    expect(pending.steps.find(step => step.key === "proposal")).toMatchObject({ completed: false, status: "awaiting_review" });
-    expect(pending.steps.find(step => step.key === "warmup")).toMatchObject({ status: "locked", timing: { startedAt: null, dueAt: null } });
-    await expect(assertProposalReadyForWarmup(db.manager, team)).rejects.toThrow("awaiting AI approval");
-    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Your proposal is awaiting approval");
-    await expect(submissions.submit(lead.id, payload())).rejects.toThrow("Stage is not open");
+    const warmupDueAt = new Date(proposal.submittedAt!.getTime() + 7 * 86400000).toISOString();
+    expect(pending.steps[2]).toMatchObject({ completed: false, status: "awaiting_review" });
+    expect(pending.steps[3]).toMatchObject({ status: "available", timing: { startedAt: proposal.submittedAt!.toISOString(), dueAt: warmupDueAt } });
+    expect(pending.steps[4]).toMatchObject({ status: "awaiting_review", timing: { unlocked: true } });
+    expect(pending.steps[5]).toMatchObject({ status: "locked", timing: { startedAt: null, dueAt: null } });
+    await expect(assertProposalReadyForWarmup(db.manager, team)).resolves.toBeUndefined();
 
-    const approvedAt = new Date();
+    await submissions.submit(lead.id, payload());
+    const result = await evaluate();
+    expect(result.feedback?.warmup?.passed).toBe(true);
+    await expect(assertChallengeStarted(db.manager, team.id)).rejects.toThrow("Your proposal is awaiting approval");
+    expect((await activation()).challengeStartedAt).toBeNull();
+    const passed = await workflow.progress(team.id);
+    expect(passed.steps.slice(2).map(step => step.status)).toEqual(["awaiting_review", "completed", "completed", "locked"]);
+
+    const approvedAt = new Date(result.evaluatedAt!.getTime() + 1000);
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.APPROVED, approvedAt });
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(true);
     const approved = await workflow.progress(team.id);
-    expect(approved.steps.find(step => step.key === "proposal")).toMatchObject({ completed: true, timing: { completedAt: approvedAt.toISOString() } });
-    expect(approved.steps.find(step => step.key === "warmup")).toMatchObject({ status: "available", timing: {
-      startedAt: approvedAt.toISOString(),
-      dueAt: new Date(approvedAt.getTime() + 7 * 86400000).toISOString(),
+    expect(approved.steps[2]).toMatchObject({ completed: true, timing: { completedAt: approvedAt.toISOString() } });
+    expect(approved.steps[3].timing?.dueAt).toBe(warmupDueAt);
+    expect(approved.steps[5]).toMatchObject({ timing: {
+      startedAt: approvedAt.toISOString(), dueAt: new Date(approvedAt.getTime() + 7 * 86400000).toISOString(), unlocked: true,
     } });
-    await expect(submissions.submit(lead.id, payload())).resolves.toMatchObject({ status: SubmissionStatus.SUBMITTED });
+  });
+
+  it("keeps warmup available through staff review and proposal revisions while requiring approval to build", async () => {
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.EVALUATED, approvedAt: null });
+    const pending = await workflow.progress(team.id);
+    expect(pending.steps.slice(3).map(step => step.status)).toEqual(["available", "awaiting_review", "locked"]);
+    await submissions.submit(lead.id, payload());
+    await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.REJECTED });
+    expect((await evaluate()).feedback?.warmup?.passed).toBe(true);
+    const revision = await workflow.progress(team.id);
+    expect(revision.steps.slice(2).map(step => step.status)).toEqual(["available", "completed", "completed", "locked"]);
+    expect((await activation()).challengeStartedAt).toBeNull();
+    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Your proposal is awaiting approval");
   });
   it("records a failed check with feedback and supports a revised submission without retaining its old result", async () => {
     (inspectWarmupDeployment as jest.Mock).mockRejectedValue(new WarmupEvidenceError("The deployment must serve a publicly accessible HTML web app (HTTP 200)"));

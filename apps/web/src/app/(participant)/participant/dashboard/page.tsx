@@ -238,6 +238,7 @@ function DashboardContent() {
   const completedSteps = workflow?.steps.filter(step => step.completed).length ?? 0;
   const programmeComplete = hasFixedWorkflow && !!workflow && !currentStep;
   const awaitingProposalReview = currentStep?.key === "proposal" && currentStep.status === "awaiting_review";
+  const canWorkOnWarmup = workflow?.steps.some(step => step.key === "warmup" && !step.completed && !workflowStepState(step, workflow).locked);
   const currentDeadline = currentStep && currentState && !currentState.locked && !currentState.awaitingRegistration ? currentStep.deadline : undefined;
   const upcomingWorkflowDeadlines = workflow ? workflow.steps.filter(step => {
     const state = workflowStepState(step, workflow);
@@ -260,7 +261,9 @@ function DashboardContent() {
   const guidance = currentState && (currentState.locked || currentState.awaitingRegistration)
     ? currentState.explanation
     : currentState?.awaitingAssignment ? "Your team’s rankings are saved. ATF will assign the brief."
-      : awaitingProposalReview ? "Your proposal is submitted. Check the proposal page for the review decision." : undefined;
+      : awaitingProposalReview
+        ? canWorkOnWarmup ? "Your proposal is under review. You can work on Team warmup in the meantime." : "Your proposal is submitted. Check the proposal page for the review decision."
+        : undefined;
   const roleLabel = userRole === "lead" ? "Team lead" : userRole === "co_lead" ? "Co-lead" : userRole === "member" ? "Team member" : undefined;
   const briefTitle = team?.brief?.title ?? workflow?.team?.briefTitle;
 

@@ -1,16 +1,23 @@
 "use client";
 import { useEffect, useState } from "react";
+import type { TeamWorkflowStep } from "@acmp/shared";
 import { formatUtcDeadline } from "@/lib/utc-deadline";
 export interface StageClock {
   mode: "rolling"; startedAt: string | null; dueAt: string | null; completedAt: string | null;
   allowedDays: number | null; previousStageId: string | null; previousStageName: string | null; unlocked: boolean;
 }
-export function StageCountdown({ timing, deadline, completed = false, locked = false }: { timing?: StageClock; deadline?: string | null; completed?: boolean; locked?: boolean }) {
+export function StageCountdown({ timing, deadline, completed = false, locked = false, workflowKey }: { timing?: StageClock; deadline?: string | null; completed?: boolean; locked?: boolean; workflowKey?: TeamWorkflowStep }) {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => { setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const due = timing ? timing.dueAt : deadline;
   if (completed && !due) return null;
-  if (timing && !due) return <p className="text-xs text-muted-foreground">{timing.allowedDays ? `${timing.allowedDays} days after ${timing.previousStageName || "the previous step"} is completed. The countdown has not started.` : timing.previousStageId ? "Completed automatically when the review requirements pass." : timing.unlocked ? "Team formation is open" : "Team formation is closed"}</p>;
+  if (timing && !due && timing.allowedDays) {
+    const start = workflowKey === "warmup" ? "you submit the proposal and complete the learning checks"
+      : workflowKey === "build" ? "your proposal is approved and your warmup passes"
+        : `${timing.previousStageName || "the previous step"} is completed`;
+    return <p className="text-xs text-muted-foreground">{timing.allowedDays} days after {start}. The countdown has not started.</p>;
+  }
+  if (timing && !due) return <p className="text-xs text-muted-foreground">{timing.previousStageId ? "Completed automatically when the review requirements pass." : timing.unlocked ? "Team formation is open" : "Team formation is closed"}</p>;
   if (!due) return null;
   const difference = now === null || completed || locked || timing?.unlocked === false ? null : Date.parse(due) - now;
   const hours = difference === null ? null : Math.ceil(Math.abs(difference) / 3600000);

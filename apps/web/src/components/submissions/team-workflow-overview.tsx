@@ -175,7 +175,7 @@ function StageCard({ step, state, progress }: {
       <div className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-muted-foreground sm:ml-[2.625rem]">
         {state.locked && <p>{state.explanation}</p>}
         {!state.awaitingRegistration && (
-          <StageCountdown timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked || waitingForProposal} />
+          <StageCountdown workflowKey={step.key} timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked || waitingForProposal} />
         )}
 
         {step.key === "team" && (team ? (
@@ -229,7 +229,7 @@ function StageCard({ step, state, progress }: {
 
         {step.key === "proposal" && (
           <>
-            {isCurrent && <p>Every team submits a proposal. All team members need to finish the 40 lessons and earn their learning certificates before advancing.</p>}
+            {isCurrent && <p>Submit your proposal for review. Your team can work on the warmup during proposal review once everyone finishes the 40 lessons and earns their learning certificate.</p>}
             {!state.locked && proposal && !progress.learningComplete && proposal.status !== "draft" && (
               <p className="text-amber-800 dark:text-amber-300">Your proposal is recorded. The team can advance once every member completes learning and holds their certificate.</p>
             )}
@@ -265,7 +265,7 @@ function StageCard({ step, state, progress }: {
 
         {step.key === "evaluation" && (
           <>
-            <p>No separate form is required.{!state.locked && " Your proposal and warmup results determine whether the build stage opens. ATF can then issue API credits and compute."}</p>
+            <p>No separate form is required.{!state.locked && " This stage completes when your warmup passes AI evaluation. The build stage also requires an approved proposal."}</p>
             {proposal?.approvalNotes && <Feedback label="Feedback">{proposal.approvalNotes}</Feedback>}
           </>
         )}
