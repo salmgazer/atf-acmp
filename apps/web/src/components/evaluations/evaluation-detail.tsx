@@ -37,7 +37,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Bot className="h-5 w-5 text-purple-600" />
                 <span className="font-medium">{legacyWarmup ? "Warmup result" : isWarmup ? "Warmup quality score" : "AI Score"}</span>
@@ -60,7 +60,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
 
         <Card>
           <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <User className="h-5 w-5 text-blue-600" />
                 <span className="font-medium">Human Score</span>
@@ -81,7 +81,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
 
         <Card>
           <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Star className="h-5 w-5 text-amber-600" />
                 <span className="font-medium">Final Score</span>
@@ -104,7 +104,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
       {/* Publication Status */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium">Publication Status</span>
             {evaluation.isPublished ? (
               <Badge variant="default">
@@ -139,7 +139,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
             {evaluation.aiScores.map((score, index) => (
               <div key={score.criterionId} className="space-y-2">
                 {index > 0 && <Separator />}
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium">{score.criterionName}</span>
                   <span className="font-bold">
                     {score.score}/{score.maxScore}
@@ -171,7 +171,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
             {evaluation.humanScores.map((score, index) => (
               <div key={score.criterionId} className="space-y-2">
                 {index > 0 && <Separator />}
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium">{score.criterionName}</span>
                   <span className="font-bold">
                     {score.score}/{score.maxScore}

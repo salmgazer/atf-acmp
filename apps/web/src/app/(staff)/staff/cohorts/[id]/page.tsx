@@ -1,4 +1,5 @@
 "use client";
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { formatUtcDeadline } from "@/lib/utc-deadline";
 
 import { StaffOnly, useStaffPermission } from "@/components/auth/staff-only";
@@ -21,7 +22,6 @@ import {
 } from "@/lib/api/hooks/use-cohorts";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import {
-  ArrowLeft,
   Pencil,
   Trash2,
   Play,
@@ -62,7 +62,7 @@ const statusTransitions: Record<CohortStatus, { next: CohortStatus | null; label
 function CohortDetailContent({ id }: { id: string }) {
   const canManage = useStaffPermission("manage");
   const router = useRouter();
-  const { data: cohort, isLoading, error } = useCohort(id);
+  const { data: cohort, isLoading, error, refetch } = useCohort(id);
   const { data: statistics } = useCohortStatistics(id);
   const { data: verticals } = useVerticals(id);
   const { data: stages } = useStagesWithStats(id);
@@ -71,24 +71,12 @@ function CohortDetailContent({ id }: { id: string }) {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showStatusDialog, setShowStatusDialog] = useState(false);
 
-  if (isLoading) {
+  if (isLoading || !cohort) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !cohort) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Failed to load cohort</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/cohorts">Back to Cohorts</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/cohorts">Back to cohorts</PortalBackLink>
+          <PortalRecordState record="cohort" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -114,22 +102,17 @@ function CohortDetailContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/cohorts">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div>
-              <div className="flex items-center gap-3">
+        <PortalBackLink href="/staff/cohorts">Back to cohorts</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
                 <h1 className="staff-page-title">{cohort.name}</h1>
                 <CohortStatusBadge status={cohort.status} />
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {transition.next && (
               <StaffOnly permission="manage"><Button
                 variant="default"

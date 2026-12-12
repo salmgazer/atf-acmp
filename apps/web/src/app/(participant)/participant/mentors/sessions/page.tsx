@@ -656,7 +656,7 @@ function SessionsPageContent() {
 
   const isLoading = claimLoading || sessionsLoading;
 
-  if (claimLoading) return <ParticipantLayout><p role="status" className="py-10 text-center">Checking mentor access…</p></ParticipantLayout>;
+  if (claimLoading) return <ParticipantLayout><ParticipantPageState title="Checking mentor access…" loading /></ParticipantLayout>;
   if (claimError || claimStatus?.mentorClaimUnlocked !== true) return <ParticipantLayout><MentorAccessNotice reason={claimStatus?.unlockingStageReason} error={claimError} retry={refetchClaim} /></ParticipantLayout>;
 
   // If no claim, redirect to mentors page

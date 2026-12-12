@@ -14,6 +14,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
   ] };
   const request = { id: 'removal-request', teamId, team, participantId: targetId, participant: target, requestedBy: id, requester: self, status: 'pending', reason: options.legacy ? null : note, requestedAt: date };
   const writes: Record<string, unknown>[] = [];
+  let pending = true;
   await context.addCookies([{ name: 'auth_token', value: 'present', url: 'http://localhost:63781' }, { name: 'auth_portal', value: portal, url: 'http://localhost:63781' }]);
   await page.addInitScript(({ user, portal, cohortId }) => {
     localStorage.setItem('auth_token', 'synthetic');
@@ -29,10 +30,15 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
       const body = req.postDataJSON(); writes.push(body);
       if (options.failFirst && writes.length === 1) { await route.fulfill({ status: 503, json: { message: 'Could not save the request. Please retry.' } }); return; }
       data = { immediate: false, request: { ...request, reason: body.reason } };
+    } else if (req.method() === 'POST' && /\/teams\/admin\/removal-requests\/removal-request\/(approve|reject)$/.test(path)) {
+      writes.push(req.postDataJSON());
+      if (options.failFirst && writes.length === 1) { await route.fulfill({ status: 503, json: { message: 'Could not save the decision. Please retry.' } }); return; }
+      pending = false;
+      data = { ...request, status: path.endsWith('/approve') ? 'approved' : 'rejected' };
     } else if (path.endsWith('/auth/me')) data = user;
     else if (path.endsWith('/participants/me')) data = self;
     else if (path.endsWith(`/teams/my/${id}`)) data = team;
-    else if (path.endsWith('/teams/admin/removal-requests')) data = [request];
+    else if (path.endsWith('/teams/admin/removal-requests')) data = pending ? [request] : [];
     else if (path.endsWith('/cohorts')) data = { data: [{ id: cohortId, name: 'Reason cohort' }], total: 1 };
     else if (path.endsWith(`/cohorts/${cohortId}`)) data = team.cohort;
     else if (path.endsWith('/unread-count')) data = { count: 0 };
@@ -83,7 +89,9 @@ test('ordinary members do not gain removal-request controls', async ({ page, con
 });
 
 test('staff can read the note on the request and both decision dialogs, with markup displayed as plain text', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await setup(page, context, { staff: true });
+  await expect(page.getByRole('link', { name: 'Reason review team', exact: true })).toHaveAttribute('href', `/staff/teams/${teamId}`);
   await expect(page.getByRole('link', { name: 'Example Lead', exact: true })).toHaveAttribute('href', `/staff/participants/${id}`);
   await expect(page.getByRole('link', { name: 'Target Member', exact: true })).toHaveAttribute('href', `/staff/participants/${targetId}`);
   const reason = page.getByText(note, { exact: true });
@@ -94,6 +102,7 @@ test('staff can read the note on the request and both decision dialogs, with mar
     await expect(dialog.getByText(note, { exact: true })).toBeVisible();
     await expect(dialog.locator('script')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: action, exact: true })).toBeFocused();
   }
   expect(await page.evaluate(() => (window as unknown as { noteExecuted?: boolean }).noteExecuted)).toBeUndefined();
 });
@@ -103,5 +112,28 @@ test('legacy requests without notes remain reviewable and clearly indicate the m
   await expect(page.getByText('No reason provided for this earlier request.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('dialog').getByText('No reason provided for this earlier request.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog').getByRole('button', { name: 'Approve Removal', exact: true })).toBeEnabled();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Approve removal', exact: true })).toBeEnabled();
+});
+
+test('staff can search the queue and retry a decision without losing notes', async ({ page, context }) => {
+  const { writes } = await setup(page, context, { staff: true, failFirst: true });
+  const search = page.getByRole('searchbox', { name: 'Search requests' });
+  const card = page.getByRole('article', { name: 'Reason review team' });
+  await search.fill('missing team');
+  await expect(page.getByRole('heading', { name: 'No matching requests' })).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await search.fill('target member');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: 'Reject', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const field = dialog.getByLabel('Reason for rejection (optional)');
+  await field.fill('The team can resolve this directly.');
+  await dialog.getByRole('button', { name: 'Reject request', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Please retry');
+  await expect(field).toHaveValue('The team can resolve this directly.');
+  await dialog.getByRole('button', { name: 'Reject request', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'No pending requests' })).toBeVisible();
+  expect(writes).toEqual(Array(2).fill({ resolvedBy: id, notes: 'The team can resolve this directly.' }));
 });

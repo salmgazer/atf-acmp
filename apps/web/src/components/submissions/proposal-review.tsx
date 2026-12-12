@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -57,9 +58,16 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
     onSuccess: () => client.invalidateQueries({ queryKey: adminSubmissionKeys.all }),
   });
 
-  if (isLoading) return <p>Loading proposal…</p>;
-  if (isError || !data) return <p role="alert">Could not load the proposal. <Button onClick={() => refetch()}>Retry</Button></p>;
-  if (data.stage?.workflowKey !== "proposal") return <p>This is not a proposal submission.</p>;
+  const backToReview = <PortalBackLink href="/staff/submissions/review">Back to submissions review</PortalBackLink>;
+
+  if (isLoading || isError || !data || data.stage?.workflowKey !== "proposal") {
+    return <div className="space-y-4">
+      {backToReview}
+      {isLoading ? <PortalPageState loading title="Loading proposal…" /> :
+        isError ? <PortalPageState title="Could not load the proposal" retry={refetch} /> :
+        <PortalPageState title="Proposal submission unavailable" />}
+    </div>;
+  }
 
   const canReview = ["submitted", "approved", "pending_approval", "evaluated", "late"].includes(data.status);
   const automatic = !!data.stage.requirements?.proposalAiAutoApproval;
@@ -84,13 +92,18 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
     }
   }
 
-  return <div className="space-y-6">
-    <h1 className="staff-page-title">Proposal review — {data.team?.name}</h1>
-    <p className="text-sm">Status: {aiDecided ? data.status === "approved" ? "Approved by AI" : "AI requested changes" : data.status.replace(/_/g, " ")}</p>
-    {aiDecided && data.rejectionReason && <p className="whitespace-pre-wrap text-sm">{data.rejectionReason}</p>}
-    <Link href={`/staff/teams/${data.teamId}`} className="block text-sm underline">View team profile and members</Link>
+  return <div className="mx-auto max-w-5xl space-y-5">
+    {backToReview}
+    <PortalPageHeader
+      title={data.team?.name ? `Proposal review — ${data.team.name}` : "Proposal review"}
+      action={<Button variant="outline" asChild><Link href={`/staff/teams/${data.teamId}`}>View team profile and members</Link></Button>}
+    />
+    <div className="space-y-2 rounded-2xl border bg-card p-4 sm:p-5">
+      <p className="text-sm font-semibold">Status: {aiDecided ? data.status === "approved" ? "Approved by AI" : "AI requested changes" : data.status.replace(/_/g, " ")}</p>
+      {aiDecided && data.rejectionReason && <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{data.rejectionReason}</p>}
+    </div>
 
-    {data.stage.requiresAiEvaluation && <section className="space-y-4 rounded-xl border bg-card p-5">
+    {data.stage.requiresAiEvaluation && <section className="space-y-4 rounded-2xl border bg-card p-4 sm:p-6">
       <h2 className="text-lg font-semibold">AI assessment</h2>
       {aiReview.isLoading && <p className="text-sm">Loading assessment…</p>}
       {aiReview.isError && <p role="alert" className="text-sm">Could not load the AI assessment. <Button variant="outline" onClick={() => aiReview.refetch()}>Retry</Button></p>}
@@ -128,7 +141,7 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
 
     <ProgrammeFields fields={PROPOSAL_FIELDS} answers={data.content} readOnly />
     <ProgrammeAttachments files={data.fileUrls || []} change={() => {}} readOnly />
-    {!automatic && <StaffOnly permission="review"><section className="space-y-4 rounded-xl border bg-card p-5">
+    {!automatic && <StaffOnly permission="review"><section className="space-y-4 rounded-2xl border bg-card p-4 sm:p-6">
       <h2 className="text-lg font-semibold">Reviewer assessment</h2>
       <p className="text-sm text-muted-foreground">Save the six criterion scores, then approve the proposal or request changes.</p>
       <fieldset disabled={!canReview || busy} className="space-y-4">

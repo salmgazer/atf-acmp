@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { use, useState } from "react";
 import Link from "next/link";
@@ -36,7 +37,6 @@ import {
   type MentorPaymentStatus,
 } from "@/lib/api/hooks/use-mentors";
 import {
-  ArrowLeft,
   Users,
   Mail,
   Phone,
@@ -102,7 +102,7 @@ function MentorDetailContent({ id }: { id: string }) {
   const [showStatusDialog, setShowStatusDialog] = useState(false);
   const [newStatus, setNewStatus] = useState<MentorStatus>("active");
 
-  const { data: mentor, isLoading, error } = useMentor(id);
+  const { data: mentor, isLoading, error, refetch } = useMentor(id);
   const { data: teams } = useMentorTeams(id);
   const { data: sessions } = useMentorSessions(id);
   const { data: earnings, isLoading: isLoadingEarnings } = useMentorEarnings(id);
@@ -111,24 +111,12 @@ function MentorDetailContent({ id }: { id: string }) {
   const updateMutation = useUpdateMentor();
   const deleteMutation = useDeleteMentor();
 
-  if (isLoading) {
+  if (isLoading || !mentor) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !mentor) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Mentor not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/mentors">Back to Mentors</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+          <PortalRecordState record="mentor" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -165,17 +153,12 @@ function MentorDetailContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/mentors">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div className="flex items-center gap-4">
+        <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               {mentor.profileImageUrl ? (
-                <div className="w-16 h-16 rounded-full overflow-hidden">
+                <div className="size-12 shrink-0 sm:size-16 rounded-full overflow-hidden">
                   <img
                     src={mentor.profileImageUrl}
                     alt={`${mentor.firstName} ${mentor.lastName}`}
@@ -183,14 +166,14 @@ function MentorDetailContent({ id }: { id: string }) {
                   />
                 </div>
               ) : (
-                <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
+                <div className="size-12 shrink-0 sm:size-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
                   <span className="text-xl font-bold text-green-700 dark:text-green-300">
                     {mentor.firstName[0]}
                     {mentor.lastName[0]}
                   </span>
                 </div>
               )}
-              <div>
+              <div className="min-w-0">
                 <h1 className="staff-page-title">
                   {mentor.firstName} {mentor.lastName}
                 </h1>

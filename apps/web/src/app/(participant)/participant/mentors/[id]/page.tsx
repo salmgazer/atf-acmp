@@ -2,9 +2,8 @@
 import { MentorAccessNotice } from "@/components/mentors/mentor-access-notice";
 
 import { use, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ParticipantBackLink, ParticipantPageHeader } from "@/components/participants/participant-page";
+import { ParticipantBackLink, ParticipantPageHeader, ParticipantPageState } from "@/components/participants/participant-page";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
@@ -48,7 +47,7 @@ function MentorDetailContent({ id }: { id: string }) {
 
   const { data: participant } = useCurrentParticipant();
   const { data: claimStatus, isLoading: claimLoading, isError: claimError, refetch: refetchClaim } = useTeamClaimStatus();
-  const { data: mentorsData, isLoading } = useBrowseMentors({
+  const { data: mentorsData, isLoading, isError, refetch } = useBrowseMentors({
     cohortId: participant?.cohortId,
   }, claimStatus?.mentorClaimUnlocked === true);
   const { data: eligibility } = useClaimEligibility(claimStatus?.mentorClaimUnlocked ? id : "");
@@ -72,8 +71,9 @@ function MentorDetailContent({ id }: { id: string }) {
   if (claimLoading || (claimStatus?.mentorClaimUnlocked === true && isLoading)) {
     return (
       <ParticipantLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        <div className="space-y-4">
+          <ParticipantBackLink href="/participant/mentors">Back to mentors</ParticipantBackLink>
+          <ParticipantPageState title="Loading mentor profile…" loading />
         </div>
       </ParticipantLayout>
     );
@@ -84,11 +84,10 @@ function MentorDetailContent({ id }: { id: string }) {
   if (!mentor) {
     return (
       <ParticipantLayout>
-        <div className="text-center py-12">
-          <p className="text-muted-foreground">Mentor not found</p>
-          <Button asChild className="mt-4">
-            <Link href="/participant/mentors">Back to Mentors</Link>
-          </Button>
+        <div className="space-y-4">
+          <ParticipantBackLink href="/participant/mentors">Back to mentors</ParticipantBackLink>
+          {isError ? <ParticipantPageState title="Could not load the mentor profile" retry={refetch} /> :
+            <ParticipantPageState title="Mentor not found" />}
         </div>
       </ParticipantLayout>
     );
@@ -127,14 +126,14 @@ function MentorDetailContent({ id }: { id: string }) {
                 </div>
               </div>
               
-              <div className="flex-1 pt-2 sm:pt-8">
+              <div className="min-w-0 flex-1 pt-2 sm:pt-4">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                   <div>
-                    <h2 className="text-2xl font-bold">
+                    <h2 className="text-2xl font-bold [overflow-wrap:anywhere]">
                       {mentor.firstName} {mentor.lastName}
                     </h2>
                     {(mentor.title || mentor.company) && (
-                      <p className="text-muted-foreground mt-1 flex items-center gap-2">
+                      <p className="mt-1 flex flex-wrap items-center gap-2 text-muted-foreground [overflow-wrap:anywhere]">
                         {mentor.title && (
                           <span className="flex items-center gap-1">
                             <Briefcase className="h-4 w-4" />

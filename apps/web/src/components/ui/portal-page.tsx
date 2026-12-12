@@ -53,3 +53,17 @@ export function PortalBackLink({ href, children }: { href: string; children: Rea
     </Link>
   );
 }
+
+export function PortalRecordState({ record, loading, error, retry }: {
+  record: string;
+  loading: boolean;
+  error?: Error | null;
+  retry: () => void;
+}) {
+  if (loading) return <PortalPageState title={`Loading ${record}…`} loading />;
+
+  const unavailable = !error || ("statusCode" in error && error.statusCode === 404);
+  return unavailable
+    ? <PortalPageState title={`Could not find this ${record}`} />
+    : <PortalPageState title={`Could not load this ${record}`} retry={retry} />;
+}

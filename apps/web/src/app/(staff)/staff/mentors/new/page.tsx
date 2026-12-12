@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalPageHeader } from "@/components/ui/portal-page";
 import { useState, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -27,7 +28,6 @@ import {
 import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import {
-  ArrowLeft,
   Loader2,
   Plus,
   X,
@@ -144,19 +144,10 @@ function NewMentorContent() {
 
   return (
     <StaffLayout>
-      <div className="max-w-2xl mx-auto space-y-6">
+      <div className="mx-auto w-full max-w-3xl space-y-6">
         {/* Header */}
-        <div className="flex items-center gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link href="/staff/mentors">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="staff-page-title">Add New Mentor</h1>
-            <p className="text-muted-foreground">Create a new mentor profile</p>
-          </div>
-        </div>
+        <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+        <PortalPageHeader title="Add New Mentor" description="Create a new mentor profile" />
 
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Profile Picture */}

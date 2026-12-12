@@ -7,7 +7,6 @@ import { format, isPast } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  ArrowLeft,
   Calendar,
   CheckCircle,
   Clock,
@@ -17,9 +16,9 @@ import {
   ThumbsUp,
   Lightbulb,
   MessageSquare,
-  Users,
   Info,
 } from "lucide-react";
+import { ParticipantBackLink, ParticipantPageHeader, ParticipantPageState } from "@/components/participants/participant-page";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -73,8 +72,8 @@ export function PeerReviewForm({ assignmentId }: PeerReviewFormProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const startTimeRef = useRef<Date>(new Date());
-  const { data: assignment, isLoading: assignmentLoading } = usePeerReviewAssignment(assignmentId);
-  const { data: rubric, isLoading: rubricLoading } = useRubricForStage(
+  const { data: assignment, isLoading: assignmentLoading, isError: assignmentError, refetch: refetchAssignment } = usePeerReviewAssignment(assignmentId);
+  const { data: rubric, isLoading: rubricLoading, isError: rubricError, refetch: refetchRubric } = useRubricForStage(
     assignment?.cohortId || null,
     assignment?.stageId || null
   );
@@ -172,42 +171,18 @@ export function PeerReviewForm({ assignmentId }: PeerReviewFormProps) {
     }
   };
 
-  if (isLoading) {
+  const backToReviews = <ParticipantBackLink href="/participant/peer-reviews">Back to peer reviews</ParticipantBackLink>;
+
+  if (isLoading || !assignment || isAlreadyCompleted || rubricError) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <div className="space-y-4">
+        {backToReviews}
+        {isLoading ? <ParticipantPageState title="Loading peer review…" loading /> :
+          assignmentError ? <ParticipantPageState title="Could not load the review" retry={refetchAssignment} /> :
+          !assignment ? <ParticipantPageState title="Review assignment not found" /> :
+          isAlreadyCompleted ? <ParticipantPageState icon={CheckCircle} title="Review already submitted" /> :
+          <ParticipantPageState title="Could not load the review rubric" retry={refetchRubric} />}
       </div>
-    );
-  }
-
-  if (!assignment) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center py-12">
-          <AlertCircle className="h-12 w-12 text-destructive mb-4" />
-          <h3 className="text-lg font-medium mb-1">Assignment not found</h3>
-          <Button onClick={() => router.push("/participant/peer-reviews")} className="mt-4">
-            Back to Peer Reviews
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (isAlreadyCompleted) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center py-12">
-          <CheckCircle className="h-12 w-12 text-green-600 mb-4" />
-          <h3 className="text-lg font-medium mb-1">Review Already Submitted</h3>
-          <p className="text-muted-foreground text-center mb-4">
-            You have already submitted your review for this team.
-          </p>
-          <Button onClick={() => router.push("/participant/peer-reviews")}>
-            Back to Peer Reviews
-          </Button>
-        </CardContent>
-      </Card>
     );
   }
 
@@ -217,37 +192,20 @@ export function PeerReviewForm({ assignmentId }: PeerReviewFormProps) {
   return (
     <TooltipProvider>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => router.push("/participant/peer-reviews")}>
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <div>
-              <div className="flex items-center gap-3">
-                <Users className="h-6 w-6 text-primary" />
-                <div>
-                  <h1 className="text-2xl font-bold">
-                    Review: {assignment.reviewedTeam?.name || "Team"}
-                  </h1>
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Calendar className="h-4 w-4" />
-                    <span>Due: {format(deadline, "MMM d, yyyy 'at' h:mm a")}</span>
-                    {isOverdue && (
-                      <Badge variant="destructive">
-                        <Clock className="mr-1 h-3 w-3" />
-                        Overdue
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              </div>
+        {backToReviews}
+        <ParticipantPageHeader
+          title={`Review: ${assignment.reviewedTeam?.name || "Team"}`}
+          action={
+            <div className="rounded-xl border bg-card px-4 py-2 text-center">
+              <div className="text-2xl font-bold tabular-nums text-primary">{calculateOverallScore()}%</div>
+              <div className="text-sm text-muted-foreground">Calculated score</div>
             </div>
-          </div>
-          <div className="text-right">
-            <div className="text-3xl font-bold text-primary">{calculateOverallScore()}%</div>
-            <div className="text-sm text-muted-foreground">Calculated Score</div>
-          </div>
+          }
+        />
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <Calendar aria-hidden className="size-4" />
+          <span>Due <time dateTime={assignment.dueDate}>{format(deadline, "MMM d, yyyy 'at' h:mm a")}</time></span>
+          {isOverdue && <Badge variant="destructive"><Clock aria-hidden className="mr-1 size-3" />Overdue</Badge>}
         </div>
 
         {/* Error Alert */}

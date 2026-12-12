@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalPageHeader } from "@/components/ui/portal-page";
 import { useState, useCallback } from "react";
 import Link from "next/link";
 import { StaffLayout } from "@/components/layouts";
@@ -25,7 +26,6 @@ import {
 import { useBulkImportMentors } from "@/lib/api/hooks/use-mentors";
 import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import {
-  ArrowLeft,
   Upload,
   FileSpreadsheet,
   Download,
@@ -202,19 +202,8 @@ jane.smith@example.com,Jane,Smith,+0987654321,StartupInc,Product Manager,"Experi
     <StaffLayout>
       <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-center gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link href="/staff/mentors">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="staff-page-title">Import Mentors</h1>
-            <p className="text-muted-foreground">
-              Bulk import mentors from a CSV file
-            </p>
-          </div>
-        </div>
+        <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+        <PortalPageHeader title="Import Mentors" description="Bulk import mentors from a CSV file" />
 
         {/* Step 1: Select Cohort */}
         <div className="rounded-lg border bg-card p-6">
