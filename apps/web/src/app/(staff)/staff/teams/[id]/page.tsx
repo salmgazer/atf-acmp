@@ -1,4 +1,5 @@
 "use client";
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { TeamBriefRejectionHistory } from "@/components/briefs/reject-assigned-brief";
 import { TeamUndertakings } from "@/components/teams/team-undertakings";
 import { StaffTeamWorkflow } from "@/components/teams/staff-team-workflow";
@@ -50,7 +51,6 @@ import {
 } from "@/lib/api/hooks/use-teams";
 import { useApprovedBriefs } from "@/lib/api/hooks/use-briefs";
 import {
-  ArrowLeft,
   Users,
   Crown,
   Star,
@@ -217,7 +217,7 @@ function TeamDetailContent({ id }: { id: string }) {
   const [disqualifyReason, setDisqualifyReason] = useState("");
   const [selectedBriefId, setSelectedBriefId] = useState("");
 
-  const { data: team, isLoading, error } = useTeam(id);
+  const { data: team, isLoading, error, refetch } = useTeam(id);
   const { data: sessions } = useTeamSessions(id);
   const { data: briefRejections } = useTeamBriefRejections(id);
   const { data: briefs } = useApprovedBriefs(team?.cohortId || "");
@@ -226,24 +226,12 @@ function TeamDetailContent({ id }: { id: string }) {
   const unassignBriefMutation = useUnassignBrief();
   const disqualifyMutation = useDisqualifyTeam();
 
-  if (isLoading) {
+  if (isLoading || !team) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !team) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Team not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/teams">Back to Teams</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/teams">Back to teams</PortalBackLink>
+          <PortalRecordState record="team" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -292,23 +280,18 @@ function TeamDetailContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/teams">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div>
-              <div className="flex items-center gap-3 mb-1">
+        <PortalBackLink href="/staff/teams">Back to teams</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3 mb-1">
                 <h1 className="staff-page-title">{team.name}</h1>
                 <Badge variant={config.variant}>
                   <StatusIcon className="mr-1 h-3 w-3" />
                   {config.label}
                 </Badge>
               </div>
-              <div className="flex items-center gap-4 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Users className="h-4 w-4" />
                   {team.members.filter(member => member.status === "confirmed").length} confirmed · {team.members.filter(member => member.status === "pending").length} pending
@@ -322,7 +305,7 @@ function TeamDetailContent({ id }: { id: string }) {
             </div>
           </div>
           {!isDisqualified && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {!team.brief && (
                 <StaffOnly permission="manage"><Button onClick={() => setShowAssignBriefDialog(true)}>
                   <FileText className="mr-2 h-4 w-4" />

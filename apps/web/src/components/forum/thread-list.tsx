@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { PortalBackLink, PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   useForumThreads,
@@ -21,8 +21,6 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
-  Loader2,
-  ArrowLeft,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -41,57 +39,35 @@ export function ThreadList({
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
 
-  const { data: category, isLoading: categoryLoading } = useForumCategory(categoryId);
-  const { data, isLoading, error } = useForumThreads(categoryId, {
+  const { data: category, isLoading: categoryLoading, error: categoryError, refetch: refetchCategory } = useForumCategory(categoryId);
+  const { data, isLoading, error, refetch } = useForumThreads(categoryId, {
     page,
     limit: 20,
     search: search || undefined,
     pinnedFirst: true,
   });
 
-  if (categoryLoading || isLoading) {
+  if (categoryLoading || !category) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="text-center py-12 text-muted-foreground">
-        Failed to load threads
+      <div className="space-y-4">
+        <PortalBackLink href={basePath}>Back to categories</PortalBackLink>
+        {categoryLoading ? <PortalPageState title="Loading forum category…" loading /> :
+          categoryError ? <PortalPageState title="Could not load this category" retry={refetchCategory} /> :
+          <PortalPageState title="Forum category not found" />}
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Link
-          href={basePath}
-          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Categories
-        </Link>
-      </div>
-
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">{category?.name}</h1>
-          {category?.description && (
-            <p className="text-sm text-muted-foreground">{category.description}</p>
-          )}
-        </div>
-        {!category?.isLocked && (
-          <Button onClick={onNewThread}>
-            <Plus className="h-4 w-4 mr-2" />
-            New Thread
-          </Button>
+      <PortalBackLink href={basePath}>Back to categories</PortalBackLink>
+      <PortalPageHeader
+        title={category.name}
+        description={category.description || undefined}
+        action={!category.isLocked && onNewThread && (
+          <Button onClick={onNewThread}><Plus aria-hidden /> New Thread</Button>
         )}
-      </div>
+      />
 
       {/* Search */}
       <div className="relative">
@@ -110,19 +86,20 @@ export function ThreadList({
       </div>
 
       {/* Threads */}
-      {data?.data && data.data.length > 0 ? (
+      {isLoading ? <PortalPageState title="Loading threads…" loading /> :
+        error ? <PortalPageState title="Could not load threads" retry={refetch} /> :
+        data?.data.length ? (
         <div className="space-y-2">
           {data.data.map((thread) => (
             <ThreadCard key={thread.id} thread={thread} basePath={basePath} />
           ))}
         </div>
       ) : (
-        <div className="text-center py-12">
-          <MessageCircle className="h-12 w-12 mx-auto text-muted-foreground/50" />
-          <p className="mt-2 text-muted-foreground">
-            {search ? "No threads match your search" : "No threads yet. Be the first to post!"}
-          </p>
-        </div>
+        <PortalPageState
+          icon={MessageCircle}
+          title={search ? "No threads match your search" : "No threads yet"}
+          action={search && <Button variant="outline" onClick={() => { setSearch(""); setPage(1); }}>Clear search</Button>}
+        />
       )}
 
       {/* Pagination */}

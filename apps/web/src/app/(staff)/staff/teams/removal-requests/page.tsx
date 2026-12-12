@@ -1,351 +1,249 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { ArrowRight, Check, CircleCheck, Clock3, Loader2, Search, UserMinus, Users } from "lucide-react";
 import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  useAdminRemovalRequests,
-  useApproveRemovalRequest,
-  useRejectRemovalRequest,
-  type AdminMemberRemovalRequest,
-} from "@/lib/api/hooks/use-teams";
+import { PortalBackLink, PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useAdminRemovalRequests, useApproveRemovalRequest, useRejectRemovalRequest, type AdminMemberRemovalRequest } from "@/lib/api/hooks/use-teams";
 import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
 import { useAuthStore } from "@/lib/stores/auth-store";
-import {
-  ArrowLeft,
-  UserMinus,
-  Loader2,
-  CheckCircle,
-  XCircle,
-  Clock,
-  AlertTriangle,
-} from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { formatUtcDeadline } from "@/lib/utc-deadline";
 
-function RemovalReason({ reason }: { reason?: string }) {
-  return <div className="mt-3 rounded-md border border-border/50 bg-muted/50 p-3">
-    <p className="mb-1 text-sm font-medium text-muted-foreground">Reason for removal</p>
-    <p className="whitespace-pre-wrap break-words text-sm text-foreground">{reason?.trim() || "No reason provided for this earlier request."}</p>
-  </div>;
+type Decision = "approve" | "reject";
+const allCohorts = "all";
+const profileLink = "font-semibold text-foreground underline decoration-border underline-offset-4 hover:text-primary hover:decoration-current focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+function personName(person?: { firstName: string; lastName: string }) {
+  return [person?.firstName, person?.lastName].filter(Boolean).join(" ").trim();
 }
 
-function RemovalRequestCard({
-  request,
-  onApprove,
-  onReject,
-}: {
-  request: AdminMemberRemovalRequest;
-  onApprove: (request: AdminMemberRemovalRequest) => void;
-  onReject: (request: AdminMemberRemovalRequest) => void;
-}) {
+function RemovalReason({ reason }: { reason?: string }) {
   return (
-    <div className="rounded-lg border bg-card p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex-1 min-w-0">
-          {/* Header with Team & Member */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <Link
-              href={`/staff/teams/${request.teamId}`}
-              className="font-semibold text-foreground hover:text-primary hover:underline"
-            >
-              {request.team?.name || "Unknown Team"}
-            </Link>
-            <Badge variant="outline" className="text-xs">
-              <Clock className="mr-1 h-3 w-3" />
-              {formatDistanceToNow(new Date(request.requestedAt), { addSuffix: true })}
-            </Badge>
-          </div>
-
-          {/* Member being removed */}
-          <div className="mt-3 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
-              <UserMinus className="h-5 w-5 text-red-600 dark:text-red-400" />
-            </div>
-            <div>
-              <p className="text-sm font-medium">
-                Remove:{" "}
-                <Link
-                  href={`/staff/participants/${request.participantId}`}
-                  className="text-foreground hover:text-primary hover:underline"
-                >
-                  {request.participant?.firstName} {request.participant?.lastName}
-                </Link>
-              </p>
-              <p className="text-xs text-muted-foreground">{request.participant?.email}</p>
-            </div>
-          </div>
-
-          {/* Requested by */}
-          <div className="mt-3 text-sm text-muted-foreground">
-            <span>Requested by: </span>
-            <Link href={`/staff/participants/${request.requestedBy}`} className="font-medium text-foreground hover:text-primary hover:underline">
-              {request.requester ? `${request.requester.firstName} ${request.requester.lastName}` : "View requester's profile"}
-            </Link>
-            <span className="text-muted-foreground"> (Team Lead)</span>
-          </div>
-
-          {/* Reason */}
-          <RemovalReason reason={request.reason} />
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-col gap-2 flex-shrink-0">
-          <Button
-            size="sm"
-            variant="default"
-            className="bg-emerald-600 hover:bg-emerald-700"
-            onClick={() => onApprove(request)}
-          >
-            <CheckCircle className="mr-1.5 h-4 w-4" />
-            Approve
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => onReject(request)}>
-            <XCircle className="mr-1.5 h-4 w-4" />
-            Reject
-          </Button>
-        </div>
-      </div>
+    <div className="rounded-xl border bg-muted/40 px-4 py-3.5">
+      <p className="text-xs font-semibold text-muted-foreground">Reason for removal</p>
+      <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed">
+        {reason?.trim() || "No reason provided for this earlier request."}
+      </p>
     </div>
   );
 }
 
+function RemovalRequestCard({ request, onReview }: {
+  request: AdminMemberRemovalRequest;
+  onReview: (request: AdminMemberRemovalRequest, action: Decision, trigger: HTMLButtonElement) => void;
+}) {
+  const memberName = personName(request.participant);
+  const teamName = request.team?.name || "View team";
+
+  return (
+    <article aria-labelledby={`removal-${request.id}-team`} className="min-w-0 overflow-hidden rounded-2xl border bg-card shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-3.5 sm:px-5">
+        <h3 id={`removal-${request.id}-team`} className="flex min-w-0 items-center gap-2.5">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+            <Users aria-hidden className="size-4" />
+          </span>
+          <Link href={`/staff/teams/${request.teamId}`} className={`${profileLink} min-w-0 break-words text-sm`}>
+            {teamName}
+          </Link>
+        </h3>
+        <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <Clock3 aria-hidden className="size-3.5" />
+          <time dateTime={request.requestedAt}>{formatUtcDeadline(request.requestedAt)}</time>
+        </div>
+      </header>
+
+      <div className="grid min-w-0 items-start gap-4 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <dl className="min-w-0 space-y-3.5">
+          <div>
+            <dt className="text-xs font-semibold text-muted-foreground">Member requested for removal</dt>
+            <dd className="mt-1 break-words text-sm">
+              <Link href={`/staff/participants/${request.participantId}`} className={profileLink}>
+                {memberName || "View member profile"}
+              </Link>
+              {request.participant?.email && <p className="mt-0.5 break-all text-xs text-muted-foreground">{request.participant.email}</p>}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold text-muted-foreground">Requested by</dt>
+            <dd className="mt-1 break-words text-sm">
+              <Link href={`/staff/participants/${request.requestedBy}`} className={profileLink}>
+                {personName(request.requester) || "View requester profile"}
+              </Link>
+            </dd>
+          </div>
+        </dl>
+        <RemovalReason reason={request.reason} />
+      </div>
+
+      <footer className="flex flex-wrap justify-end gap-2 border-t bg-muted/20 px-4 py-3 sm:px-5">
+        <Button size="sm" variant="outline" onClick={(event) => onReview(request, "reject", event.currentTarget)}>
+          Reject
+        </Button>
+        <Button size="sm" variant="secondary" onClick={(event) => onReview(request, "approve", event.currentTarget)}>
+          <Check aria-hidden /> Approve
+        </Button>
+      </footer>
+    </article>
+  );
+}
+
 function RemovalRequestsContent() {
-  const { user } = useAuthStore();
-  const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
-  const [hasInitialized, setHasInitialized] = useState(false);
-
-  // Dialog state
-  const [showApproveDialog, setShowApproveDialog] = useState(false);
-  const [showRejectDialog, setShowRejectDialog] = useState(false);
-  const [selectedRequest, setSelectedRequest] = useState<AdminMemberRemovalRequest | null>(null);
-  const [notes, setNotes] = useState("");
-
-  // Global cohort from sidebar
+  const userId = useAuthStore((state) => state.user?.id);
   const globalCohortId = useStaffCohortStore((state) => state.globalCohortId);
+  const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [review, setReview] = useState<{ request: AdminMemberRemovalRequest; action: Decision } | null>(null);
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
 
-  const { data: cohortsData } = useCohorts({ limit: 100 });
-  const cohorts = cohortsData?.data || [];
-
-  // Initialize from global cohort
-  useEffect(() => {
-    if (globalCohortId && !hasInitialized) {
-      setSelectedCohortId(null);
-      setHasInitialized(true);
-    }
-  }, [globalCohortId, hasInitialized]);
-
-  const effectiveCohortId = selectedCohortId ?? globalCohortId ?? undefined;
-
-  const { data: requests, isLoading } = useAdminRemovalRequests(effectiveCohortId);
+  const selectedCohort = selectedCohortId ?? globalCohortId ?? allCohorts;
+  const cohorts = useCohorts({ limit: 100 });
+  const requests = useAdminRemovalRequests(selectedCohort === allCohorts ? undefined : selectedCohort);
   const approveMutation = useApproveRemovalRequest();
   const rejectMutation = useRejectRemovalRequest();
+  const busy = approveMutation.isPending || rejectMutation.isPending;
+  const pending = requests.data ?? [];
+  const term = search.trim().toLowerCase();
+  const visibleRequests = term ? pending.filter((request) => [
+    request.team?.name,
+    personName(request.participant),
+    request.participant?.email,
+    personName(request.requester),
+  ].some((value) => value?.toLowerCase().includes(term))) : pending;
 
-  const handleApproveClick = (request: AdminMemberRemovalRequest) => {
-    setSelectedRequest(request);
+  function openReview(request: AdminMemberRemovalRequest, action: Decision, trigger: HTMLButtonElement) {
+    reviewTrigger.current = trigger;
     setNotes("");
-    setShowApproveDialog(true);
-  };
+    setError("");
+    setReview({ request, action });
+  }
 
-  const handleRejectClick = (request: AdminMemberRemovalRequest) => {
-    setSelectedRequest(request);
-    setNotes("");
-    setShowRejectDialog(true);
-  };
+  async function confirmReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!review || !userId || busy) return;
+    const mutation = review.action === "approve" ? approveMutation : rejectMutation;
+    setError("");
+    try {
+      await mutation.mutateAsync({ requestId: review.request.id, resolvedBy: userId, notes: notes.trim() || undefined });
+      reviewTrigger.current = null;
+      setReview(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save the decision. Try again.");
+    }
+  }
 
-  const handleApprove = async () => {
-    if (!selectedRequest || !user) return;
-    await approveMutation.mutateAsync({
-      requestId: selectedRequest.id,
-      resolvedBy: user.id,
-      notes: notes || undefined,
-    });
-    setShowApproveDialog(false);
-    setSelectedRequest(null);
-  };
-
-  const handleReject = async () => {
-    if (!selectedRequest || !user) return;
-    await rejectMutation.mutateAsync({
-      requestId: selectedRequest.id,
-      resolvedBy: user.id,
-      notes: notes || undefined,
-    });
-    setShowRejectDialog(false);
-    setSelectedRequest(null);
-  };
+  const isApproval = review?.action === "approve";
+  const memberName = personName(review?.request.participant) || "the member";
+  const teamName = review?.request.team?.name || "the team";
 
   return (
     <StaffLayout>
-      <div className="mb-4"><Link href="/staff/teams/deadline-requests" className="text-sm text-primary hover:underline">Review deadline extension requests →</Link></div>
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link href="/staff/teams">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="staff-page-title">Member Removal Requests</h1>
-            <p className="text-sm text-muted-foreground">
-              Review and approve removal requests from team leads
-            </p>
-          </div>
+      <div className="mx-auto w-full max-w-6xl space-y-5">
+        <div className="space-y-3">
+          <nav aria-label="Team requests navigation" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <PortalBackLink href="/staff/teams">Back to teams</PortalBackLink>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/staff/teams/deadline-requests">Deadline extensions <ArrowRight aria-hidden /></Link>
+            </Button>
+          </nav>
+          <PortalPageHeader title="Member removal requests" />
         </div>
 
-        {/* Cohort Filter */}
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-muted-foreground">Cohort:</span>
-            <select
-              value={selectedCohortId ?? globalCohortId ?? ""}
-              onChange={(e) => setSelectedCohortId(e.target.value || null)}
-              className="h-9 px-3 text-sm bg-card border border-border rounded-lg focus:outline-none focus:border-zinc-400"
-            >
-              {cohorts.map((cohort) => (
-                <option key={cohort.id} value={cohort.id}>
-                  {cohort.name}
-                </option>
-              ))}
-            </select>
+        <div className="grid items-end gap-4 rounded-2xl border bg-card px-4 py-3.5 sm:grid-cols-[minmax(11rem,1fr)_minmax(0,2fr)] sm:px-5">
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="removal-cohort">Cohort</Label>
+            <Select value={selectedCohort} onValueChange={(value) => { setSelectedCohortId(value); setSearch(""); }}>
+              <SelectTrigger id="removal-cohort" disabled={cohorts.isLoading}>
+                <SelectValue placeholder="Select cohort" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={allCohorts}>All cohorts</SelectItem>
+                {cohorts.data?.data.map((cohort) => <SelectItem key={cohort.id} value={cohort.id}>{cohort.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {cohorts.isError && (
+              <Button variant="link" size="sm" className="h-auto p-0" onClick={() => void cohorts.refetch()}>Retry loading cohorts</Button>
+            )}
           </div>
-          {requests && requests.length > 0 && (
-            <Badge variant="secondary">
-              {requests.length} pending request{requests.length !== 1 ? "s" : ""}
-            </Badge>
-          )}
-        </div>
-
-        {/* Content */}
-        {isLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          </div>
-        ) : !requests || requests.length === 0 ? (
-          <div className="rounded-xl border border-border bg-card p-12 text-center">
-            <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-xl bg-emerald-100 dark:bg-emerald-900/30">
-              <CheckCircle className="h-6 w-6 text-emerald-600" />
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="removal-search">Search requests</Label>
+            <div className="relative">
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input id="removal-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Team, name, or member email" className="pl-9" />
             </div>
-            <h3 className="mt-4 text-lg font-medium text-foreground">No pending requests</h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              All member removal requests have been processed.
-            </p>
           </div>
-        ) : (
-          <div className="space-y-4">
-            {requests.map((request) => (
-              <RemovalRequestCard
-                key={request.id}
-                request={request}
-                onApprove={handleApproveClick}
-                onReject={handleRejectClick}
-              />
-            ))}
+        </div>
+
+        <section aria-labelledby="pending-removal-requests" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="pending-removal-requests" ref={listHeading} tabIndex={-1} className="rounded-sm text-base font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              Pending requests
+            </h2>
+            {requests.isSuccess && (
+              <p aria-live="polite" className="text-xs tabular-nums text-muted-foreground">
+                {term ? `${visibleRequests.length} of ${pending.length}` : pending.length}
+                {" "}{pending.length === 1 ? "request" : "requests"}
+              </p>
+            )}
           </div>
-        )}
+          {requests.isLoading ? (
+            <PortalPageState loading title="Loading removal requests…" />
+          ) : requests.isError ? (
+            <PortalPageState icon={UserMinus} title="Could not load removal requests" retry={() => void requests.refetch()} />
+          ) : !pending.length ? (
+            <PortalPageState icon={CircleCheck} title="No pending requests" />
+          ) : !visibleRequests.length ? (
+            <PortalPageState icon={Search} title="No matching requests" action={<Button variant="outline" size="sm" onClick={() => setSearch("")}>Clear search</Button>} />
+          ) : (
+            <ul className="space-y-3">
+              {visibleRequests.map((request) => <li key={request.id}><RemovalRequestCard request={request} onReview={openReview} /></li>)}
+            </ul>
+          )}
+        </section>
       </div>
 
-      {/* Approve Dialog */}
-      <Dialog open={showApproveDialog} onOpenChange={setShowApproveDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Approve Removal Request</DialogTitle>
+      <Dialog open={!!review} onOpenChange={(open) => { if (!open && !busy) setReview(null); }}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl sm:p-6"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            (reviewTrigger.current?.isConnected ? reviewTrigger.current : listHeading.current)?.focus();
+          }}
+        >
+          <DialogHeader className="text-left">
+            <DialogTitle>{isApproval ? "Approve removal request" : "Reject removal request"}</DialogTitle>
             <DialogDescription>
-              This will remove{" "}
-              <span className="font-medium">
-                {selectedRequest?.participant?.firstName} {selectedRequest?.participant?.lastName}
-              </span>{" "}
-              from{" "}
-              <span className="font-medium">{selectedRequest?.team?.name}</span>. The member will be
-              notified.
+              {isApproval
+                ? `${memberName} will be removed from ${teamName} and notified.`
+                : `${memberName} will remain on ${teamName}.`}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <RemovalReason reason={selectedRequest?.reason} />
-            <div className="p-3 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
-                <p className="text-sm text-amber-800 dark:text-amber-200">
-                  This action cannot be undone. The removed participant will need to find a new team.
-                </p>
-              </div>
+          <form onSubmit={confirmReview} className="min-w-0 space-y-4">
+            <RemovalReason reason={review?.request.reason} />
+            <div className="space-y-1.5">
+              <Label htmlFor="removal-decision-notes">{isApproval ? "Decision notes (optional)" : "Reason for rejection (optional)"}</Label>
+              <Textarea id="removal-decision-notes" rows={3} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} disabled={busy} />
             </div>
-            <div className="space-y-2">
-              <Label>Notes (optional)</Label>
-              <Textarea
-                placeholder="Add any notes about this decision..."
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowApproveDialog(false)}>
-              Cancel
-            </Button>
-            <Button
-              className="bg-emerald-600 hover:bg-emerald-700"
-              onClick={handleApprove}
-              disabled={approveMutation.isPending}
-            >
-              {approveMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Approve Removal
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Reject Dialog */}
-      <Dialog open={showRejectDialog} onOpenChange={setShowRejectDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reject Removal Request</DialogTitle>
-            <DialogDescription>
-              This will reject the request to remove{" "}
-              <span className="font-medium">
-                {selectedRequest?.participant?.firstName} {selectedRequest?.participant?.lastName}
-              </span>{" "}
-              from{" "}
-              <span className="font-medium">{selectedRequest?.team?.name}</span>. The member will
-              remain on the team.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <RemovalReason reason={selectedRequest?.reason} />
-            <div className="space-y-2">
-              <Label>Reason for rejection (recommended)</Label>
-              <Textarea
-                placeholder="Explain why this request is being rejected..."
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowRejectDialog(false)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={handleReject} disabled={rejectMutation.isPending}>
-              {rejectMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Reject Request
-            </Button>
-          </DialogFooter>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>Cancel</Button>
+              <Button type="submit" variant={isApproval ? "destructive" : "default"} disabled={busy || !userId}>
+                {busy && <Loader2 aria-hidden className="motion-safe:animate-spin" />}
+                {busy ? "Saving…" : isApproval ? "Approve removal" : "Reject request"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </StaffLayout>

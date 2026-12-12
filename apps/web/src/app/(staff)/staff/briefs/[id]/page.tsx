@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { TeamBriefReview } from "@/components/submissions/team-brief-review";
 import { BriefContacts } from "@/components/briefs/brief-contacts";
@@ -37,7 +38,6 @@ import {
 } from "@/lib/api/hooks/use-briefs";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import {
-  ArrowLeft,
   Loader2,
   Clock,
   CheckCircle,
@@ -90,7 +90,7 @@ const actorTypeConfig: Record<string, { label: string; icon: typeof User }> = {
 function BriefReviewContent({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuthStore();
-  const { data: brief, isLoading, error } = useBrief(id);
+  const { data: brief, isLoading, error, refetch } = useBrief(id);
   const { data: revisions } = useBriefRevisions(id);
   const startReviewMutation = useStartBriefReview();
   const reviewMutation = useReviewBrief();
@@ -106,24 +106,12 @@ function BriefReviewContent({ id }: { id: string }) {
   const [feedback, setFeedback] = useState("");
   const [restoreComment, setRestoreComment] = useState("");
 
-  if (isLoading) {
+  if (isLoading || !brief) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !brief) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Brief not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/briefs">Back to Briefs</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/briefs">Back to briefs</PortalBackLink>
+          <PortalRecordState record="brief" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -193,16 +181,11 @@ function BriefReviewContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/briefs">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div>
-              <div className="flex items-center gap-3 mb-1">
+        <PortalBackLink href="/staff/briefs">Back to briefs</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3 mb-1">
                 <h1 className="staff-page-title">{brief.title}</h1>
                 <Badge variant={config.variant}>
                   <StatusIcon className="mr-1 h-3 w-3" />
@@ -217,7 +200,7 @@ function BriefReviewContent({ id }: { id: string }) {
           </div>
 
           {canReview && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {brief.status === "submitted" && (
                 <StaffOnly permission="review"><Button
                   variant="outline"

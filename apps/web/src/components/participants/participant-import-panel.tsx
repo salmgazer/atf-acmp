@@ -1,4 +1,5 @@
 "use client";
+import { PortalBackLink, PortalPageHeader } from "@/components/ui/portal-page";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -68,7 +69,12 @@ export function ParticipantImportPanel() {
   const writes = (preview?.counts.new || 0) + (preview?.counts.updated || 0);
   const checkbox = (field: ParticipantImportField) => <label key={field} className="flex items-center gap-2 text-sm"><Checkbox checked={updateFields.includes(field)} disabled={busy} onCheckedChange={checked => { setUpdateFields(current => checked === true ? [...new Set([...current, field])] : current.filter(item => item !== field)); invalidate(); }} />{label(field)}</label>;
   return <div className="w-full space-y-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="staff-page-title">Import participants</h1><p className="text-sm text-muted-foreground">Create eligible learners and safely update existing records from ATF CSV files.</p></div><Button variant="outline" onClick={template}>Download template</Button></div>
+    <PortalBackLink href="/staff/participants">Back to participants</PortalBackLink>
+    <PortalPageHeader
+      title="Import participants"
+      description="Create participants and update existing records from an ATF CSV."
+      action={<Button variant="outline" onClick={template}>Download template</Button>}
+    />
     <div className="rounded-xl border bg-muted p-4 text-sm space-y-1"><p>New participants must have reached halfway. A certificate is optional at admission.</p><p>Existing accounts update learning fields by default. Passwords, onboarding, country, cohort, group and team memberships are preserved. Blank cells leave existing values unchanged.</p></div>
     <div className="grid gap-4 rounded-xl border p-5 lg:grid-cols-3">
       <div className="space-y-2"><Label htmlFor="import-cohort">Cohort</Label><select id="import-cohort" className={`${selectClass} w-full`} value={cohortId} disabled={busy} onChange={event => { setCohortId(event.target.value); setGroup(""); invalidate(); }}><option value="">Select a cohort</option>{data?.data.filter(cohort => cohort.status === "active").map(cohort => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></div>

@@ -1,14 +1,13 @@
 "use client";
 
-import { StaffOnly } from "@/components/auth/staff-only";
-
 import { use } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowLeft, Edit, Loader2, AlertCircle } from "lucide-react";
+import Link from "next/link";
+import { Edit } from "lucide-react";
+import { StaffOnly } from "@/components/auth/staff-only";
 import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { PortalBackLink, PortalPageHeader, PortalRecordState } from "@/components/ui/portal-page";
 import { EvaluationDetail } from "@/components/evaluations";
 import { useEvaluation } from "@/lib/api/hooks/use-evaluations";
 
@@ -18,55 +17,26 @@ interface PageProps {
 
 export default function EvaluationDetailPage({ params }: PageProps) {
   const { id } = use(params);
-  const router = useRouter();
-  const { data: evaluation, isLoading, error } = useEvaluation(id);
+  const { data: evaluation, isLoading, error, refetch } = useEvaluation(id);
 
   return (
     <ProtectedRoute portal="staff">
       <StaffLayout>
-        <div className="space-y-5">
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Button variant="ghost" size="icon" onClick={() => router.push("/staff/evaluations")}>
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-              <div>
-                <h1 className="staff-page-title">
-                  {evaluation?.team?.name || "Evaluation"} Details
-                </h1>
-                {evaluation?.stage && (
-                  <p className="text-muted-foreground">
-                    Stage {evaluation.stage.number}: {evaluation.stage.name}
-                  </p>
-                )}
-              </div>
-            </div>
-            {evaluation && (
-              <StaffOnly permission="review"><Button onClick={() => router.push(`/staff/evaluations/${id}/score`)}>
-                <Edit className="mr-2 h-4 w-4" />
-                Human Score
-              </Button></StaffOnly>
+        <div className="mx-auto max-w-6xl space-y-5">
+          <PortalBackLink href="/staff/evaluations">Back to evaluations</PortalBackLink>
+          <PortalPageHeader
+            title={evaluation?.team?.name || "Evaluation details"}
+            description={evaluation?.stage ? `Stage ${evaluation.stage.number} · ${evaluation.stage.name}` : undefined}
+            action={evaluation && (
+              <StaffOnly permission="review">
+                <Button asChild>
+                  <Link href={`/staff/evaluations/${id}/score`}><Edit aria-hidden /> Human Score</Link>
+                </Button>
+              </StaffOnly>
             )}
-          </div>
-
-          {/* Content */}
-          {isLoading && (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-            </div>
-          )}
-
-          {error && (
-            <Card>
-              <CardContent className="flex flex-col items-center justify-center py-12">
-                <AlertCircle className="h-12 w-12 text-destructive mb-4" />
-                <p className="text-muted-foreground">Failed to load evaluation</p>
-              </CardContent>
-            </Card>
-          )}
-
-          {evaluation && <EvaluationDetail evaluation={evaluation} />}
+          />
+          {evaluation ? <EvaluationDetail evaluation={evaluation} /> :
+            <PortalRecordState record="evaluation" loading={isLoading} error={error} retry={refetch} />}
         </div>
       </StaffLayout>
     </ProtectedRoute>

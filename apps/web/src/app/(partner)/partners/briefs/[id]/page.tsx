@@ -477,14 +477,16 @@ function BriefDetailContent({ id }: { id: string }) {
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="h-6 w-6 motion-safe:animate-spin text-muted-foreground" />
                   </div>
+                ) : !teamsData?.data.length ? (
+                  <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">No teams are assigned to this brief yet.</p>
                 ) : (
                   <div className="space-y-3">
                     {teamsData?.data.map((team) => (
                       <div key={team.id} className="p-4 rounded-lg border bg-muted/30">
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <div className="flex items-center gap-2">
-                              <h3 className="font-semibold break-words">{team.name}</h3>
+                        <div className="min-w-0">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-semibold [overflow-wrap:anywhere]">{team.name}</h3>
                               <Badge variant={team.status === "active" ? "default" : "secondary"} className="text-xs">
                                 {team.status}
                               </Badge>

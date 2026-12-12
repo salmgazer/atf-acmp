@@ -143,3 +143,33 @@ test("unread notifications can be cleared and help search links to the right por
   await expect(page.getByRole("link", { name: "View stages" })).toHaveAttribute("href", "/participant/submissions");
   expect(state.errors).toEqual([]);
 });
+
+test("forum search keeps focus while the results load", async ({ page, context }) => {
+  const state = await setup(page, context);
+  const emptyThreads = { data: [], page: 1, total: 0, totalPages: 1 };
+  await page.route("**/api/forum/categories/cohort-discussion", route =>
+    route.fulfill({ json: { id: "cohort-discussion", name: "Cohort discussion", isLocked: false } }),
+  );
+  let releaseResults!: () => void;
+  const resultsReady = new Promise<void>(resolve => { releaseResults = resolve; });
+  await page.route("**/api/forum/categories/cohort-discussion/threads?*", async route => {
+    if (new URL(route.request().url()).searchParams.has("search")) await resultsReady;
+    await route.fulfill({ json: emptyThreads });
+  });
+
+  await page.goto("/participant/forum/category/cohort-discussion");
+  await expect(page.getByText("No threads yet")).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Search threads" });
+  try {
+    await search.fill("deployment");
+    await expect(page.getByText("Loading threads…")).toBeVisible();
+    await expect(search).toBeFocused();
+  } finally {
+    releaseResults();
+  }
+  await expect(page.getByText("No threads match your search")).toBeVisible();
+  await expect(search).toHaveValue("deployment");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page.getByText("No threads yet")).toBeVisible();
+  expect(state.errors).toEqual([]);
+});

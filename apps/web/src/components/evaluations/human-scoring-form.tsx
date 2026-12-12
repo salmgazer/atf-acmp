@@ -6,7 +6,6 @@ import { useForm, useFieldArray } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  ArrowLeft,
   Bot,
   User,
   Loader2,
@@ -19,6 +18,7 @@ import {
   CheckCircle,
   AlertCircle,
 } from "lucide-react";
+import { PortalBackLink, PortalPageHeader, PortalRecordState } from "@/components/ui/portal-page";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -59,7 +59,7 @@ interface FormValues {
 export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { data: evaluation, isLoading } = useEvaluation(evaluationId);
+  const { data: evaluation, isLoading, error: loadError, refetch } = useEvaluation(evaluationId);
   const { mutateAsync: submitScore, isPending: isSubmitting } = useSubmitHumanScore();
   const [error, setError] = useState<string | null>(null);
 
@@ -143,51 +143,30 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     }
   };
 
-  if (isLoading) {
+  const evaluationHref = `/staff/evaluations/${evaluationId}`;
+  if (isLoading || !evaluation) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <div className="space-y-4">
+        <PortalBackLink href="/staff/evaluations">Back to evaluations</PortalBackLink>
+        <PortalRecordState record="evaluation" loading={isLoading} error={loadError} retry={refetch} />
       </div>
     );
   }
 
-  if (!evaluation) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center py-12">
-          <AlertCircle className="h-12 w-12 text-destructive mb-4" />
-          <h3 className="text-lg font-medium">Evaluation not found</h3>
-          <Button onClick={() => router.push("/staff/evaluations")} className="mt-4">
-            Back to Evaluations
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
   const humanScore = calculateHumanScore();
-  const aiScore = evaluation.aiOverallScore ? Math.round(evaluation.aiOverallScore) : null;
+  const aiScore = evaluation.aiOverallScore != null ? Math.round(evaluation.aiOverallScore) : null;
 
 
   return (
     <TooltipProvider>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => router.push("/staff/evaluations")}>
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <div>
-              <h1 className="staff-page-title">
-                {evaluation.team?.name || "Team"} - Human Scoring
-              </h1>
-              <p className="text-muted-foreground">
-                Stage {evaluation.stage?.number}: {evaluation.stage?.name}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-4">
+        <PortalBackLink href={evaluationHref}>Back to evaluation</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <PortalPageHeader
+            title={`${evaluation.team?.name || "Team"} - Human Scoring`}
+            description={evaluation.stage ? `Stage ${evaluation.stage.number} · ${evaluation.stage.name}` : undefined}
+          />
+          <div className="flex flex-wrap items-center gap-5 rounded-xl border bg-card p-3">
             {/* AI Score */}
             {aiScore !== null && (
               <div className="text-center">
