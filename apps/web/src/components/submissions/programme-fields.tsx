@@ -1,4 +1,5 @@
 "use client";
+import type { ReactNode } from "react";
 import { FormAnswers, ProgrammeField, PROGRAMME_OPTION_LABELS, fieldVisible, wordCount } from "@acmp/shared";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -6,11 +7,17 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 
-export function ProgrammeFields({ fields, answers, onChange, readOnly = false }: { fields: readonly ProgrammeField[]; answers: FormAnswers; onChange?: (value: FormAnswers) => void; readOnly?: boolean }) {
+export function ProgrammeFields({ fields, answers, onChange, readOnly = false, readOnlyActions }: {
+  fields: readonly ProgrammeField[];
+  answers: FormAnswers;
+  onChange?: (value: FormAnswers) => void;
+  readOnly?: boolean;
+  readOnlyActions?: Record<string, ReactNode>;
+}) {
   const change = (name: string, value: unknown) => onChange?.({ ...answers, [name]: value });
   return <div className="space-y-8">{[...new Set(fields.map(field => field.section))].map(section => <section key={section} className="space-y-5 rounded-xl border bg-card p-5"><h2 className="text-lg font-semibold">{section}</h2>{fields.filter(field => field.section === section && fieldVisible(field, answers)).map(field => {
     const value = answers[field.name], id = `programme-${field.name}`, label = `${field.label}${field.optional ? " (optional)" : ""}`;
-    if (readOnly) return <div key={field.name} className="space-y-1"><p className="text-sm font-medium text-muted-foreground">{field.label}</p>{Array.isArray(value) && ["milestones", "indicators"].includes(field.type || "") ? <div className="overflow-x-auto"><table className="w-full text-sm"><tbody>{value.map((row, index) => <tr key={index}>{Object.entries(row).map(([key, cell]) => <td key={key} className="border p-2">{String(cell)}</td>)}</tr>)}</tbody></table></div> : <p className="whitespace-pre-wrap break-words text-sm">{typeof value === "boolean" ? value ? "Yes" : "No" : Array.isArray(value) ? value.join(", ") : PROGRAMME_OPTION_LABELS[String(value)] || String(value ?? "—")}</p>}</div>;
+    if (readOnly) return <div key={field.name} className="space-y-1"><p className="text-sm font-medium text-muted-foreground">{field.label}</p>{Array.isArray(value) && ["milestones", "indicators"].includes(field.type || "") ? <div className="overflow-x-auto"><table className="w-full text-sm"><tbody>{value.map((row, index) => <tr key={index}>{Object.entries(row).map(([key, cell]) => <td key={key} className="border p-2">{String(cell)}</td>)}</tr>)}</tbody></table></div> : <p className="whitespace-pre-wrap break-words text-sm">{typeof value === "boolean" ? value ? "Yes" : "No" : Array.isArray(value) ? value.join(", ") : PROGRAMME_OPTION_LABELS[String(value)] || String(value ?? "—")}</p>}{readOnlyActions?.[field.name]}</div>;
     return <div key={field.name} className="space-y-2"><Label htmlFor={id}>{label}</Label>{field.help && <p className="text-sm text-muted-foreground">{field.help}</p>}
       {field.type === "checkbox" ? <div className="flex items-center gap-2"><Checkbox id={id} checked={value === true} onCheckedChange={checked => change(field.name, checked === true)} /><span className="text-sm">{value === true ? "Confirmed" : "Not confirmed"}</span></div>
       : field.type === "select" ? <select id={id} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm" value={String(value || "")} onChange={event => change(field.name, event.target.value)}><option value="">Select an answer</option>{field.options?.map(option => <option key={option} value={option}>{PROGRAMME_OPTION_LABELS[option] || option}</option>)}</select>

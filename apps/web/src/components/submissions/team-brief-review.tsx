@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 
 type ReviewAction = "approved" | "revision_requested" | "rejected";
 interface TeamBriefReviewDetails {
@@ -49,6 +51,8 @@ export function TeamBriefReview({ briefId, status }: { briefId: string; status: 
   const recordedException = status === "approved" && details.data.history?.find(entry => entry.action === "approved" && entry.suitabilityException);
   const canReview = ["submitted", "in_review"].includes(status);
   const canSubmit = !!feedback.trim() && !review.isPending;
+  const { contactName, contactEmail } = details.data.answers;
+  const canCorrectContact = status !== "draft" && typeof contactName === "string" && !!contactName.trim() && !!suitabilityRevision;
 
   return <section className="space-y-5">
     <div className="rounded-xl border bg-card p-5">
@@ -60,7 +64,11 @@ export function TeamBriefReview({ briefId, status }: { briefId: string; status: 
       <h3 className="font-semibold">Approved with a suitability exception</h3>
       <p className="whitespace-pre-wrap break-words text-sm">{recordedException.feedback}</p>
     </section>}
-    <ProgrammeFields fields={TEAM_BRIEF_FIELDS} answers={details.data.answers} readOnly />
+    <ProgrammeFields fields={TEAM_BRIEF_FIELDS} answers={details.data.answers} readOnly readOnlyActions={{
+      contactEmail: canCorrectContact && <StaffOnly permission="review">
+        <TeamBriefContactEmailEditor key={briefId} briefId={briefId} email={typeof contactEmail === "string" ? contactEmail : ""} revision={suitabilityRevision} />
+      </StaffOnly>,
+    }} />
     <ProgrammeAttachments files={details.data.fileUrls || []} change={() => {}} readOnly />
     {canReview && <StaffOnly permission="review">
       <div className="space-y-4 rounded-xl border bg-card p-5">
@@ -85,4 +93,40 @@ export function TeamBriefReview({ briefId, status }: { briefId: string; status: 
       </div>
     </StaffOnly>}
   </section>;
+}
+
+function TeamBriefContactEmailEditor({ briefId, email, revision }: { briefId: string; email: string; revision: string }) {
+  const client = useQueryClient();
+  const [edit, setEdit] = useState<{ email: string; revision: string } | null>(null);
+  const queryKey = ["admin", "team-brief", briefId];
+  const save = useMutation({
+    mutationFn: (change: NonNullable<typeof edit>) =>
+      api.patch(`/admin/team-workflow/briefs/${briefId}/contact-email`, change),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey });
+      setEdit(null);
+      toast.success("Contact email updated");
+    },
+    onError: () => { void client.invalidateQueries({ queryKey }); },
+  });
+
+  if (!edit) return <Button variant="outline" size="sm" className="mt-2" onClick={() => {
+    save.reset();
+    setEdit({ email, revision });
+  }}>Edit contact email</Button>;
+
+  const address = edit.email.trim().toLowerCase();
+  return <form className="max-w-md space-y-2 pt-2" onSubmit={event => {
+    event.preventDefault();
+    if (address && address !== email && !save.isPending) save.mutate({ ...edit, email: address });
+  }}>
+    <Label htmlFor="staff-brief-contact-email">Corrected contact email</Label>
+    <Input id="staff-brief-contact-email" type="email" required maxLength={254} autoFocus value={edit.email}
+      disabled={save.isPending} onChange={event => setEdit({ ...edit, email: event.target.value })} />
+    {save.isError && <p role="alert" className="text-sm text-destructive">{save.error.message}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="submit" size="sm" disabled={save.isPending || !address || address === email}>Save contact email</Button>
+      <Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={() => setEdit(null)}>Cancel</Button>
+    </div>
+  </form>;
 }

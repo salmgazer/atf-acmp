@@ -9,9 +9,10 @@ import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
 import { Participant, ParticipantPreference, ParticipantStatus } from "@/database/entities/participant.entity";
 import { Team, TeamMember, TeamMemberStatus, TeamRole } from "@/database/entities/team.entity";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
+import { BriefContact } from "@/database/entities/brief-contact.entity";
 import { Organization } from "@/database/entities/organization.entity";
 import { Stage, StageType, Submission, SubmissionHistory } from "@/database/entities/stage.entity";
-import { User } from "@/database/entities/user.entity";
+import { Role, User } from "@/database/entities/user.entity";
 import { TeamWorkflowService } from "@/modules/team-workflow/team-workflow.service";
 import { SubmissionsService } from "@/modules/submissions/submissions.service";
 import { BriefsService } from "@/modules/briefs/briefs.service";
@@ -42,9 +43,13 @@ describe("ATF programme form validation", () => {
     const roles = new RolesGuard(new Reflector());
     const context = (controller: any, handler: string, role: string) => ({ getClass: () => controller, getHandler: () => controller.prototype[handler], switchToHttp: () => ({ getRequest: () => ({ user: { id: randomUUID(), role } }) }) }) as any;
     for (const role of ["organization", "mentor", "viewer", "program_manager"]) expect(() => roles.canActivate(context(TeamWorkflowController, "save", role))).toThrow("Access denied");
-    for (const role of ["participant", "organization", "mentor", "viewer"]) expect(() => roles.canActivate(context(AdminTeamWorkflowController, "review", role))).toThrow("Access denied");
+    for (const role of ["participant", "organization", "mentor", "viewer"]) {
+      expect(() => roles.canActivate(context(AdminTeamWorkflowController, "review", role))).toThrow("Access denied");
+      expect(() => roles.canActivate(context(AdminTeamWorkflowController, "contactEmail", role))).toThrow("Access denied");
+    }
     expect(roles.canActivate(context(AdminTeamWorkflowController, "brief", "viewer"))).toBe(true);
     expect(roles.canActivate(context(AdminTeamWorkflowController, "review", "evaluator"))).toBe(true);
+    expect(roles.canActivate(context(AdminTeamWorkflowController, "contactEmail", "evaluator"))).toBe(true);
     expect(() => roles.canActivate(context(AdminTeamWorkflowController, "resources", "evaluator"))).toThrow("Access denied");
   });
   it("validates conditional fields, word limits, tables, declarations and safe evidence links", () => {
@@ -113,6 +118,36 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await workflow.reviewBrief(own!.id, { action: "approved", feedback: "Evidence and contact checked" }, randomUUID());
     return own!.id;
   }
+  it("corrects both contact records after approval, preserving the review and team assignment", async () => {
+    const briefId = await approveBrief();
+    const staff = await db.getRepository(User).save({ email: `${randomUUID()}@example.test`, role: Role.EVALUATOR });
+    const before = await workflow.briefDetails(briefId);
+    const brief = await db.getRepository(Brief).findOneByOrFail({ id: briefId });
+    const assignedTeam = await db.getRepository(Team).findOneByOrFail({ id: team.id });
+    const email = "corrected@example.test";
+
+    await expect(workflow.updateBriefContactEmail(briefId, {
+      email: members[0].email, revision: before.suitabilityRevision,
+    }, staff.id)).rejects.toThrow("must not be a team member");
+    await workflow.updateBriefContactEmail(briefId, { email, revision: before.suitabilityRevision }, staff.id);
+    await expect(workflow.updateBriefContactEmail(briefId, {
+      email: "stale@example.test", revision: before.suitabilityRevision,
+    }, staff.id)).rejects.toThrow("The brief has changed");
+
+    expect(await workflow.briefDetails(briefId)).toMatchObject({
+      answers: { ...before.answers, contactEmail: email },
+      contactVerifiedByStaff: before.contactVerifiedByStaff,
+      history: before.history,
+    });
+    expect(await db.getRepository(BriefContact).findOneByOrFail({ briefId, isPrimary: true })).toMatchObject({ email });
+    expect(await db.getRepository(Brief).findOneByOrFail({ id: briefId })).toEqual(brief);
+    expect(await db.getRepository(Team).findOneByOrFail({ id: team.id })).toEqual(assignedTeam);
+    expect(await db.getRepository(AuditLog).findOneByOrFail({ entityId: briefId, action: AuditAction.UPDATE })).toMatchObject({
+      actorId: staff.id,
+      before: { contactEmail: before.answers.contactEmail },
+      after: { contactEmail: email },
+    });
+  });
   const proposalAnswers = () => ({ ...completeAnswers(PROPOSAL_FIELDS), aiWriting: "No" });
   const scores = { problem: 4, solution: 4, feasibility: 4, responsible_ai: 4, impact: 4, capacity: 4 };
 
