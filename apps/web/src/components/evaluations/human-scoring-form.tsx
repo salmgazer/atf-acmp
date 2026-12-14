@@ -362,13 +362,19 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                             <div className="flex items-center gap-2 text-sm">
                               <span className="text-muted-foreground">AI:</span>
                               <Progress
+                                aria-label={`AI score for ${field.criterionName}`}
+                                aria-valuetext={`${aiCriterion.score} out of ${aiCriterion.maxScore}`}
                                 value={(aiCriterion.score / aiCriterion.maxScore) * 100}
-                                className="h-2 flex-1 bg-purple-100"
+                                className="h-2 flex-1"
+                                indicatorClassName="bg-violet-600 dark:bg-violet-400"
                               />
                               <span className="text-muted-foreground">You:</span>
                               <Progress
+                                aria-label={`Your score for ${field.criterionName}`}
+                                aria-valuetext={`${currentScore} out of ${maxScore}`}
                                 value={(currentScore / maxScore) * 100}
                                 className="h-2 flex-1"
+                                indicatorClassName="bg-blue-600 dark:bg-blue-400"
                               />
                             </div>
                           )}

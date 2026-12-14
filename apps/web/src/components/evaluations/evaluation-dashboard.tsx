@@ -455,7 +455,7 @@ function EvaluationsTable({
                 <div className="flex items-center gap-2.5 whitespace-nowrap">
                   <span className="w-9 font-bold tabular-nums">{aiScore}%</span>
                   <span aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-muted">
-                    <span className="block h-full rounded-full bg-primary/75 dark:bg-rose-400" style={{ width: `${Math.max(0, Math.min(aiScore, 100))}%` }} />
+                    <span className="block h-full rounded-full bg-violet-600 dark:bg-violet-400" style={{ width: `${Math.max(0, Math.min(aiScore, 100))}%` }} />
                   </span>
                 </div>
               ) : (

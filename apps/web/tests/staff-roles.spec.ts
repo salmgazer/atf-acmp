@@ -84,6 +84,26 @@ test('viewer reads evaluations without scoring, publishing or queue controls', a
   await expect(page.getByRole('menuitem', { name: 'Human Score' })).toHaveCount(0);
 });
 
+test('criterion bars distinguish AI and human scores and expose the original scoring scale', async ({ page, context }) => {
+  await staffSession(page, context, 'evaluator');
+  await page.route('**/api/admin/evaluations/evaluation-one', route => route.fulfill({ json: {
+    ...evaluation,
+    aiScores: [{ ...evaluation.aiScores[0], score: 10 }],
+    humanScores: [{ ...evaluation.aiScores[0], score: 4 }],
+  } }));
+  await page.goto('/staff/evaluations/evaluation-one');
+
+  const aiScore = page.getByRole('progressbar', { name: 'AI score for Quality' });
+  await expect(aiScore).toHaveAttribute('aria-valuenow', '100');
+  await expect(aiScore).toHaveAttribute('aria-valuetext', '10 out of 10');
+  await expect(aiScore.locator('[data-state]')).toHaveClass(/bg-violet-600/);
+
+  const humanScore = page.getByRole('progressbar', { name: 'Human score for Quality' });
+  await expect(humanScore).toHaveAttribute('aria-valuenow', '40');
+  await expect(humanScore).toHaveAttribute('aria-valuetext', '4 out of 10');
+  await expect(humanScore.locator('[data-state]')).toHaveClass(/bg-blue-600/);
+});
+
 test('evaluation jobs only show running for an active attempt', async ({ page, context }) => {
   await staffSession(page, context, 'super_admin');
   const time = '2026-01-01T00:00:00Z';

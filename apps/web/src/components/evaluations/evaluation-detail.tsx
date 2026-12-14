@@ -146,8 +146,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                   </span>
                 </div>
                 <Progress
+                  aria-label={`AI score for ${score.criterionName}`}
+                  aria-valuetext={`${score.score} out of ${score.maxScore}`}
                   value={(score.score / score.maxScore) * 100}
                   className="h-2"
+                  indicatorClassName="bg-violet-600 dark:bg-violet-400"
                 />
                 {score.explanation && (
                   <p className="text-sm text-muted-foreground">{score.explanation}</p>
@@ -178,8 +181,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                   </span>
                 </div>
                 <Progress
+                  aria-label={`Human score for ${score.criterionName}`}
+                  aria-valuetext={`${score.score} out of ${score.maxScore}`}
                   value={(score.score / score.maxScore) * 100}
                   className="h-2"
+                  indicatorClassName="bg-blue-600 dark:bg-blue-400"
                 />
                 {score.comment && (
                   <p className="text-sm text-muted-foreground italic">{score.comment}</p>
