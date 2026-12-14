@@ -24,6 +24,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
   }
   let own = { id: briefId, status: "draft", answers: briefAnswers, fileUrls: [] as any[] }, submission: any = { id: submissionId, teamId, stageId: stages[2].id, stage: stages[2], team, status: options.staff ? "pending_approval" : "draft", content: options.warmup ? { deploymentUrl: "", repositoryUrl: "" } : proposalAnswers, fileUrls: [] };
   const writes: Array<{ path: string; body: any }> = [];
+  let staffBriefAnswers = briefAnswers;
   await context.addCookies([{ name: "auth_token", value: "present", url: "http://localhost:63781" }, { name: "auth_portal", value: portal, url: "http://localhost:63781" }]);
   await page.addInitScript(({ user, portal, cohortId }) => { localStorage.setItem("auth_token", "test-token"); localStorage.setItem("acmp-auth-store", JSON.stringify({ state: { user, token: "test-token", portal, isAuthenticated: true }, version: 0 })); localStorage.setItem("acmp-staff-cohort-store", JSON.stringify({ state: { globalCohortId: cohortId }, version: 0 })); }, { user, portal, cohortId });
   await page.routeWebSocket(/socket\.io/, socket => socket.close()); await page.route("**/*onesignal*", route => route.abort());
@@ -38,8 +39,12 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
       if (method === "POST") { const body = request.postDataJSON(); own = { ...own, answers: body.answers, fileUrls: body.fileUrls, status: body.submit ? "submitted" : "draft" }; }
       data = own;
     } else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}/review`)) data = { id: briefId, status: request.postDataJSON().action };
-    else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}`)) data = {
-      answers: briefAnswers,
+    else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}/contact-email`)) {
+      const { email } = request.postDataJSON();
+      staffBriefAnswers = { ...staffBriefAnswers, contactEmail: email };
+      data = { contactEmail: email };
+    } else if (path.endsWith(`/admin/team-workflow/briefs/${briefId}`)) data = {
+      answers: staffBriefAnswers,
       fileUrls: [],
       minimumConsultations: 3,
       suitabilityRevision: date,
@@ -288,6 +293,21 @@ test("staff reads private brief evidence and records an explained contact verifi
   await approve.click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0]).toMatchObject({ path: `/api/admin/team-workflow/briefs/${briefId}/review`, body: { action: "approved", contactVerified: true } });
+});
+
+test("staff can correct a team brief contact email independently of review", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true });
+  await page.goto(`/staff/briefs/${briefId}`);
+  await page.getByRole("button", { name: "Edit contact email" }).click();
+  const email = page.getByLabel("Corrected contact email");
+  await expect(email).toHaveValue("contact@example.test");
+  await email.fill("corrected@example.test");
+  await page.getByRole("button", { name: "Save contact email" }).click();
+  await expect(page.getByText("corrected@example.test", { exact: true })).toBeVisible();
+  expect(state.writes).toEqual([{
+    path: `/api/admin/team-workflow/briefs/${briefId}/contact-email`,
+    body: { email: "corrected@example.test", revision: date },
+  }]);
 });
 
 test("staff sees recommendations and can approve a suitability exception with a reason", async ({ page, context }) => {

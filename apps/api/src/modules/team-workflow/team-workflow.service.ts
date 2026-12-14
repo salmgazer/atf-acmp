@@ -6,6 +6,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { TEAM_WORKFLOW_STEPS, TEAM_BRIEF_FIELDS, validateProgrammeForm, fieldVisible, normalizeTeamCountry, TeamBriefPreference } from "@acmp/shared";
 import { BriefContact } from "@/database/entities/brief-contact.entity";
+import { AuditAction, AuditLog } from "@/database/entities/audit-log.entity";
 import { CacheService, CACHE_KEYS } from "@/common/cache/cache.service";
 import { Team, TeamMember, TeamMemberStatus, TeamRole, TeamStatus } from "@/database/entities/team.entity";
 import { Brief, BriefFitBand, BriefStatus, calculateBriefScores } from "@/database/entities/brief.entity";
@@ -23,7 +24,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { NotificationRecipientType, NotificationType } from "@/database/entities/notification.entity";
 import { User, Role } from "@/database/entities/user.entity";
 import { Participant } from "@/database/entities/participant.entity";
-import { ReviewTeamBriefDto, SaveTeamBriefDto } from "./team-workflow.dto";
+import { ReviewTeamBriefDto, SaveTeamBriefDto, UpdateTeamBriefContactEmailDto } from "./team-workflow.dto";
 
 function briefSuitabilityWarnings(brief: Brief): string[] {
   const warnings: string[] = [];
@@ -248,6 +249,61 @@ export class TeamWorkflowService {
       suitabilityWarnings: briefSuitabilityWarnings(brief),
       suitabilityRevision: details.updatedAt.toISOString(),
     });
+  }
+
+  @Transactional()
+  async updateBriefContactEmail(briefId: string, dto: UpdateTeamBriefContactEmailDto, actorId: string) {
+    const original = await this.manager.findOneBy(Brief, { id: briefId, source: "team" });
+    if (!original?.submittedByTeamId) throw new NotFoundException("Team brief not found");
+    // Participant submissions and staff reviews lock the team before changing the brief.
+    await this.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [original.submittedByTeamId]);
+    const brief = await this.manager.findOne(Brief, {
+      where: { id: briefId, source: "team", submittedByTeamId: original.submittedByTeamId },
+      lock: { mode: "pessimistic_write" },
+    });
+    if (!brief) throw new NotFoundException("Team brief not found");
+    if (brief.status === BriefStatus.DRAFT) throw new BadRequestException("The team must submit the brief before staff can correct the contact email");
+
+    const details = await this.manager.findOneBy(TeamBriefDetails, { briefId });
+    const contactName = typeof details?.answers.contactName === "string" ? details.answers.contactName.trim() : "";
+    if (!details || !contactName) throw new NotFoundException("No real-world contact has been recorded for this brief");
+    if (details.updatedAt.toISOString() !== dto.revision) {
+      throw new ConflictException("The brief has changed. Reopen the email editor and check the latest details.");
+    }
+
+    const primary = await this.manager.findOneBy(BriefContact, { briefId, isPrimary: true });
+    if (primary && primary.name.trim().toLowerCase() !== contactName.toLowerCase()) {
+      throw new ConflictException("The primary contact differs from the contact named on the brief");
+    }
+    const email = dto.email;
+    const oldEmail = typeof details.answers.contactEmail === "string" ? details.answers.contactEmail : null;
+    if (oldEmail === email && primary?.email === email) return { contactEmail: email };
+
+    const member = await this.manager.findOne(TeamMember, {
+      where: { teamId: original.submittedByTeamId, status: TeamMemberStatus.CONFIRMED, participant: { email } },
+    });
+    if (member) throw new BadRequestException("The real-world contact must not be a team member");
+    const duplicate = await this.manager.findOne(BriefContact, { where: { briefId, email }, withDeleted: true });
+    if (duplicate && duplicate.id !== primary?.id) {
+      throw new ConflictException("This email is already recorded for another contact on this brief");
+    }
+
+    const contact = primary ?? this.manager.create(BriefContact, {
+      briefId,
+      name: contactName,
+      role: typeof details.answers.contactRole === "string" ? details.answers.contactRole : undefined,
+      phone: typeof details.answers.contactPhone === "string" ? details.answers.contactPhone : undefined,
+      isPrimary: true,
+    });
+    contact.email = email;
+    await this.manager.save(BriefContact, contact);
+    await this.manager.update(TeamBriefDetails, details.id, { answers: { ...details.answers, contactEmail: email } });
+    await this.manager.save(AuditLog, this.manager.create(AuditLog, {
+      actorId, action: AuditAction.UPDATE, entityType: "Brief", entityId: briefId, entityName: brief.title,
+      description: "Corrected team brief contact email",
+      before: { contactEmail: oldEmail }, after: { contactEmail: email },
+    }));
+    return { contactEmail: email };
   }
 
   @Transactional()

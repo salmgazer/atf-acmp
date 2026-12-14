@@ -1,10 +1,10 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Request, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Request, UseGuards, UseInterceptors } from "@nestjs/common";
 import { Roles } from "@/common/decorators/roles.decorator";
 import { RolesGuard } from "@/auth/guards/roles.guard";
 import { JwtAuthGuard } from "@/auth/guards/jwt-auth.guard";
 import { Role } from "@/database/entities/user.entity";
 import { TeamWorkflowService } from "./team-workflow.service";
-import { ReviewTeamBriefDto, SaveTeamBriefDto } from "./team-workflow.dto";
+import { ReviewTeamBriefDto, SaveTeamBriefDto, UpdateTeamBriefContactEmailDto } from "./team-workflow.dto";
 import { Audit } from "@/common/decorators/audit.decorator";
 import { AuditInterceptor } from "@/common/interceptors/audit.interceptor";
 import { AuditAction } from "@/database/entities/audit-log.entity";
@@ -34,6 +34,11 @@ export class AdminTeamWorkflowController {
   resources(@Param("id", ParseUUIDPipe) id: string, @Request() req: any) { return this.workflow.recordResourcesIssued(id, req.user.id); }
   @Get("teams/:id") progress(@Param("id", ParseUUIDPipe) id: string) { return this.workflow.progress(id); }
   @Get("briefs/:id") brief(@Param("id", ParseUUIDPipe) id: string) { return this.workflow.briefDetails(id); }
+  @Patch("briefs/:id/contact-email")
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR)
+  contactEmail(@Param("id", ParseUUIDPipe) id: string, @Body() dto: UpdateTeamBriefContactEmailDto, @Request() req: any) {
+    return this.workflow.updateBriefContactEmail(id, dto, req.user.id);
+  }
   @Post("briefs/:id/review") @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR)
   @Audit({ action: AuditAction.STATUS_CHANGE, entityType: "Brief", getEntityId: result => result?.id,
     getDescription: (result, [, body]) => result?.status === "approved" && body?.acknowledgedSuitabilityRevision
