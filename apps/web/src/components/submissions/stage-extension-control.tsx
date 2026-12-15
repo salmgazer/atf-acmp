@@ -56,7 +56,7 @@ export function StageExtensionControl({ stageId, stageName, enabled = true }: { 
     <Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value); }}><DialogContent><DialogHeader><DialogTitle>Request deadline extension</DialogTitle><DialogDescription>{stageName}. Current deadline: {formatUtcDeadline(stage?.deadline)}. ATF may approve a different number of days or decline.</DialogDescription></DialogHeader>
       <form onSubmit={send} className="space-y-4"><div className="space-y-2"><Label htmlFor={`extension-days-${stageId}`}>Extra days needed</Label><Input id={`extension-days-${stageId}`} type="number" min={1} max={3650} step={1} required value={days} onChange={event => setDays(event.target.value)} /></div>
         <div className="space-y-2"><Label htmlFor={`extension-reason-${stageId}`}>Reason (required)</Label><Textarea id={`extension-reason-${stageId}`} rows={4} maxLength={2000} required value={reason} onChange={event => setReason(event.target.value)} placeholder="Explain why your team needs more time" /></div>
-        {stage?.deadline && valid && <p className="text-sm">Requested deadline: {formatUtcDeadline(new Date(Date.parse(stage.deadline) + count * 86400000))}</p>}
+        {stage?.deadline && valid && <p className="text-sm">Requested deadline: {formatUtcDeadline(new Date(Math.max(Date.parse(stage.deadline), Date.now()) + count * 86400000))}</p>}
         <DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={!valid || mutation.isPending}>{mutation.isPending ? "Sending…" : "Send extension request"}</Button></DialogFooter>
       </form></DialogContent></Dialog>
   </div>;

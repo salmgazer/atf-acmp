@@ -50,7 +50,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(db.query(`UPDATE cohorts SET groups='["A"]' WHERE id=$1`, [cohort])).rejects.toThrow('cannot be removed');
     const [clock] = await db.query(`INSERT INTO team_stage_timings(team_id,stage_id,context_brief_id,started_at,due_at,allowance_days) VALUES($1,$2,$3,now(),now()+interval '7 days',7) RETURNING *`, [team, ids[2], brief]);
     db.migrations = all; await db.runMigrations();
-    expect((await db.query('SELECT * FROM team_stage_timings WHERE id=$1', [clock.id]))[0]).toEqual(clock);
+    expect((await db.query('SELECT * FROM team_stage_timings WHERE id=$1', [clock.id]))[0]).toEqual({ ...clock, correction_due_at: null });
     expect((await db.query('SELECT learning_completed_at FROM participants WHERE id=$1', [person]))[0].learning_completed_at).toBeInstanceOf(Date);
     expect((await db.query('SELECT learning_completed_at FROM participants WHERE id=$1', [other]))[0].learning_completed_at).toBeNull();
     await db.query('INSERT INTO team_stage_timings(team_id,stage_id,context_brief_id) VALUES($1,$2,$3)', [team, ids[2], randomUUID()]);

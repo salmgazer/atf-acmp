@@ -60,9 +60,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const evaluateAt = warmupReadyAt && warmupPassedAt ? later(warmupReadyAt, warmupPassedAt) : null;
     const schedule = (learningEligible: boolean) => {
       const learningAndProposalReadyAt = warmupReadyAt && learningEligible ? later(warmupReadyAt, learningReadyAt) : null;
-      const proposalCompletedAt = proposalStage.requirements?.proposalAiAutoApproval
-        ? learningAndProposalReadyAt && approvedAt && later(learningAndProposalReadyAt, approvedAt)
-        : proposal?.status === SubmissionStatus.REJECTED ? null : learningAndProposalReadyAt;
+      const proposalCompletedAt = learningAndProposalReadyAt && approvedAt && later(learningAndProposalReadyAt, approvedAt);
       const times: Record<string, Date | null | undefined> = {
         team: current.createdAt,
         problem: problemChosen ? later(current.problemChosenAt, current.registeredAt, current.createdAt) : null,
@@ -119,6 +117,12 @@ export async function applyTeamStageTiming(manager: EntityManager, stage: Stage,
     stage.teamTiming = timing;
     stage.startDate = timing.startedAt ? new Date(timing.startedAt) : null;
     if (timing.dueAt) stage.deadline = new Date(timing.dueAt);
+  }
+  if (!timing) {
+    const corrections = await manager.find(TeamStageTiming, { where: { teamId: team.id, stageId: stage.id } });
+    const context = ["proposal", "warmup", "evaluation", "build"].includes(stage.workflowKey || "") ? team.briefId : null;
+    const correction = corrections.find(x => x.contextBriefId === context)?.correctionDueAt;
+    if (correction && correction > stage.deadline) stage.deadline = correction;
   }
   return stage;
 }

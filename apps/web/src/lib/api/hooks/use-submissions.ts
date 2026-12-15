@@ -14,6 +14,7 @@ export interface FileUrl {
 }
 
 export interface Submission {
+  evaluationStatus?: "processing";
   id: string;
   teamId: string;
   stageId: string;
@@ -57,6 +58,7 @@ export interface Submission {
 }
 
 export interface SaveDraftInput {
+  expectedVersion?: number;
   stageId: string;
   content?: Record<string, any>;
   fileUrls?: FileUrl[];
@@ -64,6 +66,7 @@ export interface SaveDraftInput {
 }
 
 export interface SubmitInput {
+  expectedVersion?: number;
   stageId: string;
   content?: Record<string, any>;
   fileUrls?: FileUrl[];
@@ -90,7 +93,7 @@ export function useMySubmissions() {
 // Get my submission for a specific stage
 export function useMySubmissionForStage(stageId: string, poll = false) {
   return useQuery({
-    refetchInterval: query => poll && ["submitted", "late"].includes(query.state.data?.status || "") ? 5000 : false,
+    refetchInterval: poll ? 5000 : false,
     queryKey: submissionKeys.myStage(stageId),
     queryFn: async () => {
       const submission = await api.get<Submission | null | "">(`/submissions/my/stage/${stageId}`);

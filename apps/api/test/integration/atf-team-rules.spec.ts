@@ -548,7 +548,8 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const problem = await brief(); await teams.assignBrief(team.id, problem.id); await certify(members);
     const extra = await person(); const invitation = await db.getRepository(TeamInvitation).save({ teamId: team.id, participantId: extra.id, invitedBy: lead.id });
     await db.getRepository(Stage).update(cohort.teamJoiningStageId!, { deadline: new Date(Date.now() - 1000) });
-    for (const operation of [() => teams.addMember(team.id, { participantId: extra.id }), () => teams.joinByInviteCode(team.inviteCode, extra.id), () => teams.acceptInvitation(invitation.id), () => teams.registerTeam(team.id, "Ghana")]) await expect(operation()).rejects.toThrow("deadline");
+    for (const operation of [() => teams.addMember(team.id, { participantId: extra.id }), () => teams.joinByInviteCode(team.inviteCode, extra.id), () => teams.acceptInvitation(invitation.id)]) await expect(operation()).rejects.toThrow("deadline");
+    await expect(teams.registerTeam(team.id, "Ghana")).resolves.toMatchObject({ registeredAt: expect.any(Date) });
     await expect(teams.startChallenge(team.id)).resolves.toMatchObject({ status: TeamStatus.ACTIVE });
   });
 

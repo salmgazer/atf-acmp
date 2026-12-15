@@ -9,7 +9,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
   const portal = options.staff ? "staff" : "participant";
   const user = { id: participantId, role: options.staff ? options.viewer ? "viewer" : "program_manager" : "participant", firstName: "Synthetic", lastName: "Lead", email: "synthetic@example.test", participantId: "SYNTHETIC-ID", participant: { id: participantId, cohortId }, cohortId, status: "assigned", onboardingComplete: true, mustChangePassword: false, country: "Ghana", skills: [], interests: [] };
   const team = { id: teamId, name: "Synthetic team", cohortId, briefId: options.choosing ? null : briefId, briefPreference: options.own ? "own" : "partner", githubRepoUrl: "https://github.com/example/project" };
-  const stages = ["team", "problem", "proposal", "warmup", "evaluation", "build"].map((key, index) => ({ id: `workflow-stage-${key}`, cohortId, workflowKey: key, number: index + 1, name: ["Form a team", "Choose a problem", "Submit a proposal", "Team warmup", "Pass evaluation", "Build and submit"][index], deadline: date, type: "mixed", requirements: key === "warmup" && !options.missingExercise ? { exerciseUrl: "https://atf.example.test/warmup" } : {}, isActive: true, isOpen: true, allowLateSubmissions: false, stats: { total: 0 } }));
+  const stages: any[] = ["team", "problem", "proposal", "warmup", "evaluation", "build"].map((key, index) => ({ id: `workflow-stage-${key}`, cohortId, workflowKey: key, number: index + 1, name: ["Form a team", "Choose a problem", "Submit a proposal", "Team warmup", "Pass evaluation", "Build and submit"][index], deadline: date, type: "mixed", requirements: key === "warmup" && !options.missingExercise ? { exerciseUrl: "https://atf.example.test/warmup" } : {}, isActive: true, isOpen: true, allowLateSubmissions: false, stats: { total: 0 } }));
   const completedCount = options.noTeam ? 0 : options.passed ? 5 : options.warmup ? 3 : options.choosing ? 1 : 2;
   const progress: any = { mentorAccess: { unlocked: !!options.passed, reason: "Submit and obtain ATF approval for your proposal before accessing mentors." }, team: options.noTeam ? null : { ...team, briefTitle: options.choosing ? undefined : "Community clinic problem" }, canEdit: true, canSubmitOwnBrief: true, learningComplete: true, ownBrief: options.own ? { id: briefId, status: "draft" } : null, proposal: { id: submissionId, status: options.passed ? "approved" : "draft" }, steps: stages.map((stage, index) => ({ key: stage.workflowKey, number: stage.number, name: stage.name, stageId: stage.id, deadline: date, completed: index < completedCount, status: index < completedCount ? "completed" : index === completedCount ? "available" : "locked" })) };
   const cohort: any = { id: cohortId, name: "Synthetic cohort", status: "active", stageTimingMode: options.rolling ? "rolling" : "fixed", formationOpen: !options.formationClosed, deadlines: {}, countries: ["Ghana"] };
@@ -55,8 +55,8 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
       if (path.endsWith("/evaluate")) submission = { ...submission, status: "evaluated", evaluatedAt: "2026-11-18T12:00:00Z", feedback: { proposalScores: request.postDataJSON().criterionScores } };
       else if (path.endsWith("/approve")) submission = { ...submission, status: "approved" };
       data = submission;
-    } else if (path.includes(`/submissions/my/stage/`)) data = path.endsWith("build") ? null : submission;
-    else if (path.endsWith("/submissions/draft") || path.endsWith("/submissions/submit")) { const body = request.postDataJSON(); data = submission = { ...submission, ...body, status: path.endsWith("/submit") ? options.warmup ? "submitted" : "pending_approval" : "draft" }; }
+    } else if (path.includes(`/submissions/my/stage/`)) data = path.endsWith("build") && submission.stageId !== "workflow-stage-build" ? null : submission;
+    else if (path.endsWith("/submissions/draft") || path.endsWith("/submissions/submit")) { const body = request.postDataJSON(); data = submission = { ...submission, ...body, status: path.endsWith("/submit") ? options.warmup ? "submitted" : "pending_approval" : "draft", ...(options.warmup ? { feedback: null } : {}) }; }
     else if (path.endsWith("/submissions/upload-video")) data = { url: "https://storage.example.test/demo.mp4" };
     else if (path.endsWith("/submissions/upload-document")) data = { name: "Slides.pptx", url: "https://storage.example.test/slides.pptx", type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", size: 100 };
     else if (path.includes("/admin/stages/") && method === "PATCH") data = { ...stages.find(stage => path.endsWith(stage.id)), ...request.postDataJSON() };
@@ -71,7 +71,7 @@ async function setup(page: Page, context: BrowserContext, options: { staff?: boo
     else if (path.endsWith("/unread-count")) data = { count: 0 };
     await route.fulfill({ json: data });
   });
-  return { writes, progress, stages, cohort };
+  return { writes, progress, stages, cohort, setSubmission: (changes: Record<string, unknown>) => { submission = { ...submission, ...changes }; } };
 }
 
 test("six steps use completion events, with no evaluation-stage participant submission", async ({ page, context }) => {
@@ -623,4 +623,177 @@ test("participants can jump to the current submission stage on mobile", async ({
   await expect(warmup).toHaveAttribute("data-state", "locked");
   await expect(warmup.getByRole("link")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+
+const warmupLinks = { deploymentUrl: "https://old-app.example.test/", repositoryUrl: "https://github.com/example/old-app", testAccountShared: true, briefId };
+async function savedWarmup(page: Page, context: BrowserContext, status = "submitted") {
+  const state = await setup(page, context, { warmup: true, rolling: true });
+  state.setSubmission({ stageId: state.stages[3].id, stage: state.stages[3], status, content: warmupLinks, feedback: status === "evaluated" ? { warmup: { passed: true, summary: "Previous review" } } : null });
+  return state;
+}
+for (const status of ["submitted", "pending_approval", "evaluated"]) {
+  test(`the lead can revise and resubmit a ${status} warmup before the deadline`, async ({ page, context }) => {
+    const state = await savedWarmup(page, context, status);
+    await page.goto("/participant/submissions/workflow-stage-warmup");
+    await expect(page.getByLabel("Public deployment URL")).toHaveValue(warmupLinks.deploymentUrl);
+    await page.getByRole("button", { name: "Edit warmup submission", exact: true }).click();
+    await page.getByLabel("Public deployment URL").fill("https://corrected.example.test/");
+    await page.getByLabel("Warmup source repository").fill("https://github.com/example/corrected");
+    await page.getByRole("button", { name: "Resubmit warmup for evaluation", exact: true }).click();
+    expect(state.writes.at(-1)).toMatchObject({ path: "/api/submissions/submit", body: { stageId: "workflow-stage-warmup", content: { deploymentUrl: "https://corrected.example.test/", repositoryUrl: "https://github.com/example/corrected", testAccountShared: true } } });
+    await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Edit warmup submission", exact: true })).toBeVisible();
+    await expect(page.getByText("Previous review", { exact: true })).toHaveCount(0);
+  });
+}
+test("an extended deadline reopens editing of an already-submitted warmup", async ({ page, context }) => {
+  const state = await savedWarmup(page, context);
+  const stage = state.stages[3];
+  stage.deadline = new Date(Date.now() - 3600000).toISOString();
+  stage.teamTiming.dueAt = stage.deadline;
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Edit warmup submission", exact: true })).toHaveCount(0);
+  stage.deadline = new Date(Date.now() + 86400000).toISOString();
+  stage.teamTiming.dueAt = stage.deadline;
+  await page.reload();
+  await page.getByRole("button", { name: "Edit warmup submission", exact: true }).click();
+  await expect(page.getByLabel("Public deployment URL")).toBeEnabled();
+  await expect(page.getByLabel("Warmup source repository")).toBeEnabled();
+});
+test("members without edit permission cannot revise a submitted warmup", async ({ page, context }) => {
+  const state = await savedWarmup(page, context);
+  state.progress.canEdit = false;
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Edit warmup submission", exact: true })).toHaveCount(0);
+});
+test("warmup polling preserves edits and failed resubmission retains the new links", async ({ page, context }) => {
+  await page.clock.install();
+  const state = await savedWarmup(page, context);
+  await page.route("**/api/submissions/submit", route => route.fulfill({ status: 503, json: { message: "Please retry this submission" } }));
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await page.getByRole("button", { name: "Edit warmup submission", exact: true }).click();
+  await page.getByLabel("Public deployment URL").fill("https://corrected.example.test/");
+  state.setSubmission({ version: 2 });
+  await page.clock.fastForward(6000);
+  await expect(page.getByLabel("Public deployment URL")).toHaveValue("https://corrected.example.test/");
+  await page.getByRole("button", { name: "Resubmit warmup for evaluation", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Please retry this submission" })).toBeVisible();
+  await expect(page.getByLabel("Public deployment URL")).toHaveValue("https://corrected.example.test/");
+  await page.getByRole("button", { name: "Cancel changes", exact: true }).click();
+  await expect(page.getByLabel("Public deployment URL")).toHaveValue(warmupLinks.deploymentUrl);
+});
+test("saving a warmup revision returns it to draft and removes the old pass result", async ({ page, context }) => {
+  await savedWarmup(page, context, "evaluated");
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await page.getByRole("button", { name: "Edit warmup submission", exact: true }).click();
+  await page.getByLabel("Public deployment URL").fill("https://corrected.example.test/");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: /^Draft$/ })).toBeVisible();
+  await expect(page.getByLabel("Public deployment URL")).toBeEnabled();
+  await expect(page.getByText("Previous review", { exact: true })).toHaveCount(0);
+});
+test("the warmup revision form locks when its deadline expires during editing", async ({ page, context }) => {
+  await page.clock.install();
+  const state = await savedWarmup(page, context);
+  state.stages[3].deadline = new Date(Date.now() + 60_000).toISOString();
+  state.stages[3].teamTiming.dueAt = state.stages[3].deadline;
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await page.getByRole("button", { name: "Edit warmup submission", exact: true }).click();
+  await expect(page.getByLabel("Public deployment URL")).toBeEnabled();
+  await page.clock.fastForward(120_000);
+  await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Resubmit warmup for evaluation", exact: true })).toHaveCount(0);
+});
+
+
+test("AI pickup locks a warmup being edited and preserves unsaved links", async ({ page, context }) => {
+  await page.clock.install();
+  const state = await savedWarmup(page, context);
+  state.setSubmission({ version: 4 });
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await page.getByRole("button", { name: "Edit warmup submission", exact: true }).click();
+  await page.getByLabel("Public deployment URL").fill("https://unsaved.example.test/");
+  state.setSubmission({ evaluationStatus: "processing" });
+  await page.clock.fastForward(6000);
+  await expect(page.getByText("AI evaluation is in progress.", { exact: false })).toBeVisible();
+  await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
+  await expect(page.getByLabel("Public deployment URL")).toHaveValue("https://unsaved.example.test/");
+  expect(state.writes).toHaveLength(0);
+  state.setSubmission({ evaluationStatus: undefined });
+  await page.clock.fastForward(6000);
+  await expect(page.getByLabel("Public deployment URL")).toBeEnabled();
+});
+
+for (const status of ["pending_approval", "approved"] as const) test(`a ${status} proposal can be revised before its deadline`, async ({ page, context }) => {
+  const state = await setup(page, context);
+  state.setSubmission({ status, version: 7 });
+  state.progress.proposal.status = status;
+  await page.goto("/participant/submissions/workflow-stage-proposal");
+  await expect(page.getByRole("button", { name: "Edit proposal", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit proposal", exact: true }).click();
+  await page.getByLabel("Project name", { exact: true }).fill("A revised proposal");
+  await expect(page.getByRole("button", { name: "Save draft", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Resubmit proposal", exact: true }).click();
+  await expect(page.getByText("Saved successfully.", { exact: true })).toBeVisible();
+  expect(state.writes.at(-1)?.body).toMatchObject({ expectedVersion: 7, content: { projectName: "A revised proposal" } });
+});
+
+test("proposal polling preserves the draft and its pinned version on a conflict", async ({ page, context }) => {
+  await page.clock.install();
+  const state = await setup(page, context);
+  state.setSubmission({ version: 3 });
+  await page.route("**/api/submissions/draft", route => route.fulfill({ status: 409, json: { message: "A teammate saved a newer version. Reload and review it." } }));
+  await page.goto("/participant/submissions/workflow-stage-proposal");
+  await page.getByLabel("Project name", { exact: true }).fill("My unsaved changes");
+  state.setSubmission({ version: 4, content: { ...proposalAnswers, projectName: "Teammate title" } });
+  await page.clock.fastForward(6000);
+  await expect(page.getByLabel("Project name", { exact: true })).toHaveValue("My unsaved changes");
+  const request = page.waitForRequest(request => request.url().endsWith("/submissions/draft") && request.method() === "POST");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  expect((await request).postDataJSON().expectedVersion).toBe(3);
+  await expect(page.getByRole("alert").filter({ hasText: "A teammate saved a newer version" })).toBeVisible();
+  await expect(page.getByLabel("Project name", { exact: true })).toHaveValue("My unsaved changes");
+});
+
+test("a final MVP can replace its materials before the deadline", async ({ page, context }) => {
+  const state = await setup(page, context, { passed: true });
+  state.setSubmission({ stageId: "workflow-stage-build", stage: state.stages[5], status: "submitted", version: 2,
+    videoUrl: "https://storage.example.test/old-demo.mp4", content: { briefId, acceptApacheLicense: true },
+    fileUrls: [{ name: "Slides.pptx", url: "https://storage.example.test/slides.pptx", type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", size: 100 }] });
+  await page.goto("/participant/submissions/workflow-stage-build");
+  await page.getByRole("button", { name: "Edit MVP submission", exact: true }).click();
+  await page.getByLabel("MP4 demo video", { exact: false }).setInputFiles({ name: "Revised.mp4", mimeType: "video/mp4", buffer: Buffer.from("synthetic replacement") });
+  await page.getByRole("button", { name: "Resubmit MVP", exact: true }).click();
+  await expect(page.getByText("Saved successfully.", { exact: true })).toBeVisible();
+  expect(state.writes.at(-1)?.body).toMatchObject({ expectedVersion: 2, videoUrl: "https://storage.example.test/demo.mp4" });
+});
+
+
+test("a granted warmup correction window opens without reloading the form", async ({ page, context }) => {
+  await page.clock.install();
+  const state = await savedWarmup(page, context);
+  state.stages[3].deadline = new Date(Date.now() - 86400000).toISOString();
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
+  state.setSubmission({ status: "rejected", rejectionReason: "Please correct the demo link" });
+  state.stages[3].deadline = new Date(Date.now() + 3 * 86400000).toISOString();
+  await page.clock.fastForward(31000);
+  await expect(page.getByLabel("Public deployment URL")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Submit warmup for evaluation", exact: true })).toBeVisible();
+});
+
+
+test("a returned MVP shows the requested corrections and opens its materials for editing", async ({ page, context }) => {
+  const state = await setup(page, context, { passed: true });
+  state.setSubmission({ stageId: "workflow-stage-build", stage: state.stages[5], status: "rejected", version: 3,
+    rejectionReason: "Replace the slides with evidence from user testing.", content: { briefId, acceptApacheLicense: true }, fileUrls: [] });
+  state.progress.steps[5].status = "changes_requested";
+  await page.goto("/participant/submissions/workflow-stage-build");
+  await expect(page.getByRole("heading", { name: "Changes requested", exact: true })).toBeVisible();
+  await expect(page.getByText("Replace the slides with evidence from user testing.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit MVP", exact: true })).toBeEnabled();
+  await expect(page.getByLabel("MP4 demo video", { exact: false })).toBeEnabled();
 });

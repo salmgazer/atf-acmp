@@ -1,6 +1,7 @@
 import { Interval } from "@nestjs/schedule";
 import { randomUUID } from "crypto";
 import { Transactional } from "@/common/decorators/transactional.decorator";
+import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
 import { Stage } from "@/database/entities/stage.entity";
 import { scoreAgainstRubric, DEFAULT_EVALUATION_CRITERIA } from "@/common/services/rubric-scoring";
 import {
@@ -10,7 +11,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, In, Not, IsNull, EntityManager } from "typeorm";
+import { Repository, In, Not, IsNull, EntityManager, MoreThan } from "typeorm";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
 import { PROPOSAL_REVIEW_RUBRIC_VERSION } from "@acmp/shared";
 import { latestProposalEvaluationJob, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
@@ -43,6 +44,10 @@ import { OneSignalService } from "@/modules/notifications/onesignal.service";
 @Injectable()
 export class EvaluationsService {
   private readonly logger = new Logger(EvaluationsService.name);
+  private pendingCursor: string | null = null;
+  private proposalCursor: string | null = null;
+  private recovering = false;
+  private backfilling = false;
 
   constructor(
     @InjectRepository(Evaluation)
@@ -118,7 +123,7 @@ export class EvaluationsService {
       const team = await manager.findOneBy(Team, { id: teamId });
       const stage = await manager.findOneBy(Stage, { id: stageId });
       const submission = await manager.findOneBy(Submission, { teamId, stageId });
-      if (team && stage && submission) return this.recordProposalJob(manager, stage, team, submission);
+      if (team && stage && submission && await manager.existsBy(Cohort, { id: team.cohortId, status: In([CohortStatus.ACTIVE, CohortStatus.EVALUATION]) })) return this.recordProposalJob(manager, stage, team, submission);
     });
     if (job) await this.dispatchPendingJob(job.id).catch(() => this.logger.warn(`Proposal job ${job.id} will be dispatched by queue reconciliation`));
     return job;
@@ -179,10 +184,45 @@ export class EvaluationsService {
 
   @Interval(30000)
   async reconcilePendingJobs(): Promise<void> {
+    if (this.recovering) return;
+    this.recovering = true;
     try {
-      const records = await this.evaluationJobRepo.find({ where: { status: EvaluationJobStatus.PENDING }, take: 100 });
+      const records = await this.evaluationJobRepo.find({ where: { status: EvaluationJobStatus.PENDING, ...(this.pendingCursor ? { id: MoreThan(this.pendingCursor) } : {}) }, order: { id: "ASC" }, take: 100 });
       for (const record of records) if (!await this.evaluationQueue.getJob(record.bullJobId || record.id)) await this.enqueue(record);
+      this.pendingCursor = records.length === 100 ? records.at(-1)!.id : null;
     } catch (error) { this.logger.error("Queue reconciliation failed: " + (error as Error).message); }
+    finally { this.recovering = false; }
+  }
+
+  async backfillStageProposals(stageId: string): Promise<void> {
+    let cursor: string | null = null;
+    do {
+      const records: Submission[] = await this.submissionRepo.find({ where: { stageId, status: In(PROPOSAL_REVIEW_STATUSES), ...(cursor ? { id: MoreThan(cursor) } : {}) }, order: { id: "ASC" }, take: 100 });
+      for (const record of records) await this.queueExistingProposal(record.teamId, stageId);
+      cursor = records.length === 100 ? records.at(-1)!.id : null;
+    } while (cursor);
+  }
+
+  @Interval(60000)
+  async reconcileUnqueuedProposals(): Promise<void> {
+    if (this.backfilling) return;
+    this.backfilling = true;
+    try {
+      const records = await this.submissionRepo.createQueryBuilder("submission").innerJoinAndSelect("submission.stage", "stage")
+        .innerJoinAndSelect("submission.team", "team").innerJoin("team.cohort", "cohort")
+        .where("stage.workflowKey='proposal' AND stage.isActive=true AND stage.requiresAiEvaluation=true")
+        .andWhere("cohort.status IN (:...ongoing)", { ongoing: ["active", "evaluation"] })
+        .andWhere("submission.status IN (:...statuses) AND submission.approvedAt IS NULL", { statuses: PROPOSAL_REVIEW_STATUSES })
+        .andWhere(this.proposalCursor ? "submission.id > :cursor" : "1=1", { cursor: this.proposalCursor }).orderBy("submission.id", "ASC").take(100).getMany();
+      for (const submission of records) {
+        const context = proposalEvaluationContext(submission.stage!, submission.team!, submission);
+        if (!context) continue;
+        const job = await latestProposalEvaluationJob(this.evaluationJobRepo.manager, submission.teamId, submission.stageId, context);
+        if (!job || (job.status === EvaluationJobStatus.COMPLETED && submission.stage?.requirements?.proposalAiAutoApproval && submission.feedback?.proposalDecisionSource !== "ai")) await this.queueExistingProposal(submission.teamId, submission.stageId);
+      }
+      this.proposalCursor = records.length === 100 ? records.at(-1)!.id : null;
+    } catch (error) { this.logger.error("Proposal review backfill failed: " + (error as Error).message); }
+    finally { this.backfilling = false; }
   }
 
   async retryFailedJob(jobId: string): Promise<EvaluationJob> {

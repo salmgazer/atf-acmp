@@ -5,6 +5,8 @@ import {
   GoogleGenerativeAI,
   GenerativeModel,
   GenerationConfig,
+  ObjectSchema,
+  SchemaType,
 } from "@google/generative-ai";
 import { AI_EVALUATION_CONFIG } from "./evaluation.constants";
 import { AIScoreResult, EvaluationMetrics } from "@/database/entities/evaluation.entity";
@@ -99,6 +101,31 @@ export class GeminiService implements OnModuleInit {
     };
   }
 
+  private getIntegerRubricResponseSchema(rubric: EvaluationRubric): ObjectSchema {
+    return {
+      type: SchemaType.OBJECT,
+      required: ["scores", "overallFeedback", "strengths", "improvements"],
+      properties: {
+        scores: {
+          type: SchemaType.OBJECT,
+          required: rubric.criteria.map(criterion => criterion.id),
+          properties: Object.fromEntries(rubric.criteria.map(criterion => [criterion.id, {
+            type: SchemaType.OBJECT,
+            required: ["score", "explanation"],
+            properties: {
+              score: { type: SchemaType.INTEGER, description: `Score from 0 to ${criterion.maxScore}` },
+              explanation: { type: SchemaType.STRING },
+              confidence: { type: SchemaType.NUMBER },
+            },
+          }])),
+        },
+        overallFeedback: { type: SchemaType.STRING },
+        strengths: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+        improvements: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+        overallConfidence: { type: SchemaType.NUMBER },
+      },
+    };
+  }
 
   /**
    * Evaluate a submission using the provided rubric
@@ -115,7 +142,9 @@ export class GeminiService implements OnModuleInit {
     const prompt = this.buildSubmissionEvaluationPrompt(submission, rubric, codeAnalysis);
 
     try {
-      const result = await this.callGeminiWithRetry(prompt);
+      const generationConfig = this.getGenerationConfig();
+      if (submission.integerRubricScores) generationConfig.responseSchema = this.getIntegerRubricResponseSchema(rubric);
+      const result = await this.callGeminiWithRetry(prompt, generationConfig);
       return this.parseEvaluationResponse(result, rubric, submission.strictScoring, submission.integerRubricScores);
     } catch (error) {
       this.logger.error("Failed to evaluate submission", error);
@@ -199,15 +228,14 @@ Evaluate the submitted work against every criterion in the rubric and the stage-
 
 Be fair, constructive, and specific in your feedback.
 
-Return a JSON object with this exact structure:
+${submission.integerRubricScores ? `Return JSON matching the provided schema. Use each exact rubric ID as a key within "scores". Give an integer score and a specific explanation for each criterion. Include overall feedback, strengths, and improvements. Use empty lists where there are no supported findings.` : `Return a JSON object with this exact structure:
 {
   "scores": [
     {
-      "criterionId": "string",${submission.integerRubricScores ? `
-      "score": integer,` : `
+      "criterionId": "string",
       "criterionName": "string",
       "score": number,
-      "maxScore": number,`}
+      "maxScore": number,
       "explanation": "string (2-3 sentences explaining the score)",
       "confidence": number (0.0-1.0)
     }
@@ -216,7 +244,7 @@ Return a JSON object with this exact structure:
   "strengths": ["string array of 3-5 key strengths"],
   "improvements": ["string array of 3-5 areas for improvement"],
   "overallConfidence": number (0.0-1.0)
-}
+}`}
 
 Be objective and consistent. Return exactly one score per criterion using the exact criterion IDs shown above. Score using the supplied artifacts and code evidence; never infer missing measurements or claim to execute code.`;
   }
@@ -276,14 +304,14 @@ Return a JSON object with this exact structure:
 }`;
   }
 
-  private async callGeminiWithRetry(prompt: string, maxRetries = 3): Promise<string> {
+  private async callGeminiWithRetry(prompt: string, generationConfig = this.getGenerationConfig(), maxRetries = 3): Promise<string> {
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         const result = await this.model.generateContent({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: this.getGenerationConfig(),
+          generationConfig,
         });
 
         const response = result.response;
@@ -339,7 +367,13 @@ Return a JSON object with this exact structure:
       }
 
       const parsed = JSON.parse(cleanedText.trim());
-      if ((strictScoring || integerRubricScores) && (!Array.isArray(parsed.scores) || !parsed.scores.every((score: any) =>
+      if (integerRubricScores && (!parsed.scores || typeof parsed.scores !== "object" || Array.isArray(parsed.scores))) {
+        throw new Error("AI review must include scores keyed by rubric criterion ID");
+      }
+      const entries = integerRubricScores
+        ? Object.entries(parsed.scores as Record<string, Partial<AIScoreResult>>).map(([criterionId, score]) => ({ ...score, criterionId }))
+        : parsed.scores;
+      if ((strictScoring || integerRubricScores) && (!Array.isArray(entries) || !entries.every((score: any) =>
         (integerRubricScores ? Number.isInteger(score?.score) : Number.isFinite(score?.score)) &&
         typeof score.explanation === "string" && !!score.explanation.trim()) ||
         typeof parsed.overallFeedback !== "string" || !parsed.overallFeedback.trim() ||
@@ -348,7 +382,7 @@ Return a JSON object with this exact structure:
       }
 
       // Map scores to our format
-      const scores: AIScoreResult[] = parsed.scores.map((s: any) => {
+      const scores: AIScoreResult[] = entries.map((s: any) => {
         const criterion = integerRubricScores ? rubric.criteria.find(item => item.id === s.criterionId) : undefined;
         if (integerRubricScores && !criterion) throw new Error("AI review returned an unknown criterion ID");
         return {

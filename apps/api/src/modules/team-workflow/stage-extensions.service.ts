@@ -73,7 +73,7 @@ export class StageExtensionsService {
         const days = dto.approvedDays ?? request.requestedDays;
         if (!Number.isInteger(days) || days < 1 || days > 3650) throw new BadRequestException("Approve between 1 and 3650 whole days");
         request.deadlineBefore = timing.dueAt!;
-        request.deadlineAfter = new Date(timing.dueAt!.getTime() + days * DAY);
+        request.deadlineAfter = new Date(Math.max(timing.dueAt!.getTime(), Date.now()) + days * DAY);
         request.approvedDays = days;
         // rollingSchedule freezes a started clock's dueAt; subsequent reads preserve this extension.
         await manager.update(TeamStageTiming, timing.id, { dueAt: request.deadlineAfter });

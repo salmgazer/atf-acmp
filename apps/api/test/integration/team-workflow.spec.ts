@@ -113,9 +113,10 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await submissions.getSubmissions({ teamId: team.id, stageId: stages[2].id })).submissions).toMatchObject([{ id: saved[2].id, content: before.content }]);
     expect(await db.getRepository(Submission).findOneByOrFail({ id: saved[2].id })).toEqual(before);
   });
+  async function reviewerId() { return (await db.getRepository(User).save({ email: `${randomUUID()}@example.test`, firstName: "Synthetic", lastName: "Reviewer", passwordHash: "unused", role: Role.PROGRAM_MANAGER, isActive: true })).id; }
   async function approveBrief() {
     const own = await workflow.saveOwnBrief(members[0].id, { answers: briefAnswers(), submit: true });
-    await workflow.reviewBrief(own!.id, { action: "approved", feedback: "Evidence and contact checked" }, randomUUID());
+    await workflow.reviewBrief(own!.id, { action: "approved", feedback: "Evidence and contact checked" }, await reviewerId());
     return own!.id;
   }
   it("corrects both contact records after approval, preserving the review and team assignment", async () => {
@@ -181,10 +182,11 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     for (const criterion of result.scores) criterion.score = 3;
     result.overallScore = 60;
     const batch = await evaluations.triggerBatchEvaluation({ cohortId: cohort.id, stageId: stages[2].id });
-    expect(batch.queued).toBe(1);
+    expect(batch).toMatchObject({ queued: 0, skipped: 1 });
+    const requeued = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id, status: "pending" as any });
     await expect(submit.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("AI makes proposal decisions");
-    await run(batch.jobs[0]);
-    await run(batch.jobs[0]);
+    await run(requeued);
+    await run(requeued);
     const approved = await submit.getSubmission(proposal.id);
     expect(approved).toMatchObject({
       status: "approved", approvedAt: expect.any(Date), approvedBy: null,
@@ -262,14 +264,15 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await submit.updateStage(stages[2].id, { requiresAiEvaluation: true });
     const batch = { cohortId: cohort.id, stageId: stages[2].id };
     const first = await evaluations.triggerBatchEvaluation(batch);
-    expect(first.queued).toBe(1);
+    expect(first).toMatchObject({ queued: 0, skipped: 1 });
+    const queued = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id, status: "pending" as any });
     expect(await evaluations.triggerBatchEvaluation(batch)).toMatchObject({ queued: 0, skipped: 1 });
     ai.evaluateSubmission.mockImplementationOnce(async () => {
-      await submit.rejectSubmission(original.id, randomUUID(), { rejectionReason: "Add detail" });
+      await submit.rejectSubmission(original.id, await reviewerId(), { rejectionReason: "Add detail" });
       await submit.submit(members[0].id, { ...input, content: { ...input.content, summary: "Revised plan" } });
       return result;
     });
-    await run(first.jobs[0]);
+    await run(queued);
     const [oldJob, newJob] = await db.getRepository(EvaluationJob).find({ where: { teamId: team.id }, order: { createdAt: "ASC" } });
     expect(oldJob.status).toBe("cancelled");
     expect(newJob.proposalContext?.submissionVersion).toBe(original.version + 1);
@@ -307,10 +310,10 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const own = await workflow.saveOwnBrief(members[0].id, { answers: briefAnswers(), submit: true });
     expect(await db.getRepository(Brief).findOneByOrFail({ id: own!.id })).toMatchObject({ source: "team", organizationId: null, submittedByTeamId: team.id });
     await expect(workflow.saveOwnBrief(members[0].id, { answers: briefAnswers() })).rejects.toThrow("wait for ATF");
-    await workflow.reviewBrief(own!.id, { action: "revision_requested", feedback: "Add stronger evidence" }, randomUUID());
+    await workflow.reviewBrief(own!.id, { action: "revision_requested", feedback: "Add stronger evidence" }, await reviewerId());
     await workflow.saveOwnBrief(members[0].id, { answers: briefAnswers(), submit: true });
     expect((await workflow.briefDetails(own!.id)).history.length).toBeGreaterThan(0);
-    await workflow.reviewBrief(own!.id, { action: "approved", feedback: "Contact verified" }, randomUUID());
+    await workflow.reviewBrief(own!.id, { action: "approved", feedback: "Contact verified" }, await reviewerId());
     expect((await db.getRepository(Team).findOneByOrFail({ id: team.id })).briefId).toBe(own!.id);
     const manager = Object.assign(Object.create(MentorClaimsService.prototype), { stageRepository: db.getRepository(Stage), teamRepository: db.getRepository(Team) });
     expect(await manager.isMentorClaimUnlockedForTeam(team.id, cohort.id)).toMatchObject({ unlocked: false, stageName: stages[2].name });
@@ -319,29 +322,29 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 
   it("explains the simpler-tool block until corrected suitability answers are resubmitted", async () => {
     const leadId = members[0].id;
-    const reviewerId = randomUUID();
+    const reviewer = await reviewerId();
     const approve = { action: "approved" as const, feedback: "Evidence and contact verified" };
     const requestChanges = { action: "revision_requested" as const, feedback: "Review the suitability answers against the evidence" };
     const initial = { ...briefAnswers(), q1: "routine", q2: "partial", q3: "straightforward" };
     const brief = await workflow.saveOwnBrief(leadId, { answers: initial, submit: true });
     const briefId = brief!.id;
     const originalRevision = (await workflow.briefDetails(briefId)).suitabilityRevision;
-    await workflow.reviewBrief(briefId, requestChanges, reviewerId);
+    await workflow.reviewBrief(briefId, requestChanges, reviewer);
 
     const revised = { ...initial, dataDescription: "Examples include unstructured WhatsApp inventory notes and sales records." };
     await workflow.saveOwnBrief(leadId, { answers: revised, submit: true });
     expect(await db.getRepository(Brief).findOneByOrFail({ id: briefId })).toMatchObject({ fitScore: 47, scoreOverride: "Score override: simpler tool" });
-    await expect(workflow.reviewBrief(briefId, approve, reviewerId)).rejects.toThrow("What best describes the problem?");
-    await expect(workflow.reviewBrief(briefId, { ...approve, acknowledgedSuitabilityRevision: originalRevision }, reviewerId)).rejects.toThrow("The brief review has changed");
-    await workflow.reviewBrief(briefId, requestChanges, reviewerId);
+    await expect(workflow.reviewBrief(briefId, approve, reviewer)).rejects.toThrow("What best describes the problem?");
+    await expect(workflow.reviewBrief(briefId, { ...approve, acknowledgedSuitabilityRevision: originalRevision }, reviewer)).rejects.toThrow("The brief review has changed");
+    await workflow.reviewBrief(briefId, requestChanges, reviewer);
 
     await workflow.saveOwnBrief(leadId, { answers: { ...revised, q1: "sense_making" }, submit: true });
     expect(await db.getRepository(Brief).findOneByOrFail({ id: briefId })).toMatchObject({ fitScore: 72, scoreOverride: null });
-    await expect(workflow.reviewBrief(briefId, approve, reviewerId)).resolves.toMatchObject({ status: BriefStatus.APPROVED });
+    await expect(workflow.reviewBrief(briefId, approve, reviewer)).resolves.toMatchObject({ status: BriefStatus.APPROVED });
   });
 
   it("allows a documented suitability exception while still requiring contact verification", async () => {
-    const reviewerId = randomUUID();
+    const reviewer = await reviewerId();
     const answers = { ...briefAnswers(), q1: "routine", q2: "partial", q3: "straightforward", q6: "now_and_then", contactSupport: "Not yet asked" };
     const brief = await workflow.saveOwnBrief(members[0].id, { answers, submit: true });
     const details = await workflow.briefDetails(brief!.id);
@@ -351,13 +354,13 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
       feedback: "Sample records confirm AI is needed to interpret inconsistent handwritten notes.",
       acknowledgedSuitabilityRevision: details.suitabilityRevision,
     };
-    await expect(workflow.reviewBrief(brief!.id, decision, reviewerId)).rejects.toThrow("The contact must support the team");
-    await expect(workflow.reviewBrief(brief!.id, { ...decision, feedback: "  ", contactVerified: true }, reviewerId)).rejects.toThrow("A review reason is required");
-    await expect(workflow.reviewBrief(brief!.id, { ...decision, contactVerified: true }, reviewerId)).resolves.toMatchObject({
+    await expect(workflow.reviewBrief(brief!.id, decision, reviewer)).rejects.toThrow("The contact must support the team");
+    await expect(workflow.reviewBrief(brief!.id, { ...decision, feedback: "  ", contactVerified: true }, reviewer)).rejects.toThrow("A review reason is required");
+    await expect(workflow.reviewBrief(brief!.id, { ...decision, contactVerified: true }, reviewer)).resolves.toMatchObject({
       status: BriefStatus.APPROVED, fitScore: 40, scoreOverride: "Score override: simpler tool",
     });
     expect((await workflow.briefDetails(brief!.id)).history.at(-1)).toMatchObject({
-      action: "approved", feedback: decision.feedback, reviewerId, contactVerified: true,
+      action: "approved", feedback: decision.feedback, reviewerId: reviewer, contactVerified: true,
       suitabilityException: { fitScore: 40, scoreOverride: "Score override: simpler tool", warnings: details.suitabilityWarnings },
     });
     expect((await db.getRepository(Team).findOneByOrFail({ id: team.id })).briefId).toBe(brief!.id);
@@ -414,16 +417,16 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("requires contact verification and a represented problem country", async () => {
     await expect(workflow.saveOwnBrief(members[0].id, { answers: { ...briefAnswers(), country: "Nigeria" }, submit: true })).rejects.toThrow("member's country");
     const saved = await workflow.saveOwnBrief(members[0].id, { answers: { ...briefAnswers(), contactSupport: "Not yet asked" }, submit: true });
-    await expect(workflow.reviewBrief(saved!.id, { action: "approved", feedback: "Check" }, randomUUID())).rejects.toThrow("contact");
-    await workflow.reviewBrief(saved!.id, { action: "approved", feedback: "Confirmed support and answers on call", contactVerified: true }, randomUUID());
+    await expect(workflow.reviewBrief(saved!.id, { action: "approved", feedback: "Check" }, await reviewerId())).rejects.toThrow("contact");
+    await workflow.reviewBrief(saved!.id, { action: "approved", feedback: "Confirmed support and answers on call", contactVerified: true }, await reviewerId());
   });
 
-  it("enforces the configured cohort window for rejected resubmissions too", async () => {
+  it("provides a personal correction window for rejected proposals after the cohort deadline", async () => {
     await approveBrief();
     const proposal = await submissions.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() });
-    await submissions.rejectSubmission(proposal.id, randomUUID(), { rejectionReason: "Please revise" });
+    await submissions.rejectSubmission(proposal.id, await reviewerId(), { rejectionReason: "Please revise" });
     await db.getRepository(Stage).update(stages[2].id, { deadline: new Date(Date.now() - 1000) });
-    await expect(submissions.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() })).rejects.toThrow("not open");
+    await expect(submissions.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() })).resolves.toMatchObject({ status: "pending_approval" });
   });
 
   it("requires a fresh assessment after proposal changes and does not treat scoring as approval", async () => {
@@ -433,7 +436,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await mentorAccessForTeam(db.manager, team.id)).unlocked).toBe(false);
     expect((await workflow.progress(team.id)).steps[3].completed).toBe(false);
     await expect(submissions.saveDraft(members[0].id, { stageId: stages[4].id })).rejects.toThrow("approve the proposal");
-    await submissions.rejectSubmission(proposal.id, randomUUID(), { rejectionReason: "Revise the scope" });
+    await submissions.rejectSubmission(proposal.id, await reviewerId(), { rejectionReason: "Revise the scope" });
     await expect(submissions.evaluateSubmission(proposal.id, randomUUID(), { criterionScores: scores })).rejects.toThrow("Submit the current proposal");
     proposal = await submissions.submit(members[0].id, { stageId: stages[2].id, content: { ...proposalAnswers(), demoScope: "A revised, smaller prototype" } });
     expect(proposal.evaluatedAt).toBeNull(); expect(proposal.feedback).toBeNull();

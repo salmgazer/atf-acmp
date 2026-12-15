@@ -17,7 +17,7 @@ import { StageCountdown } from "./stage-countdown";
 export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   const view = useAuthStore(state => state.user?.impersonation);
   const workflow = useTeamWorkflow();
-  const stage = useStage(stageId);
+  const stage = useStage(stageId, true);
   const submission = useMySubmissionForStage(stageId, true);
   const save = useSaveDraft();
   const submit = useSubmitSubmission();
@@ -26,14 +26,23 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   const [repositoryUrl, setRepositoryUrl] = useState("");
   const [testAccountShared, setTestAccountShared] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const current = submission.data;
-    if (!current) return;
+    if (!current || editing) return;
+    setVersion(current.version || 0);
     setDeploymentUrl(current.content.deploymentUrl || "");
     setRepositoryUrl(current.content.repositoryUrl || current.githubUrl || "");
     setTestAccountShared(current.content.testAccountShared === true);
-  }, [submission.data]);
+  }, [submission.data, editing]);
   useEffect(() => {
     if (submission.data?.status === "evaluated" || submission.data?.status === "rejected") {
       void cache.invalidateQueries({ queryKey: workflowKey });
@@ -53,9 +62,12 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   const result = current?.feedback?.warmup;
   const status = current?.status;
   const submitted = !!status && !["draft", "rejected"].includes(status);
-  const closed = !!stage.data.deadline && new Date(stage.data.deadline).getTime() < Date.now() && !stage.data.allowLateSubmissions;
-  const notOpen = !!stage.data.startDate && Date.parse(stage.data.startDate) > Date.now();
-  const readOnly = !!view || !workflow.data?.canEdit || submitted || closed || notOpen || !stage.data.requirements.exerciseUrl;
+  const closed = !!stage.data.deadline && new Date(stage.data.deadline).getTime() < now && !stage.data.allowLateSubmissions;
+  const notOpen = !!stage.data.startDate && Date.parse(stage.data.startDate) > now;
+  const windowOpen = stage.data.isActive && !closed && !notOpen && !!stage.data.requirements.exerciseUrl;
+  const evaluating = current?.evaluationStatus === "processing" || workflow.data?.warmup?.jobStatus === "processing";
+  const canRevise = !view && !!workflow.data?.canEdit && windowOpen && !evaluating;
+  const readOnly = !canRevise || (submitted && !editing);
   const busy = save.isPending || submit.isPending;
 
   async function persist(final: boolean) {
@@ -66,10 +78,11 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
     setError("");
     try {
       await (final ? submit : save).mutateAsync({
-        stageId,
+        stageId, expectedVersion: version,
         content: { deploymentUrl: deploymentUrl.trim(), repositoryUrl: repositoryUrl.trim(), testAccountShared, briefId: team!.briefId },
         fileUrls: [],
       });
+      setEditing(false);
       await cache.invalidateQueries({ queryKey: workflowKey });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not save the warmup. Please retry.");
@@ -108,23 +121,28 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
       {current?.rejectionReason && current.rejectionReason !== result?.summary && (
         <p role="alert" className="rounded-lg bg-muted p-4">{current.rejectionReason}</p>
       )}
-      {["failed", "cancelled"].includes(workflow.data?.warmup?.jobStatus || "") && (
+      {submitted && ["failed", "cancelled"].includes(workflow.data?.warmup?.jobStatus || "") && (
         <p role="alert" className="rounded-lg border border-amber-500 p-4 text-sm">AI evaluation could not finish. Your submission is saved. Contact staff to retry the evaluation.</p>
       )}
+      {evaluating && <p role="status" className="text-sm">AI evaluation is in progress. Editing is locked until it finishes. Your unsaved changes are preserved.</p>}
+      {submitted && canRevise && !editing && (
+        <Button type="button" variant="outline" onClick={() => { setError(""); setEditing(true); }}>Edit warmup submission</Button>
+      )}
+      {submitted && editing && <p className="text-sm text-muted-foreground">Saving changes returns this warmup to draft. Resubmitting starts a new review.</p>}
       {closed && <p className="text-sm">The submission window is closed. Contact staff if changes are needed.</p>}
       {notOpen && <p>The warmup submission window has not opened yet.</p>}
       <form className="space-y-5" onSubmit={event => { event.preventDefault(); void persist(true); }}>
         <fieldset disabled={readOnly || busy} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="warmup-deployment">Public deployment URL</Label>
-            <Input id="warmup-deployment" type="url" maxLength={2000} placeholder="https://your-warmup.example.com" value={deploymentUrl} onChange={event => setDeploymentUrl(event.target.value)} />
+            <Input id="warmup-deployment" type="url" maxLength={2000} placeholder="https://your-warmup.example.com" value={deploymentUrl} onChange={event => { setEditing(true); setDeploymentUrl(event.target.value); }} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="warmup-repository">Warmup source repository</Label>
-            <Input id="warmup-repository" type="url" maxLength={500} placeholder="https://github.com/team/warmup" value={repositoryUrl} onChange={event => setRepositoryUrl(event.target.value)} />
+            <Input id="warmup-repository" type="url" maxLength={500} placeholder="https://github.com/team/warmup" value={repositoryUrl} onChange={event => { setEditing(true); setRepositoryUrl(event.target.value); }} />
           </div>
           <label className="flex items-start gap-3 text-sm">
-            <Checkbox className="mt-0.5" checked={testAccountShared} onCheckedChange={checked => setTestAccountShared(checked === true)} />
+            <Checkbox className="mt-0.5" checked={testAccountShared} onCheckedChange={checked => { setEditing(true); setTestAccountShared(checked === true); }} />
             I shared a disposable test account privately with ATF. It has a list with at least one completed item and one open item.
           </label>
         </fieldset>
@@ -132,7 +150,8 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
         {!readOnly && (
           <div className="flex flex-wrap gap-3">
             <Button type="button" variant="outline" disabled={busy} onClick={() => persist(false)}>Save draft</Button>
-            <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Submit warmup for evaluation"}</Button>
+            <Button type="submit" disabled={busy}>{busy ? "Saving…" : submitted ? "Resubmit warmup for evaluation" : "Submit warmup for evaluation"}</Button>
+            {editing && current && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setError(""); setEditing(false); }}>Cancel changes</Button>}
           </div>
         )}
       </form>

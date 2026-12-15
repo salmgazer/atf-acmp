@@ -156,7 +156,7 @@ export default function SubmissionsReviewPage() {
     await approveMutation.mutateAsync({
       id: selectedSubmission.id,
       approvalNotes: approvalNotes || undefined,
-      expectedVersion: isWarmup ? selectedSubmission.version : undefined,
+      expectedVersion: selectedSubmission.version,
       warmupChecks: isWarmup ? warmupChecks : undefined,
     });
     setApproveDialogOpen(false);
@@ -168,7 +168,7 @@ export default function SubmissionsReviewPage() {
     await rejectMutation.mutateAsync({
       id: selectedSubmission.id,
       rejectionReason: rejectionReason.trim(),
-      expectedVersion: isWarmup ? selectedSubmission.version : undefined,
+      expectedVersion: selectedSubmission.version,
     });
     setRejectDialogOpen(false);
     setSelectedSubmission(null);

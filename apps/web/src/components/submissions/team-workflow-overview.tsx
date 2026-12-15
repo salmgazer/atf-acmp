@@ -287,7 +287,7 @@ function StageCard({ step, state, progress }: {
           ) : <p>{mentorAccess?.reason || "Mentors become available after the proposal for your current brief is approved."}</p>
         )}
 
-        {team && step.stageId && !state.awaitingRegistration && ["problem", "proposal", "warmup", "build"].includes(step.key) && (
+        {team && step.stageId && step.status !== "awaiting_review" && !state.awaitingRegistration && ["problem", "proposal", "warmup", "build"].includes(step.key) && (
           <StageExtensionControl stageId={step.stageId} stageName={step.name} />
         )}
       </div>

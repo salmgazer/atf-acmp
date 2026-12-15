@@ -212,6 +212,7 @@ export class FileUrlDto {
 }
 
 export class SaveSubmissionDraftDto {
+  @IsOptional() @QueryIsInt() @Min(0) expectedVersion?: number;
   @IsUUID()
   stageId: string;
 
@@ -231,6 +232,7 @@ export class SaveSubmissionDraftDto {
 }
 
 export class SubmitSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(0) expectedVersion?: number;
   @IsUUID()
   stageId: string;
 

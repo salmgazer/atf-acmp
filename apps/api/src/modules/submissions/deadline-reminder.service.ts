@@ -77,10 +77,13 @@ export class DeadlineReminderService {
         stageId: stage.id,
         status: In([SubmissionStatus.SUBMITTED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED, SubmissionStatus.PENDING_APPROVAL, SubmissionStatus.APPROVED]),
       },
-      select: ["teamId"],
+      select: ["teamId", "content"], relations: ["team"],
     });
 
-    const submittedTeamIds = teamsWithSubmissions.map((s) => s.teamId);
+    const submittedTeamIds = teamsWithSubmissions.filter(s => !stage.workflowKey || s.content?.briefId === s.team?.briefId).map(s => s.teamId);
+    if (onlyTeam && submittedTeamIds.includes(onlyTeam.id)) {
+      return { stageId: stage.id, stageName: stage.name, deadline: stage.deadline, teamsNotified: 0, participantsNotified: 0 };
+    }
 
     // Get active teams that haven't submitted
     const teamsQuery = this.teamRepository

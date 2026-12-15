@@ -11,7 +11,8 @@ import { CacheService, CACHE_KEYS } from "@/common/cache/cache.service";
 import { Team, TeamMember, TeamMemberStatus, TeamRole, TeamStatus } from "@/database/entities/team.entity";
 import { Brief, BriefFitBand, BriefStatus, calculateBriefScores } from "@/database/entities/brief.entity";
 import { TeamBriefDetails } from "@/database/entities/team-brief-details.entity";
-import { Stage, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
+import { grantStageCorrection, stageBriefContext } from "@/common/services/stage-corrections";
+import { Stage, Submission, SubmissionStatus, TeamStageTiming } from "@/database/entities/stage.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
 import { assertProposalPassed, proposalApprovedAt, proposalSubmittedAt, warmupIsPassed } from "@/common/services/team-workflow";
@@ -82,6 +83,13 @@ export class TeamWorkflowService {
     const { team, members, report, stageTimings: timing } = await teamRuleContext(this.manager, teamId);
     const buildActivation = await teamBuildActivation(this.manager, { team, report });
     const stages = await this.manager.find(Stage, { where: { cohortId: team.cohortId }, order: { number: "ASC" } });
+    if (team.cohort.stageTimingMode !== "rolling") {
+      const corrections = await this.manager.find(TeamStageTiming, { where: { teamId } });
+      for (const stage of stages) {
+        const due = corrections.find(x => x.stageId === stage.id && x.contextBriefId === stageBriefContext(stage, team))?.correctionDueAt;
+        if (due && due > stage.deadline) stage.deadline = due;
+      }
+    }
     const submissions = await this.manager.find(Submission, { where: { teamId } });
     const proposalStage = stages.find(stage => stage.workflowKey === "proposal");
     const proposal = submissions.find(submission => submission.stageId === proposalStage?.id);
@@ -97,14 +105,14 @@ export class TeamWorkflowService {
     const automaticProposalReview = !!proposalStage?.requirements?.proposalAiAutoApproval;
     const submitted = !!proposalSubmittedAt(proposal, team);
     const approved = !!proposalApprovedAt(proposal, team);
-    const proposalAwaitingApproval = automaticProposalReview && submitted && !approved && proposal?.status !== SubmissionStatus.REJECTED;
+    const proposalAwaitingApproval = submitted && !approved && proposal?.status !== SubmissionStatus.REJECTED;
     const learningComplete = members.length > 0 && !report.challengeIssues.some(isLearningCertificationIssue);
     const warmupStage = stages.find(stage => stage.workflowKey === "warmup");
     const warmup = submissions.find(submission => submission.stageId === warmupStage?.id);
     const warmupJob = warmup && await this.manager.findOne(EvaluationJob, { where: { teamId, stageId: warmupStage!.id }, order: { createdAt: "DESC" } });
     const warmupReady = problemChosen && submitted;
     const warmupPassed = warmupStage ? warmupReady && warmupIsPassed(warmup, warmupStage, team) : approved;
-    const proposalComplete = warmupReady && learningComplete && proposal?.status !== SubmissionStatus.REJECTED && (!automaticProposalReview || approved);
+    const proposalComplete = warmupReady && learningComplete && proposal?.status !== SubmissionStatus.REJECTED && approved;
     const completed = [true, problemChosen, proposalComplete, warmupPassed, warmupPassed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });
     const analysis = await this.manager.findOne(GitHubAnalysis, { where: { teamId }, order: { analyzedAt: "DESC" } });
@@ -130,13 +138,15 @@ export class TeamWorkflowService {
         const previousComplete = warmupStage && (step.key === "warmup" || step.key === "evaluation")
           ? warmupReady
           : index === 0 || completed[index - 1];
-        const isLocked = (step.key === "build" && !buildActivation.ready) || (clock ? !clock.unlocked : !previousComplete);
+        const isLocked = !stage?.isActive || (step.key === "build" && !buildActivation.ready) || (clock ? !clock.unlocked : !previousComplete);
         let status = "available";
         if (isCompleted) status = "completed";
+        else if (!stage?.isActive) status = "unavailable";
         else if (isLocked) status = "locked";
         else if (step.key === "problem" && awaitingRegistration) status = "awaiting_registration";
         else if (step.key === "problem" && awaitingBriefAssignment) status = "awaiting_assignment";
-        else if (step.key === "evaluation" || (step.key === "proposal" && proposalAwaitingApproval)) status = "awaiting_review";
+        else if ((step.key === "proposal" && proposal?.status === SubmissionStatus.REJECTED) || (step.key === "warmup" && warmup?.status === SubmissionStatus.REJECTED) || (step.key === "build" && final?.status === SubmissionStatus.REJECTED)) status = "changes_requested";
+        else if (step.key === "evaluation" || (step.key === "proposal" && proposalAwaitingApproval) || (step.key === "warmup" && warmup && ![SubmissionStatus.DRAFT, SubmissionStatus.REJECTED].includes(warmup.status))) status = "awaiting_review";
         return { ...step, stageId: stage?.id, startDate: clock ? clock.startedAt : stage?.startDate, deadline: clock ? clock.dueAt : stage?.deadline, allowLateSubmissions: stage?.allowLateSubmissions, timing: clock, completed: isCompleted, status };
       }),
       automaticProposalReview,
@@ -344,6 +354,10 @@ export class TeamWorkflowService {
     }
     details.history = [...(details.history || []), { action: dto.action, feedback: dto.feedback.trim(), reviewerId, reviewedAt: new Date().toISOString(), contactVerified: dto.contactVerified === true, ...(suitabilityException && { suitabilityException }) }];
     brief.status = dto.action as BriefStatus; brief.reviewFeedback = dto.feedback.trim(); brief.reviewedBy = reviewerId; brief.reviewedAt = new Date();
+    if (["rejected", "revision_requested"].includes(dto.action)) {
+      const stage = await this.manager.findOneBy(Stage, { cohortId: team.cohortId, workflowKey: "problem" });
+      if (stage) await grantStageCorrection(this.manager, team, stage, reviewerId);
+    }
     details.contactVerifiedByStaff = dto.contactVerified === true;
     await this.manager.save(details); await this.manager.save(brief);
     afterCommit(this, () => this.notifications.createBulk({ recipientIds: members.map(person => person.id), recipientType: NotificationRecipientType.PARTICIPANT, type: NotificationType.BRIEF_STATUS_CHANGED,

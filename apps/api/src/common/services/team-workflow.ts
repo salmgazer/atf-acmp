@@ -31,7 +31,7 @@ export function warmupIsPassed(warmup: Submission | null | undefined, stage: Sta
 export function warmupEvidenceIsCurrent(warmup: Submission, stage: Stage, team: Team): boolean {
   const result = warmup.feedback?.warmup;
   return !!result && result.briefId === team.briefId && warmup.content.briefId === team.briefId && result.submissionVersion === warmup.version &&
-    result.deploymentUrl === warmup.content.deploymentUrl && result.repositoryUrl === warmup.githubUrl && result.configHash === warmupConfigHash(stage);
+    result.deploymentUrl === warmup.content.deploymentUrl && result.repositoryUrl === warmup.githubUrl && warmupConfigIsCurrent(result.configHash, stage);
 }
 export async function assertProposalReadyForWarmup(manager: EntityManager, team: Team) {
   const stage = await manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
@@ -53,4 +53,5 @@ export async function assertProposalPassed(manager: EntityManager, team: Team) {
   if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup and pass verification to unlock the Build phase");
 }
 
+export const warmupConfigIsCurrent = (hash: string, stage: Stage) => hash === warmupConfigHash(stage) || !!stage.requirements?.warmupAcceptedConfigHashes?.includes(hash);
 export const warmupConfigHash = (stage: Stage) => createHash("sha256").update(JSON.stringify([stage.instructions, stage.requirements?.exerciseUrl, stage.evaluationPrompt, stage.evaluationCriteria])).digest("hex");
