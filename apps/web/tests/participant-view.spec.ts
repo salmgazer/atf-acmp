@@ -3,13 +3,25 @@ import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 const staffId = "view-staff", targetId = "view-participant", cohortId = "view-cohort", teamId = "view-team";
 const staffToken = "original-staff-access", viewToken = "limited-view-access";
 const date = "2026-12-01T00:00:00.000Z";
+const briefId = "view-brief";
 
-async function setup(page: Page, context: BrowserContext, role = "program_manager", rejectStart = false, invalidView?: "missing-token" | "expired") {
+async function setup(page: Page, context: BrowserContext, {
+  role = "program_manager",
+  rejectStart = false,
+  invalidView,
+  onboarded = false,
+}: {
+  role?: string;
+  rejectStart?: boolean;
+  invalidView?: "missing-token" | "expired";
+  onboarded?: boolean;
+} = {}) {
   const staff = { id: staffId, role, email: "support@example.test", firstName: "Support", lastName: "Staff", mustChangePassword: false };
-  const target = { id: targetId, participantId: "SYNTHETIC-VIEW", cohortId, email: "participant@example.test", firstName: "Target", lastName: "Participant", country: "Ghana", status: "active", onboardingComplete: false, mustChangePassword: true, skills: [], interests: [], builderConfirm: true, preference: {}, createdAt: date, updatedAt: date };
+  const target = { id: targetId, participantId: "SYNTHETIC-VIEW", cohortId, email: "participant@example.test", firstName: "Target", lastName: "Participant", country: "Ghana", status: "active", onboardingComplete: onboarded, mustChangePassword: !onboarded, skills: [], interests: [], builderConfirm: true, preference: {}, createdAt: date, updatedAt: date };
   const impersonation = { viewId: "view-session", staffId, staffName: "Support Staff", expiresAt: new Date(Date.now() + (invalidView === "expired" ? -1000 : 900000)).toISOString() };
   const participantUser = { ...target, role: "participant", impersonation };
   const cohort = { id: cohortId, name: "View cohort", status: "active", countries: ["Ghana"], teamSizeMin: 3, teamSizeMax: 5 };
+  const brief = { id: briefId, cohortId, title: "Example partner brief", status: "approved", organizationId: "view-partner", organization: { name: "Example partner" }, teamsCount: 11, maxTeams: 25, tags: [], imageUrls: [], revisionCount: 0, createdAt: date };
   const team = { id: teamId, name: "Example team", status: "forming", cohortId, cohort, inviteCode: "VIEW1234", briefPreference: "partner", recruitmentOpen: true, createdAt: date,
     members: [{ id: "view-member", teamId, participantId: targetId, role: "lead", status: "confirmed", joinedAt: date, participant: target }] };
   const requests: Array<{ path: string; method: string; token: string }> = [];
@@ -25,7 +37,7 @@ async function setup(page: Page, context: BrowserContext, role = "program_manage
   }, staff);
   await context.route("**/socket.io/**", route => route.abort());
   await context.route("**/api/**", async route => {
-    const req = route.request(), path = new URL(req.url()).pathname, method = req.method();
+    const req = route.request(), url = new URL(req.url()), path = url.pathname, method = req.method();
     const token = req.headers().authorization || "";
     requests.push({ path, method, token });
     if (path.endsWith("/admin/participant-views") && method === "POST") {
@@ -41,8 +53,19 @@ async function setup(page: Page, context: BrowserContext, role = "program_manage
     else if (path.endsWith("/participants")) data = { data: [target], total: 1, page: 1, totalPages: 1 };
     else if (path.endsWith("/cohorts")) data = { data: [cohort], total: 1 };
     else if (path.endsWith("/cohorts/" + cohortId)) data = cohort;
+    else if (path.endsWith("/briefs/" + briefId)) data = brief;
     else if (path.endsWith("/teams/statistics")) data = { total: 1, forming: 1, active: 0, withBrief: 0, averageMembers: 1 };
-    else if (path.endsWith("/teams")) data = { data: [team], total: 1, page: 1, totalPages: 1 };
+    else if (path.endsWith("/teams")) {
+      if (url.searchParams.has("briefId")) {
+        expect(url.searchParams.get("briefId")).toBe(briefId);
+        expect(url.searchParams.get("cohortId")).toBe(cohortId);
+        const pageNumber = Number(url.searchParams.get("page"));
+        const otherTeams = Array.from({ length: 10 }, (_, index) => ({ id: `other-team-${index}`, name: `Other assigned team ${index + 1}` }));
+        data = { data: pageNumber === 1 ? otherTeams : [team], total: 11, page: pageNumber, totalPages: 2 };
+      } else {
+        data = { data: [team], total: 1, page: 1, totalPages: 1 };
+      }
+    }
     else if (path.endsWith("/teams/" + teamId) || path.endsWith("/teams/my/" + targetId)) data = team;
     else if (path.endsWith("/sessions")) data = { upcoming: [], past: [] };
     else if (path.endsWith("/formation/preview")) data = null;
@@ -102,29 +125,54 @@ test("a preview document never falls back to a writable staff token when its tab
 });
 
 for (const role of ["super_admin", "program_manager"]) test(`${role} can start viewing from a team lead or individual member card`, async ({ page, context }) => {
-  await setup(page, context, role);
+  await setup(page, context, { role });
   await page.goto("/staff/teams"); await expect(page.getByRole("button", { name: "View as Target Participant" })).toBeVisible();
   await page.goto("/staff/teams/" + teamId);
   await page.getByRole("button", { name: "View as Target Participant" }).click();
   await page.waitForURL("**/participant/onboarding");
   await expect(page.getByRole("region", { name: "Read-only participant view" })).toContainText("Target Participant");
 });
+test("staff can open an assigned team and view its Team page as the confirmed lead", async ({ page, context }) => {
+  const state = await setup(page, context, { onboarded: true });
+  await page.route(url => url.pathname.endsWith("/teams") && url.searchParams.get("briefId") === briefId, route => route.fulfill({ json: [] }), { times: 1 });
+  await page.goto("/staff/briefs/" + briefId);
+  const assignments = page.getByRole("region", { name: "Assigned teams" });
+  await expect(assignments.getByRole("alert")).toContainText("Couldn’t load assigned teams.");
+  await assignments.getByRole("button", { name: "Try again" }).click();
+  await expect(assignments.getByRole("link")).toHaveCount(10);
+  await assignments.getByRole("button", { name: "Next page of assigned teams" }).click();
+  const assignedTeam = assignments.getByRole("link", { name: "Example team", exact: true });
+  await expect(assignedTeam).toHaveAttribute("href", "/staff/teams/" + teamId);
+  await assignedTeam.click();
+  await page.getByRole("button", { name: "View as team lead", exact: true }).click();
+  await page.waitForURL("**/participant/team");
+  await expect(page.getByRole("region", { name: "Read-only participant view" })).toContainText("Target Participant");
+  await expect(page.getByRole("button", { name: "Mark team complete", exact: true })).toBeDisabled();
+  expect(state.requests.filter(req => req.token === "Bearer " + viewToken && !["GET", "HEAD"].includes(req.method))).toEqual([]);
+  await page.getByRole("button", { name: "Return to staff" }).click();
+  await page.waitForURL("**/staff/teams/" + teamId);
+  await expect(page.getByRole("button", { name: "View as team lead", exact: true })).toBeVisible();
+  expect(state.clientErrors).toEqual([]);
+});
 for (const role of ["viewer", "evaluator"]) test(`${role} has no impersonation actions`, async ({ page, context }) => {
-  const state = await setup(page, context, role); await page.goto("/staff/participants");
+  const state = await setup(page, context, { role }); await page.goto("/staff/participants");
   await page.getByRole("button", { name: "Actions for Target Participant" }).click(); await expect(page.getByRole("menuitem", { name: "View as participant", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape"); await page.goto("/staff/teams");
   await expect(page.getByRole("button", { name: "View as Target Participant" })).toHaveCount(0);
+  await page.goto("/staff/teams/" + teamId);
+  await expect(page.getByRole("heading", { name: "Example team" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "View as team lead", exact: true })).toHaveCount(0);
   expect(state.requests.some(req => req.path.endsWith("/admin/participant-views"))).toBe(false);
 });
 test("a denied start leaves staff authentication and cookies unchanged", async ({ page, context }) => {
-  await setup(page, context, "program_manager", true); await page.goto("/staff/participants");
+  await setup(page, context, { rejectStart: true }); await page.goto("/staff/participants");
   await page.getByRole("button", { name: "Actions for Target Participant" }).click(); await page.getByRole("menuitem", { name: "View as participant", exact: true }).click();
   await expect(page.getByText("Staff access is no longer authorized").first()).toBeVisible();
   expect(page.url()).toContain("/staff/participants"); expect(await page.evaluate(() => localStorage.getItem("auth_token"))).toBe(staffToken);
   expect(await page.evaluate(() => sessionStorage.getItem("acmp-participant-view"))).toBeNull();
 });
 for (const invalidView of ["missing-token", "expired"] as const) test(`an invalid ${invalidView} response stays on staff without overwriting authentication`, async ({ page, context }) => {
-  const state = await setup(page, context, "program_manager", false, invalidView);
+  const state = await setup(page, context, { invalidView });
   await page.goto("/staff/participants");
   await page.getByRole("button", { name: "Actions for Target Participant" }).click();
   await page.getByRole("menuitem", { name: "View as participant", exact: true }).click();

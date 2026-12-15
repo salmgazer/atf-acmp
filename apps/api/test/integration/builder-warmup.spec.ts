@@ -100,13 +100,12 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await submissions.updateStage(warmup.id, { requirements: { exerciseUrl: "https://atf.example.test/revised" } })).requirements.exerciseUrl).toBe("https://atf.example.test/revised");
   });
 
-  it("requires proposal submission, certification and the supplied ATF exercise before warmup submission", async () => {
+  it("requires a submitted proposal and a configured exercise before warmup submission", async () => {
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.DRAFT, approvedAt: null });
     await expect(submissions.submit(lead.id, payload())).rejects.toThrow("Submit the proposal");
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.SUBMITTED });
     await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: false });
-    await expect(submissions.submit(lead.id, payload())).rejects.toThrow("learning certificate");
-    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: true });
+    expect((await workflow.progress(team.id)).steps[3].status).toBe("available");
     await db.getRepository(Stage).update(warmup.id, { requirements: {} });
     await expect(submissions.submit(lead.id, payload())).rejects.toThrow("exercise link");
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(0);
@@ -126,7 +125,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(progress.steps.map(s => s.completed)).toEqual([true, true, true, true, true, false]);
   });
 
-  it("evaluates warmup during AI proposal review and starts the build clock on later approval", async () => {
+  it("evaluates warmup before proposal approval and learning completion, then starts the build clock once both pass", async () => {
     const stages = await db.getRepository(Stage).find({ where: { cohortId: cohort.id }, order: { number: "ASC" } });
     await db.getRepository(Cohort).update(cohort.id, { stageTimingMode: "rolling", rollingStartedAt: team.createdAt });
     for (const [index, stage] of stages.entries()) {
@@ -139,14 +138,17 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
       requirements: { proposalAiAutoApproval: true },
     });
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.PENDING_APPROVAL, approvedAt: null });
+    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: false });
     const pending = await workflow.progress(team.id);
     const warmupDueAt = new Date(proposal.submittedAt!.getTime() + 7 * 86400000).toISOString();
+    expect(pending.learningComplete).toBe(false);
     expect(pending.steps[2]).toMatchObject({ completed: false, status: "awaiting_review" });
     expect(pending.steps[3]).toMatchObject({ status: "available", timing: { startedAt: proposal.submittedAt!.toISOString(), dueAt: warmupDueAt } });
     expect(pending.steps[4]).toMatchObject({ status: "awaiting_review", timing: { unlocked: true } });
     expect(pending.steps[5]).toMatchObject({ status: "locked", timing: { startedAt: null, dueAt: null } });
     await expect(assertProposalReadyForWarmup(db.manager, team)).resolves.toBeUndefined();
 
+    await expect(submissions.saveDraft(lead.id, payload())).resolves.toMatchObject({ status: SubmissionStatus.DRAFT });
     await submissions.submit(lead.id, payload());
     const result = await evaluate();
     expect(result.feedback?.warmup?.passed).toBe(true);
@@ -155,14 +157,24 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const passed = await workflow.progress(team.id);
     expect(passed.steps.slice(2).map(step => step.status)).toEqual(["awaiting_review", "completed", "completed", "locked"]);
 
-    const approvedAt = new Date(result.evaluatedAt!.getTime() + 1000);
+    const approvedAt = new Date();
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.APPROVED, approvedAt });
+    expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(false);
+    await expect(assertChallengeStarted(db.manager, team.id)).rejects.toThrow("learning certificate");
+    expect((await workflow.progress(team.id)).steps[5]).toMatchObject({
+      status: "locked", timing: { startedAt: null, dueAt: null },
+    });
+
+    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: true });
+    const learner = await db.getRepository(Participant).findOneByOrFail({ id: lead.id });
+    const learningCompletedAt = learner.learningCompletedAt!;
     expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(true);
     const approved = await workflow.progress(team.id);
-    expect(approved.steps[2]).toMatchObject({ completed: true, timing: { completedAt: approvedAt.toISOString() } });
+    expect(approved.steps[2]).toMatchObject({ completed: true, timing: { completedAt: learningCompletedAt.toISOString() } });
     expect(approved.steps[3].timing?.dueAt).toBe(warmupDueAt);
     expect(approved.steps[5]).toMatchObject({ timing: {
-      startedAt: approvedAt.toISOString(), dueAt: new Date(approvedAt.getTime() + 7 * 86400000).toISOString(), unlocked: true,
+      startedAt: learningCompletedAt.toISOString(),
+      dueAt: new Date(learningCompletedAt.getTime() + 7 * 86400000).toISOString(), unlocked: true,
     } });
   });
 

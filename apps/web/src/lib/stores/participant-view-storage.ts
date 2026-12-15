@@ -21,7 +21,11 @@ export function writeViewAuth(key: string, value: string): boolean {
   try { window.sessionStorage.setItem(PREFIX + key, value); return true; } catch { return false; }
 }
 export function removeViewAuth(key: string): void { try { window.sessionStorage.removeItem(PREFIX + key); } catch { /* Fail closed if storage is unavailable. */ } }
-export function beginParticipantView(login: ParticipantViewLogin, returnTo: string) {
+export function beginParticipantView(
+  login: ParticipantViewLogin,
+  returnTo: string,
+  destination: "/participant/dashboard" | "/participant/team" = "/participant/dashboard",
+) {
   if (!login.user?.impersonation || typeof login.accessToken !== "string" || !login.accessToken.trim() ||
     !Number.isFinite(Date.parse(login.user.impersonation.expiresAt)) || Date.parse(login.user.impersonation.expiresAt) <= Date.now()) {
     throw new Error("The server did not provide a valid read-only participant view. Please try again.");
@@ -35,7 +39,7 @@ export function beginParticipantView(login: ParticipantViewLogin, returnTo: stri
     sessionStorage.removeItem(KEY); removeViewAuth("auth_token"); removeViewAuth("acmp-auth-store");
     throw new Error("Your browser could not open the participant view. Allow site storage and retry.");
   }
-  window.location.assign(login.user.mustChangePassword || login.user.onboardingComplete === false ? "/participant/onboarding" : "/participant/dashboard");
+  window.location.assign(login.user.mustChangePassword || login.user.onboardingComplete === false ? "/participant/onboarding" : destination);
 }
 export async function endParticipantView() {
   const view = readParticipantView();

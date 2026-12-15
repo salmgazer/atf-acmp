@@ -15,8 +15,8 @@ const unlockMessages: Record<WorkflowStep["key"], string> = {
   team: "Form or join a team to begin.",
   problem: "Form or join a team first.",
   proposal: "Available once your team's problem brief is approved and assigned.",
-  warmup: "Available after proposal submission and all members complete learning.",
-  evaluation: "Opens after proposal submission and learning completion. This stage completes when the warmup passes AI evaluation.",
+  warmup: "Opens as soon as your team submits its proposal.",
+  evaluation: "Opens after proposal submission and completes when the warmup passes AI evaluation.",
   build: "Available after your proposal is approved, the warmup passes AI evaluation and all members complete learning.",
 };
 
@@ -30,7 +30,7 @@ export function workflowStepState(step: WorkflowStep, progress: TeamWorkflowProg
   else if (locked) label = "Upcoming · Locked";
   else if (awaitingRegistration) label = "Team registration required";
   else if (awaitingAssignment) label = "Awaiting brief assignment";
-  else if (step.key === "proposal" && step.status === "awaiting_review") label = "Awaiting AI approval";
+  else if (step.key === "proposal" && step.status === "awaiting_review") label = "Awaiting approval";
   else if (step.key === "evaluation") label = "Awaiting evaluation";
   let explanation = unlockMessages[step.key];
   if (opensLater) explanation = `Opens ${formatUtcDeadline(step.startDate)}`;

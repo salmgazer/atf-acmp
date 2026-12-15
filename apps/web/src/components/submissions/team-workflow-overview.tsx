@@ -229,9 +229,9 @@ function StageCard({ step, state, progress }: {
 
         {step.key === "proposal" && (
           <>
-            {isCurrent && <p>Submit your proposal for review. Your team can work on the warmup during proposal review once everyone finishes the 40 lessons and earns their learning certificate.</p>}
+            {isCurrent && <p>Team warmup opens when you submit your proposal for review.</p>}
             {!state.locked && proposal && !progress.learningComplete && proposal.status !== "draft" && (
-              <p className="text-amber-800 dark:text-amber-300">Your proposal is recorded. The team can advance once every member completes learning and holds their certificate.</p>
+              <p className="text-amber-800 dark:text-amber-300">Your proposal is recorded. Every member must complete learning and hold their certificate before the final build stage.</p>
             )}
             {proposal?.status && !state.locked && (
               <p className="font-semibold text-foreground">

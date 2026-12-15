@@ -145,15 +145,21 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     clocks = await resolveTeamStageTiming(db.manager, team);
     expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: true, startedAt: approvedAt.toISOString(), dueAt: new Date(approvedAt.getTime() + 7 * days).toISOString() });
   });
-  it('does not unlock warmup when certificate evidence fails the personal proposal deadline', async () => {
+  it('opens warmup when certificate evidence fails the personal proposal deadline and keeps build locked', async () => {
     await enable(); await assign();
     await resolveTeamStageTiming(db.manager, team);
-    await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date(), content: { briefId: team.briefId } });
+    const submittedAt = new Date();
+    await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt, content: { briefId: team.briefId } });
     await db.getRepository(TeamStageTiming).update({ teamId: team.id, stageId: stages[2].id }, { dueAt: new Date('2026-10-01Z') });
     const clocks = await resolveTeamStageTiming(db.manager, team);
     expect(clocks.get(stages[2].id)?.completedAt).toBeNull();
-    expect(clocks.get(stages[3].id)).toMatchObject({ unlocked: false, startedAt: null, dueAt: null });
-    expect((await workflow.progress(team.id)).steps[3].status).toBe('locked');
+    expect(clocks.get(stages[3].id)).toMatchObject({
+      unlocked: true, startedAt: submittedAt.toISOString(), dueAt: new Date(submittedAt.getTime() + 7 * days).toISOString(),
+    });
+    expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: false, dueAt: null });
+    const progress = await workflow.progress(team.id);
+    expect(progress.learningComplete).toBe(false);
+    expect(progress.steps[3].status).toBe('available');
   });
   it('sends reminders with the individual deadline and never the obsolete cohort deadline', async () => {
     await enable(); await resolveTeamStageTiming(db.manager, team);
@@ -216,20 +222,19 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await enable(); await assign(); await db.getRepository(Participant).softDelete(lead.id);
     await expect(workflow.progress(team.id)).resolves.toMatchObject({ learningComplete: false });
   });
-  it('starts warmup when outstanding learning completion is recorded instead of backdating it to an old certificate date', async () => {
+  it('starts warmup from proposal submission and preserves the deadline after learning is completed', async () => {
     await db.getRepository(Participant).update(lead.id, { learningFinishedAllLessons: false });
     await enable(); await assign();
     const baseline = new Date(Date.now() - days);
     await db.getRepository(Cohort).update(cohort.id, { rollingStartedAt: baseline });
     await db.getRepository(Team).update(team.id, { problemChosenAt: new Date(Date.now() - 3 * days) });
     await db.getRepository(Submission).save({ teamId: team.id, stageId: stages[2].id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date(Date.now() - 2 * days), content: { briefId: team.briefId } });
-    await resolveTeamStageTiming(db.manager, team);
+    const before = (await resolveTeamStageTiming(db.manager, team)).get(stages[3].id)!;
+    expect(before).toMatchObject({ unlocked: true, startedAt: baseline.toISOString(), dueAt: new Date(baseline.getTime() + 7 * days).toISOString() });
     const completionRecorded = new Date();
     await db.getRepository(Participant).update(lead.id, { learningFinishedAllLessons: true, learningImportedAt: completionRecorded });
     const clock = (await resolveTeamStageTiming(db.manager, team)).get(stages[3].id)!;
-    const person = await db.getRepository(Participant).findOneByOrFail({ id: lead.id });
-    expect(clock.startedAt).toBe(person.learningCompletedAt!.toISOString());
-    expect(Date.parse(clock.startedAt!)).toBeGreaterThan(baseline.getTime() + days / 2);
+    expect(clock).toEqual(before);
   });
   it('keeps the entity schema aligned with migrations', async () => { expect((await db.driver.createSchemaBuilder().log()).upQueries.map(q => q.query)).toEqual([]); });
 });

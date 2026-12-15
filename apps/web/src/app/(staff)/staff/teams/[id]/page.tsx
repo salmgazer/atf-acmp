@@ -240,6 +240,7 @@ function TeamDetailContent({ id }: { id: string }) {
   const config = statusConfig[team.status];
   const StatusIcon = config.icon;
   const isDisqualified = team.status === "disqualified";
+  const lead = team.members.find(member => member.role === "lead" && member.status === "confirmed" && member.participant);
 
   const memberCountries = new Set(team.members.filter(member => member.status === "confirmed")
     .map(member => normalizeTeamCountry(member.participant?.country).toLowerCase()).filter(Boolean));
@@ -304,14 +305,21 @@ function TeamDetailContent({ id }: { id: string }) {
               <Badge variant="outline" className="mt-2">{team.recruitmentOpen === false ? "Team complete · Recruitment closed" : "Open to new members"}</Badge>
             </div>
           </div>
-          {!isDisqualified && (
-            <div className="flex flex-wrap gap-2">
-              {!team.brief && (
-                <StaffOnly permission="manage"><Button onClick={() => setShowAssignBriefDialog(true)}>
-                  <FileText className="mr-2 h-4 w-4" />
-                  Assign Brief
-                </Button></StaffOnly>
-              )}
+          <div className="flex flex-wrap items-center gap-2">
+            {lead && (
+              <ViewAsParticipant
+                participantId={lead.participantId}
+                name={`${lead.participant.firstName} ${lead.participant.lastName}`}
+                teamLead
+              />
+            )}
+            {!isDisqualified && !team.brief && (
+              <StaffOnly permission="manage"><Button onClick={() => setShowAssignBriefDialog(true)}>
+                <FileText className="mr-2 h-4 w-4" />
+                Assign Brief
+              </Button></StaffOnly>
+            )}
+            {!isDisqualified && (
               <StaffOnly permission="manage"><Button
                 variant="outline"
                 className="text-destructive"
@@ -320,8 +328,8 @@ function TeamDetailContent({ id }: { id: string }) {
                 <XCircle className="mr-2 h-4 w-4" />
                 Disqualify
               </Button></StaffOnly>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <StaffTeamWorkflow teamId={team.id} />
