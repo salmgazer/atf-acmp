@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ProgrammeFields } from "@/components/submissions/programme-fields";
-import { PROPOSAL_FIELDS } from "@acmp/shared";
+import { PROPOSAL_FIELDS, WARMUP_REVIEW_CHECKS } from "@acmp/shared";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { useState, useEffect } from "react";
 import { StaffLayout } from "@/components/layouts";
@@ -34,6 +34,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -65,6 +66,26 @@ import {
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 
+function WarmupReviewEvidence({ submission }: { submission: AdminSubmission }) {
+  const links = [
+    { label: "Open deployed app", url: submission.content?.deploymentUrl },
+    { label: "Open warmup repository", url: submission.githubUrl },
+  ];
+  const result = submission.feedback?.warmup;
+  return (
+    <section className="space-y-3 rounded-lg border p-4 text-sm" aria-label="Warmup evidence">
+      <div className="flex flex-wrap gap-4">
+        {links.filter(link => typeof link.url === "string" && /^https:\/\//i.test(link.url)).map(({ label, url }) => (
+          <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="font-medium underline">{label}</a>
+        ))}
+      </div>
+      {result?.qualityScore != null && <p className="font-medium">AI quality score {result.qualityScore}%</p>}
+      {result?.summary && <p className="whitespace-pre-wrap">{result.summary}</p>}
+      {result?.passed && <p>Passed live verification.</p>}
+    </section>
+  );
+}
+
 export default function SubmissionsReviewPage() {
   const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
@@ -78,6 +99,8 @@ export default function SubmissionsReviewPage() {
   const [selectedSubmission, setSelectedSubmission] = useState<AdminSubmission | null>(null);
   const [approvalNotes, setApprovalNotes] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
+  const [warmupChecks, setWarmupChecks] = useState<string[]>([]);
+  const isWarmup = selectedSubmission?.stage?.workflowKey === "warmup";
 
   // Get global cohort from store (set by sidebar)
   const globalCohortId = useStaffCohortStore((state) => state.globalCohortId);
@@ -99,7 +122,7 @@ export default function SubmissionsReviewPage() {
   const { data: stages, isLoading: stagesLoading } = useStages(effectiveCohortId);
 
   // Filter to stages that require manual approval
-  const approvalStages = stages?.filter((s) => s.requiresManualApproval) || [];
+  const approvalStages = stages?.filter(s => s.requiresManualApproval || s.workflowKey === "warmup") || [];
 
   const { data: submissionsData, isLoading: submissionsLoading } = usePendingApprovalSubmissions({
     stageId: selectedStageId || undefined,
@@ -113,6 +136,7 @@ export default function SubmissionsReviewPage() {
   const handleApproveClick = (submission: AdminSubmission) => {
     setSelectedSubmission(submission);
     setApprovalNotes("");
+    setWarmupChecks([]);
     setApproveDialogOpen(true);
   };
 
@@ -132,6 +156,8 @@ export default function SubmissionsReviewPage() {
     await approveMutation.mutateAsync({
       id: selectedSubmission.id,
       approvalNotes: approvalNotes || undefined,
+      expectedVersion: isWarmup ? selectedSubmission.version : undefined,
+      warmupChecks: isWarmup ? warmupChecks : undefined,
     });
     setApproveDialogOpen(false);
     setSelectedSubmission(null);
@@ -142,6 +168,7 @@ export default function SubmissionsReviewPage() {
     await rejectMutation.mutateAsync({
       id: selectedSubmission.id,
       rejectionReason: rejectionReason.trim(),
+      expectedVersion: isWarmup ? selectedSubmission.version : undefined,
     });
     setRejectDialogOpen(false);
     setSelectedSubmission(null);
@@ -225,7 +252,7 @@ export default function SubmissionsReviewPage() {
       header: "Status",
       render: (_: unknown, row: AdminSubmission) => (
         <div className="flex items-center gap-2">
-          {getStatusBadge(row.status)}
+          {row.feedback?.warmup?.awaitingLiveReview ? <Badge variant="secondary">Awaiting live verification</Badge> : getStatusBadge(row.status)}
           {row.feedback?.proposalDecisionSource === "ai" && <Badge variant="outline">AI decision</Badge>}
           {row.isLate && (
             <Badge variant="outline" className="text-orange-600 border-orange-300">Late</Badge>
@@ -238,7 +265,7 @@ export default function SubmissionsReviewPage() {
       header: "Actions",
       align: "right" as const,
       render: (_: unknown, row: AdminSubmission) => {
-        const canReview = row.status === "pending_approval" || row.status === "late";
+        const canReview = row.stage?.workflowKey === "warmup" ? row.feedback?.warmup?.awaitingLiveReview : row.status === "pending_approval" || row.status === "late";
         return (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -257,11 +284,11 @@ export default function SubmissionsReviewPage() {
                   <DropdownMenuSeparator />
                   <StaffOnly permission="review"><DropdownMenuItem onClick={() => handleApproveClick(row)}>
                     <CheckCircle2 className="mr-2 h-4 w-4 text-green-600" />
-                    Approve
+                    {row.stage?.workflowKey === "warmup" ? "Verify warmup" : "Approve"}
                   </DropdownMenuItem></StaffOnly>
                   <StaffOnly permission="review"><DropdownMenuItem onClick={() => handleRejectClick(row)}>
                     <XCircle className="mr-2 h-4 w-4 text-red-600" />
-                    Reject
+                    {row.stage?.workflowKey === "warmup" ? "Request changes" : "Reject"}
                   </DropdownMenuItem></StaffOnly>
                 </>
               )}
@@ -411,13 +438,27 @@ export default function SubmissionsReviewPage() {
 
         {/* Approve Dialog */}
         <StaffOnly permission="review"><Dialog open={approveDialogOpen} onOpenChange={setApproveDialogOpen}>
-          <DialogContent>
+          <DialogContent className={isWarmup ? "max-h-[90dvh] overflow-y-auto sm:max-w-2xl" : undefined}>
             <DialogHeader>
-              <DialogTitle>Approve Submission</DialogTitle>
+              <DialogTitle>{isWarmup ? "Verify team warmup" : "Approve Submission"}</DialogTitle>
               <DialogDescription>
-                Approve this submission from {selectedSubmission?.team?.name || "the team"} for {selectedSubmission?.stage?.name || "this stage"}.
+                {isWarmup ? "Use disposable accounts in a separate browser profile to check the deployed app. Inspect the repository for the required source evidence." : `Approve this submission from ${selectedSubmission?.team?.name || "the team"} for ${selectedSubmission?.stage?.name || "this stage"}.`}
               </DialogDescription>
             </DialogHeader>
+            {isWarmup && selectedSubmission && (
+              <div className="space-y-4">
+                <WarmupReviewEvidence submission={selectedSubmission} />
+                <fieldset className="space-y-3">
+                  <legend className="mb-2 font-medium">Required checks</legend>
+                  {WARMUP_REVIEW_CHECKS.map(({ id, label }) => (
+                    <label key={id} className="flex items-start gap-3 text-sm">
+                      <Checkbox className="mt-0.5" checked={warmupChecks.includes(id)} onCheckedChange={checked => setWarmupChecks(previous => checked === true ? [...previous, id] : previous.filter(check => check !== id))} />
+                      {label}
+                    </label>
+                  ))}
+                </fieldset>
+              </div>
+            )}
             <div className="space-y-4">
               <div className="space-y-2">
                 <Label>Approval Notes (Optional)</Label>
@@ -433,13 +474,13 @@ export default function SubmissionsReviewPage() {
               <Button variant="outline" onClick={() => setApproveDialogOpen(false)}>
                 Cancel
               </Button>
-              <Button onClick={handleConfirmApprove} disabled={approveMutation.isPending}>
+              <Button onClick={handleConfirmApprove} disabled={approveMutation.isPending || (isWarmup && warmupChecks.length !== WARMUP_REVIEW_CHECKS.length)}>
                 {approveMutation.isPending ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
                   <CheckCircle2 className="mr-2 h-4 w-4" />
                 )}
-                Approve
+                {isWarmup ? "Mark warmup passed" : "Approve"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -449,7 +490,7 @@ export default function SubmissionsReviewPage() {
         <StaffOnly permission="review"><Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Reject Submission</DialogTitle>
+              <DialogTitle>{isWarmup ? "Request warmup changes" : "Reject Submission"}</DialogTitle>
               <DialogDescription>
                 Reject this submission from {selectedSubmission?.team?.name || "the team"}. Please provide a reason.
               </DialogDescription>
@@ -479,7 +520,7 @@ export default function SubmissionsReviewPage() {
                 ) : (
                   <XCircle className="mr-2 h-4 w-4" />
                 )}
-                Reject
+                {isWarmup ? "Request changes" : "Reject"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -539,7 +580,8 @@ export default function SubmissionsReviewPage() {
 
                   {selectedSubmission.stage?.workflowKey === "proposal" && <div className="space-y-4"><Link className="underline" href={`/staff/submissions/proposals/${selectedSubmission.id}`}>Score and review this proposal</Link><ProgrammeFields fields={PROPOSAL_FIELDS} answers={selectedSubmission.content} readOnly /></div>}
                   {/* Additional Content Fields */}
-                  {selectedSubmission.stage?.workflowKey !== "proposal" && selectedSubmission.content && Object.keys(selectedSubmission.content).filter(k => k !== 'textContent').length > 0 && (
+                  {isWarmup && <WarmupReviewEvidence submission={selectedSubmission} />}
+                  {selectedSubmission.stage?.workflowKey !== "proposal" && !isWarmup && selectedSubmission.content && Object.keys(selectedSubmission.content).filter(k => k !== 'textContent').length > 0 && (
                     <div className="space-y-2">
                       <h4 className="font-medium">Additional Fields</h4>
                       <div className="bg-muted/50 rounded-lg p-4 space-y-2">
@@ -593,7 +635,7 @@ export default function SubmissionsReviewPage() {
                   )}
 
                   {/* GitHub Link - from team */}
-                  {selectedSubmission.team?.githubRepoUrl && (
+                  {!isWarmup && selectedSubmission.team?.githubRepoUrl && (
                     <div className="space-y-2">
                       <h4 className="font-medium flex items-center gap-2">
                         <Github className="h-4 w-4" />
@@ -679,7 +721,7 @@ export default function SubmissionsReviewPage() {
               <Button variant="outline" onClick={() => setViewDialogOpen(false)}>
                 Close
               </Button>
-              {(selectedSubmission?.status === "pending_approval" || selectedSubmission?.status === "late") && (
+              {selectedSubmission && (isWarmup ? selectedSubmission.feedback?.warmup?.awaitingLiveReview : selectedSubmission.status === "pending_approval" || selectedSubmission.status === "late") && (
                 <div className="flex gap-2">
                   <StaffOnly permission="review"><Button
                     variant="outline"
@@ -689,7 +731,7 @@ export default function SubmissionsReviewPage() {
                     }}
                   >
                     <XCircle className="h-4 w-4 mr-1" />
-                    Reject
+                    {isWarmup ? "Request changes" : "Reject"}
                   </Button></StaffOnly>
                   <StaffOnly permission="review"><Button
                     onClick={() => {
@@ -698,7 +740,7 @@ export default function SubmissionsReviewPage() {
                     }}
                   >
                     <CheckCircle2 className="h-4 w-4 mr-1" />
-                    Approve
+                    {isWarmup ? "Verify warmup" : "Approve"}
                   </Button></StaffOnly>
                 </div>
               )}

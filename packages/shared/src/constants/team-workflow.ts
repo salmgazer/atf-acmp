@@ -10,6 +10,17 @@ export const TEAM_WORKFLOW_STEPS = [
 export type TeamWorkflowStep = typeof TEAM_WORKFLOW_STEPS[number]["key"];
 export type FormAnswers = Record<string, unknown>;
 
+export const WARMUP_REVIEW_CHECKS = [
+  { id: "deployment", label: "The submitted app serves the intended to-do app at a public HTTPS URL on desktop and mobile." },
+  { id: "authentication", label: "Sign-up, login and logout work. Sessions survive refresh, signed-out visitors are sent to login, and empty fields, wrong credentials and duplicate accounts show clear errors." },
+  { id: "lists", label: "A signed-in user can create, rename and delete a named list, with confirmation before deletion, and sees only their own lists." },
+  { id: "items", label: "Users can add, edit, complete, reopen and delete items. They can distinguish completed items, and each list displays the correct number of open items." },
+  { id: "data", label: "The source shows server-side storage and ownership checks. The same account sees its data in a separate browser session, and a different account can access only its own data." },
+  { id: "security", label: "The source shows password hashing or managed authentication. Credentials and secrets are kept out of the repository, and the deployed app uses HTTPS." },
+  { id: "usability", label: "A first-time user can sign up, create a list and complete an item without instructions on a phone and a desktop." },
+  { id: "deliverables", label: "The reviewable repo includes a README describing the app, stack, hosting, local setup and known issues. A disposable test login has at least one list with completed and open items." },
+] as const;
+
 export const PROPOSAL_REVIEW_RUBRIC_VERSION = 1;
 export const PROPOSAL_REVIEW_CRITERIA = [
   { id: "problem", name: "Understanding of the problem", description: "Explain the approved brief, intended users and what the team learned about their needs." },

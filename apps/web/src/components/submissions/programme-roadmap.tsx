@@ -16,8 +16,8 @@ const unlockMessages: Record<WorkflowStep["key"], string> = {
   problem: "Form or join a team first.",
   proposal: "Available once your team's problem brief is approved and assigned.",
   warmup: "Opens as soon as your team submits its proposal.",
-  evaluation: "Opens after proposal submission and completes when the warmup passes AI evaluation.",
-  build: "Available after your proposal is approved, the warmup passes AI evaluation and all members complete learning.",
+  evaluation: "Opens after proposal submission and completes when ATF verifies the warmup.",
+  build: "Available after your proposal is approved, the warmup passes verification and all members complete learning.",
 };
 
 export function workflowStepState(step: WorkflowStep, progress: TeamWorkflowProgress) {

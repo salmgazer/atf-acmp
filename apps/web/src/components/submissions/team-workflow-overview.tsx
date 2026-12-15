@@ -258,14 +258,15 @@ function StageCard({ step, state, progress }: {
         {step.key === "warmup" && (
           <>
             {!state.locked && !step.completed && <p>Build and deploy ATF’s to-do-list exercise. Submit the web app URL and its public repository for AI evaluation.</p>}
-            {warmup?.result && <Feedback label="AI feedback">{warmup.result.summary}</Feedback>}
+            {warmup?.status === "pending_approval" && <p>Awaiting live verification.</p>}
+            {warmup?.result && <Feedback label="Evaluation feedback">{warmup.result.summary}</Feedback>}
             {warmup?.rejectionReason && <Feedback label="Changes needed">{warmup.rejectionReason}</Feedback>}
           </>
         )}
 
         {step.key === "evaluation" && (
           <>
-            <p>No separate form is required.{!state.locked && " This stage completes when your warmup passes AI evaluation. The build stage also requires an approved proposal."}</p>
+            <p>No separate form is required.{!state.locked && " This stage completes when ATF verifies your warmup. The build stage also requires an approved proposal."}</p>
             {proposal?.approvalNotes && <Feedback label="Feedback">{proposal.approvalNotes}</Feedback>}
           </>
         )}

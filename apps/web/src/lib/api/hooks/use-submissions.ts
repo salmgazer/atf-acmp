@@ -30,7 +30,7 @@ export interface Submission {
   evaluatedAt?: string;
   evaluationNotes?: string;
   feedback?: {
-    warmup?: { passed: boolean; qualityScore?: number; summary: string };
+    warmup?: { passed: boolean; awaitingLiveReview?: boolean; verifiedChecks?: string[]; qualityScore?: number; summary: string };
     proposalScores?: Record<string, number>;
     proposalDecisionSource?: "ai";
     strengths?: string[];
@@ -239,8 +239,8 @@ export function useAdminSubmission(id: string) {
 export function useApproveSubmission() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, approvalNotes, expectedVersion }: { id: string; approvalNotes?: string; expectedVersion?: number }) =>
-      api.post<AdminSubmission>(`/admin/submissions/${id}/approve`, { approvalNotes, expectedVersion }),
+    mutationFn: ({ id, approvalNotes, expectedVersion, warmupChecks }: { id: string; approvalNotes?: string; expectedVersion?: number; warmupChecks?: string[] }) =>
+      api.post<AdminSubmission>(`/admin/submissions/${id}/approve`, { approvalNotes, expectedVersion, warmupChecks }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminSubmissionKeys.all });
       toast.success("Submission approved");

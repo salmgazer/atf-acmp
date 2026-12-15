@@ -66,7 +66,8 @@ export class EvaluationsService {
   async triggerBatchEvaluation(dto: TriggerEvaluationDto): Promise<{ queued: number; skipped: number; jobs: EvaluationJob[] }> {
     const stage = await this.stageRepo.findOne({ where: { id: dto.stageId, cohortId: dto.cohortId } });
     if (!stage?.isActive || !stage.requiresAiEvaluation) throw new BadRequestException("Stage is not eligible for AI evaluation");
-    const allowed = stage.workflowKey === "proposal" ? PROPOSAL_REVIEW_STATUSES : stage.requiresManualApproval
+    const allowed = stage.workflowKey === "proposal" ? PROPOSAL_REVIEW_STATUSES : stage.workflowKey === "warmup"
+      ? [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE] : stage.requiresManualApproval
       ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
     const submissions = await this.submissionRepo.find({ where: { stageId: stage.id, status: In(allowed) } });
     const jobs: EvaluationJob[] = [];
@@ -100,7 +101,8 @@ export class EvaluationsService {
       return job;
     }
     const submission = await this.submissionRepo.findOne({ where: { teamId, stageId } });
-    const allowed = stage.requiresManualApproval ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
+    const allowed = stage.workflowKey === "warmup" ? [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE] : stage.requiresManualApproval
+      ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
     if (!submission || !allowed.includes(submission.status)) throw new BadRequestException("An eligible submitted or approved submission is required");
     const existing = await this.evaluationJobRepo.findOne({ where: { teamId, stageId, status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) } });
     if (existing) throw new BadRequestException("Evaluation already in progress for this team");

@@ -23,7 +23,7 @@ import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed, assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
-import { isQualifiedBuilder } from "@acmp/shared";
+import { isQualifiedBuilder, WARMUP_REVIEW_CHECKS } from "@acmp/shared";
 jest.mock("@/modules/evaluations/warmup-deployment", () => ({ ...jest.requireActual("@/modules/evaluations/warmup-deployment"), inspectWarmupDeployment: jest.fn() }));
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 (databaseUrl ? describe : describe.skip)("Builder confirmation and warmup gates with PostgreSQL", () => {
@@ -70,11 +70,15 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     proposal = await db.getRepository(Submission).save({ teamId: team.id, stageId: proposalStage.id, status: SubmissionStatus.APPROVED, submittedAt, approvedAt: submittedAt, content: { briefId: team.briefId } });
   });
   const answers = () => ({ preferredLanguage: "Other", otherLanguage: "Elixir", languageProficiency: "Beginner", developmentExperience: true, testingExperience: true, deploymentExperience: true });
-  const payload = () => ({ stageId: warmup.id, content: { deploymentUrl: "https://warmup.example.test/", repositoryUrl: "https://github.com/example/warmup" } });
-  async function evaluate() {
+  const payload = () => ({ stageId: warmup.id, content: { deploymentUrl: "https://warmup.example.test/", repositoryUrl: "https://github.com/example/warmup", testAccountShared: true } });
+  const completeChecklist = WARMUP_REVIEW_CHECKS.map(check => check.id);
+  async function evaluate(verify = true) {
     const job = await db.getRepository(EvaluationJob).findOneOrFail({ where: { teamId: team.id }, order: { createdAt: "DESC" } });
     await processor.process({ id: job.id, data: { teamId: team.id, stageId: warmup.id, cohortId: cohort.id, evaluationJobId: job.id }, attemptsMade: 0, opts: { attempts: 1 } } as any);
-    return db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    const reviewed = await db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    return verify && reviewed.status === SubmissionStatus.PENDING_APPROVAL
+      ? submissions.approveSubmission(reviewed.id, randomUUID(), { expectedVersion: reviewed.version, warmupChecks: completeChecklist })
+      : reviewed;
   }
   async function passedButUnstarted() {
     await submissions.submit(lead.id, payload());
@@ -111,18 +115,39 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(0);
   });
   it("durably queues AI review, ignores client pass claims, and unlocks building after an approved proposal and successful warmup", async () => {
-    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Complete Team warmup and pass its AI evaluation to unlock the Build phase");
+    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Complete Team warmup and pass verification to unlock the Build phase");
     const input = payload(); Object.assign(input.content, { passed: true, evaluation: { passed: true } });
     const submitted = await submissions.submit(lead.id, input);
     expect(submitted.content).not.toHaveProperty("passed");
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(1);
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Team warmup");
-    const result = await evaluate(); expect(result).toMatchObject({ status: "evaluated", feedback: { warmup: { passed: true, qualityScore: 66.67 } } });
+    const review = await evaluate(false);
+    expect(review).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: true, qualityScore: 66.67 } } });
+    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Team warmup");
+    const reviewer = randomUUID();
+    await expect(submissions.approveSubmission(review.id, reviewer, { expectedVersion: review.version, warmupChecks: completeChecklist.slice(1) })).rejects.toThrow("Verify every required");
+    await expect(submissions.approveSubmission(review.id, reviewer, { expectedVersion: review.version + 1, warmupChecks: completeChecklist })).rejects.toThrow("changed");
+    const result = await submissions.approveSubmission(review.id, reviewer, { expectedVersion: review.version, warmupChecks: completeChecklist });
+    expect(result).toMatchObject({ status: "evaluated", approvedBy: reviewer, feedback: { warmup: { passed: true, awaitingLiveReview: false, qualityScore: 66.67, verifiedChecks: completeChecklist } } });
     await expect(assertProposalPassed(db.manager, team)).resolves.toBeUndefined();
     await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
     const progress = await workflow.progress(team.id);
     expect(progress.steps.map(s => s.key)).toEqual(["team", "problem", "proposal", "warmup", "evaluation", "build"]);
     expect(progress.steps.map(s => s.completed)).toEqual([true, true, true, true, true, false]);
+  });
+
+  it("allows staff to review code directly when source is unavailable to the AI", async () => {
+    (processor as any).analyzeGitHub.mockResolvedValueOnce(undefined);
+    const input = payload();
+    input.content.repositoryUrl = "https://gitlab.com/team/warmup";
+    const submitted = await submissions.submit(lead.id, input);
+    const pending = await evaluate(false);
+    expect(pending.id).toBe(submitted.id);
+    expect(pending).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: true } } });
+    expect(pending.feedback?.warmup?.qualityScore).toBeUndefined();
+    expect(ai.evaluateSubmission).not.toHaveBeenCalled();
+    const returned = await submissions.rejectSubmission(pending.id, randomUUID(), { expectedVersion: pending.version, rejectionReason: "List data did not appear in a separate session." });
+    expect(returned).toMatchObject({ status: "rejected", rejectionReason: "List data did not appear in a separate session.", feedback: { warmup: { awaitingLiveReview: false, passed: false } } });
   });
 
   it("evaluates warmup before proposal approval and learning completion, then starts the build clock once both pass", async () => {
