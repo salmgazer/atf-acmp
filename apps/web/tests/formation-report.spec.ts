@@ -17,16 +17,26 @@ async function setup(page: Page, context: BrowserContext, options: { role?: stri
   await context.addCookies([{ name: 'auth_token', value: 'present', url: 'http://localhost:63781' }, { name: 'auth_portal', value: 'staff', url: 'http://localhost:63781' }]);
   await page.addInitScript(({ user, cohortId }) => { localStorage.setItem('auth_token', 'synthetic'); localStorage.setItem('acmp-auth-store', JSON.stringify({ state: { user, token: 'synthetic', portal: 'staff', isAuthenticated: true }, version: 0 })); localStorage.setItem('acmp-staff-cohort-store', JSON.stringify({ state: { globalCohortId: cohortId }, version: 0 })); }, { user, cohortId });
   await page.routeWebSocket(/socket\.io/, socket => socket.close()); await page.route('**/*onesignal*', route => route.abort());
-  const rows = Array.from({ length: 536 }, (_, i) => row(i, i < 473));
+  let rows = Array.from({ length: 536 }, (_, i) => row(i, i < 473));
   const imported = { ...row(9999, false), participant: { ...row(9999).participant, status: 'imported', onboardingComplete: false }, reason: 'onboarding_incomplete' as const };
-  const requests: URL[] = [], writes: string[] = [], errors: string[] = []; let fail = options.fail;
+  const requests: URL[] = [], writes: string[] = [], errors: string[] = [], releaseThresholds: number[] = []; let fail = options.fail;
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname; let data: unknown = [];
     if (request.method() !== 'GET') writes.push(path);
     if (path.endsWith('/auth/me')) data = user;
     else if (path.endsWith('/cohorts')) data = { data: [{ id: cohortId, name: 'Synthetic cohort', status: 'active', groups: ['Batch A', 'Batch B'] }], total: 1 };
-    else if (path.includes('/formation/report')) {
+    else if (path.endsWith('/formation/report/pending-release')) {
+      const releasing = request.method() === 'POST';
+      const threshold = releasing ? request.postDataJSON().minWaitingDays : Number(url.searchParams.get('minWaitingDays'));
+      const qualifies = (item: FormationReportRow) => item.reason === 'pending_approval' && item.waitingDays != null && item.waitingDays >= threshold;
+      const count = rows.filter(qualifies).length;
+      if (releasing) {
+        releaseThresholds.push(threshold);
+        rows = rows.filter(item => !qualifies(item));
+      }
+      data = releasing ? { released: count } : { eligible: count };
+    } else if (path.includes('/formation/report')) {
       requests.push(url);
       if (fail) return route.fulfill({ status: 503, json: { message: 'Report temporarily unavailable' } });
       const scope = url.searchParams.get('scope') || 'ready', country = url.searchParams.get('country'), group = url.searchParams.get('group'), search = (url.searchParams.get('search') || '').toLowerCase(), reason = url.searchParams.get('reason');
@@ -55,8 +65,25 @@ async function setup(page: Page, context: BrowserContext, options: { role?: stri
     await route.fulfill({ json: data });
   });
   await page.goto('/staff/teams');
-  return { requests, writes, errors, recover: () => { fail = false; } };
+  return { requests, writes, errors, releaseThresholds, recover: () => { fail = false; } };
 }
+
+test('staff preview a custom waiting threshold and confirm a cohort-wide release', async ({ page, context }) => {
+  const state = await setup(page, context);
+  await page.getByRole('button', { name: 'Participant breakdown', exact: true }).click();
+  const report = page.getByRole('region', { name: 'Participant formation breakdown' });
+  await report.getByRole('button', { name: 'Release pending requests', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Return participants to the matching pool' });
+  const confirm = dialog.getByRole('button', { name: 'Confirm release' });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Minimum days waiting').fill('10');
+  await expect(dialog).toContainText('237 requests qualify for release');
+  expect(state.writes).toEqual([]);
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  expect(state.releaseThresholds).toEqual([10]);
+  await expect(report.getByRole('button', { name: 'Awaiting team approval (236)', exact: true })).toBeVisible();
+});
 
 test('wizard reconciles Ready counts and exposes navigable participants, teams and leads by reason', async ({ page, context }) => {
   const state = await setup(page, context);
