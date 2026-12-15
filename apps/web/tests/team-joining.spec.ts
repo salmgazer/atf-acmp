@@ -61,13 +61,18 @@ for (const noTeamResponse of ['empty', 'json-null'] as const) {
   });
 }
 
-test('cards count confirmed members only and disable full teams', async ({ page, context }) => {
-  await setup(page, context, { open: [team('Available team', 4, true), team('Full team', 5)] });
+test('cards show confirmed rosters and reserve capacity for pending requests', async ({ page, context }) => {
+  await setup(page, context, { open: [team('Available team', 3, true), team('Reserved team', 4, true), team('Full team', 5)] });
   const available = page.getByRole('article', { name: 'Available team', exact: true });
-  await expect(available).toContainText('4 confirmed members');
+  await expect(available).toContainText('3 confirmed members');
   await expect(available).toContainText('1 spot left');
   await expect(available.getByRole('button', { name: 'Join', exact: true })).toBeEnabled();
   await expect(available).not.toContainText('PendingApplicant');
+  const reserved = page.getByRole('article', { name: 'Reserved team', exact: true });
+  await expect(reserved).toContainText('4 confirmed members');
+  await expect(reserved).toContainText('0 spots left');
+  await expect(reserved.getByRole('button', { name: 'Full', exact: true })).toBeDisabled();
+  await expect(reserved).not.toContainText('PendingApplicant');
   const full = page.getByRole('article', { name: 'Full team', exact: true });
   await expect(full).toContainText('0 spots left');
   await expect(full.getByRole('button', { name: 'Full', exact: true })).toBeDisabled();
