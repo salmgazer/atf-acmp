@@ -12,8 +12,8 @@ export function StageCountdown({ timing, deadline, completed = false, locked = f
   const due = timing ? timing.dueAt : deadline;
   if (completed && !due) return null;
   if (timing && !due && timing.allowedDays) {
-    const start = workflowKey === "warmup" ? "you submit the proposal and complete the learning checks"
-      : workflowKey === "build" ? "your proposal is approved and your warmup passes"
+    const start = workflowKey === "warmup" ? "you submit the proposal"
+      : workflowKey === "build" ? "your proposal is approved, your warmup passes and your team completes learning"
         : `${timing.previousStageName || "the previous step"} is completed`;
     return <p className="text-xs text-muted-foreground">{timing.allowedDays} days after {start}. The countdown has not started.</p>;
   }

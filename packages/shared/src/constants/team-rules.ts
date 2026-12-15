@@ -18,6 +18,9 @@ export interface TeamRuleCohort {
   teamRuleDeadlines?: { joining?: string | null; certification?: string | null };
 }
 export interface TeamRuleIssue { code: string; message: string; participantId?: string }
+export const isLearningCertificationIssue = ({ code }: TeamRuleIssue) =>
+  code === "certificate" || code === "certificate_date" || code === "certificate_deadline";
+
 export interface TeamRuleReport {
   buildActivation?: { mode: "automatic" | "manual"; ready: boolean; started: boolean; blockers: string[] };
   timingMode?: "fixed" | "rolling"; formationOpen?: boolean;

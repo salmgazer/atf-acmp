@@ -1,4 +1,4 @@
-import { evaluateTeamRules, TEAM_WORKFLOW_STEPS } from "@acmp/shared";
+import { evaluateTeamRules, isLearningCertificationIssue, TEAM_WORKFLOW_STEPS } from "@acmp/shared";
 import { isParticipantView } from "@/auth/participant-view-context";
 import { EntityManager } from "typeorm";
 import { BadRequestException } from "@nestjs/common";
@@ -56,12 +56,13 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     ) : null;
     const old = await db.find(TeamStageTiming, { where: { teamId: team.id } });
     const baseline = current.cohort.rollingStartedAt || current.createdAt;
+    const warmupReadyAt = problemChosen && submittedAt ? submittedAt : null;
+    const evaluateAt = warmupReadyAt && warmupPassedAt ? later(warmupReadyAt, warmupPassedAt) : null;
     const schedule = (learningEligible: boolean) => {
-      const warmupReadyAt = problemChosen && submittedAt && learningEligible ? later(submittedAt, learningReadyAt) : null;
-      const evaluateAt = warmupReadyAt && warmupPassedAt ? later(warmupReadyAt, warmupPassedAt) : null;
+      const learningAndProposalReadyAt = warmupReadyAt && learningEligible ? later(warmupReadyAt, learningReadyAt) : null;
       const proposalCompletedAt = proposalStage.requirements?.proposalAiAutoApproval
-        ? warmupReadyAt && approvedAt && later(warmupReadyAt, approvedAt)
-        : proposal?.status === SubmissionStatus.REJECTED ? null : warmupReadyAt;
+        ? learningAndProposalReadyAt && approvedAt && later(learningAndProposalReadyAt, approvedAt)
+        : proposal?.status === SubmissionStatus.REJECTED ? null : learningAndProposalReadyAt;
       const times: Record<string, Date | null | undefined> = {
         team: current.createdAt,
         problem: problemChosen ? later(current.problemChosenAt, current.registeredAt, current.createdAt) : null,
@@ -70,14 +71,14 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
         evaluation: evaluateAt,
         build: final?.submittedAt && final.content.briefId === current.briefId && !["draft", "rejected"].includes(final.status) ? final.submittedAt : null,
       };
-      // Warmup and evaluation run alongside proposal review. Build starts when both checks pass.
+      // Warmup runs alongside proposal review and learning. Build requires all three.
       const prerequisites = new Map<string, Date | null>();
       const events = new Map<string, Date | null>();
       for (const key of keys) {
         const stage = byKey(key)!;
         let prerequisite = stage.previousStageId ? events.get(stage.previousStageId) || null : null;
         if (key === "warmup" || key === "evaluation") prerequisite = warmupReadyAt;
-        if (key === "build") prerequisite = evaluateAt && approvedAt && later(evaluateAt, approvedAt);
+        if (key === "build") prerequisite = learningAndProposalReadyAt && evaluateAt && approvedAt && later(learningAndProposalReadyAt, evaluateAt, approvedAt);
         prerequisites.set(stage.id, prerequisite);
         events.set(stage.id, !stage.previousStageId || prerequisite ? times[key] || null : null);
       }
@@ -87,7 +88,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const certification = records.find(record => record.stageId === proposalStage.id)?.dueAt?.toISOString() || null;
     const learningIssues = evaluateTeamRules({ ...current.cohort, teamRuleDeadlines: { joining: null, certification } }, members,
       { registeredAt: current.registeredAt, challengeStartedAt: current.challengeStartedAt }).challengeIssues;
-    if (learningComplete && learningIssues.some(issue => ["certificate", "certificate_date", "certificate_deadline"].includes(issue.code))) {
+    if (learningComplete && learningIssues.some(isLearningCertificationIssue)) {
       ({ records, prerequisites } = schedule(false));
     }
     const result = new Map<string, TeamClock>();

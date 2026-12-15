@@ -7,7 +7,7 @@ import { EvaluationJob, EvaluationJobStatus } from "@/database/entities/evaluati
 import { assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { afterCommit } from "@/common/decorators/transactional.decorator";
 import { assertProblemChosen, assertProposalPassed } from "@/common/services/team-workflow";
-import { PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, validateProgrammeForm } from "@acmp/shared";
+import { isLearningCertificationIssue, PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, validateProgrammeForm } from "@acmp/shared";
 import { parseStageTimestamp } from "@/common/services/stage-time";
 import { assertChallengeStarted } from "@/common/services/team-rules";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -459,7 +459,8 @@ export class SubmissionsService {
     } else if (stage.workflowKey === "warmup") {
       await assertProposalReadyForWarmup(this.teamRepository.manager, team);
       const { report } = await assertProblemChosen(this.teamRepository.manager, team.id);
-      if (!report.canStartChallenge) throw new BadRequestException(report.challengeIssues.map(issue => issue.message).join("; "));
+      const warmupIssues = report.challengeIssues.filter(issue => !isLearningCertificationIssue(issue));
+      if (warmupIssues.length) throw new BadRequestException(warmupIssues.map(issue => issue.message).join("; "));
       if (!stage.requirements.exerciseUrl) throw new BadRequestException("ATF has not configured the warmup exercise link yet");
       if (final) {
         try { if (typeof content?.deploymentUrl !== "string" || content.deploymentUrl.length > 2000) throw new Error(); const url = new URL(content.deploymentUrl); if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443") throw new Error(); } catch { throw new BadRequestException("Provide the public HTTPS URL of your deployed warmup web app"); }
