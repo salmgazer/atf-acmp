@@ -1,4 +1,4 @@
-import { resolveTeamStageTiming } from "./team-stage-timing";
+import { applyTeamStageTiming, resolveTeamStageTiming } from "./team-stage-timing";
 import { assertProposalPassed } from "./team-workflow";
 import { resolveCohortTeamDeadlines } from "./cohort-team-deadlines";
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
@@ -26,6 +26,13 @@ export async function teamRuleContext(manager: EntityManager, teamId: string) {
     const stages = await manager.find(Stage, { where: { cohortId: team.cohortId } });
     const proposal = stages.find(stage => stage.workflowKey === "proposal");
     team.cohort.teamRuleDeadlines = { joining: null, certification: proposal ? stageTimings.get(proposal.id)?.dueAt || null : null };
+  }
+  if (team.cohort.stageTimingMode !== "rolling" && team.cohort.learningCertificationStageId) {
+    const stage = await manager.findOneBy(Stage, { id: team.cohort.learningCertificationStageId });
+    if (stage) {
+      await applyTeamStageTiming(manager, stage, team);
+      team.cohort.teamRuleDeadlines = { joining: team.cohort.teamRuleDeadlines?.joining || null, certification: stage.deadline.toISOString() };
+    }
   }
   const problemCountry = team.brief ? briefCountry(team.brief) : undefined;
   const report = evaluateTeamRules(team.cohort, members, { builderPolicy: builderRequirementForTeam(team.builderPolicy), competitionCountry: team.competitionCountry, problemCountry, hasBrief: !!team.briefId,
@@ -117,6 +124,9 @@ export async function assertMemberAdmission(manager: EntityManager, teamId: stri
   return assertParticipantTeamAdmission(manager, team.cohort, participantId, members);
 }
 export async function clearTeamRegistration(manager: EntityManager, teamId: string) {
+  const { team, report } = await teamRuleContext(manager, teamId);
+  const issues = report.registrationIssues.filter(issue => !(team.cohort.status === CohortStatus.EVALUATION && issue.code === "cohort_inactive"));
+  if (team.registeredAt && team.status !== TeamStatus.DISQUALIFIED && !issues.length) return;
   await manager.createQueryBuilder().update(Team).set({ registeredAt: null, challengeStartedAt: null, status: TeamStatus.FORMING }).where("id = :id AND status <> :disqualified", { id: teamId, disqualified: TeamStatus.DISQUALIFIED }).execute();
 }
 export async function assertChallengeStarted(manager: EntityManager, teamId: string) {

@@ -166,7 +166,7 @@ export function ChatView({
               readOnly={!!view}
             />
             <MessageList
-              key={selectedChannelId}
+              key={`messages:${selectedChannelId}`}
               channelId={selectedChannelId}
               currentUserId={currentUserId}
               currentUserType={currentUserType}
@@ -179,7 +179,7 @@ export function ChatView({
               <p className="shrink-0 border-t p-4 text-sm text-muted-foreground">Read-only conversation</p>
             ) : (
               <MessageInput
-                key={selectedChannelId}
+                key={`composer:${selectedChannelId}`}
                 channelId={selectedChannelId}
                 channelName={channel.name}
                 initialDraft={drafts.current.get(selectedChannelId)}

@@ -21,9 +21,13 @@ import { toast } from "sonner";
 export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" | "proposal" | "build"; stageId?: string }) {
   const view = useAuthStore(state => state.user?.impersonation);
   const client = useQueryClient(), workflow = useTeamWorkflow(), own = useOwnTeamBrief(kind === "brief");
-  const stage = useStage(stageId), existing = useMySubmissionForStage(stageId);
+  const stage = useStage(stageId, true), existing = useMySubmissionForStage(stageId, true);
   const draft = useSaveDraft(), submit = useSubmitSubmission();
   const [answers, setAnswers] = useState<FormAnswers>({}), [files, setFiles] = useState<FileUrl[]>([]), [videoUrl, setVideoUrl] = useState("");
+  const [dirty, setDirty] = useState(false), [version, setVersion] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(timer); }, []);
   const [errors, setErrors] = useState<string[]>([]), [uploading, setUploading] = useState(false), [saved, setSaved] = useState(false);
   const current = kind === "brief" ? own.data : existing.data;
   const proposalUpdate = workflow.data?.proposal;
@@ -35,8 +39,8 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   }, [kind, existing.data, proposalUpdate?.id, proposalUpdate?.status, refetchSubmission]);
   useEffect(() => {
     const record = kind === "brief" ? own.data : existing.data;
-    if (record) { setAnswers("answers" in record ? record.answers : record.content); setFiles(record.fileUrls || []); setVideoUrl("videoUrl" in record ? record.videoUrl || "" : ""); }
-  }, [kind, own.data, existing.data]);
+    if (record && !dirty) { setVersion("version" in record ? Number(record.version) || 0 : 0); setAnswers("answers" in record ? record.answers : record.content); setFiles(record.fileUrls || []); setVideoUrl("videoUrl" in record ? record.videoUrl || "" : ""); }
+  }, [kind, own.data, existing.data, dirty]);
   const briefSave = useMutation({ mutationFn: (final: boolean) => api.post("/team-workflow/brief", { answers, fileUrls: files, submit: final }), onSuccess: () => client.invalidateQueries({ queryKey: workflowKey }) });
   const busy = draft.isPending || submit.isPending || briefSave.isPending || uploading;
   if (workflow.isLoading || (kind === "brief" ? own.isLoading : stage.isLoading || existing.isLoading)) return <p role="status">Loading submission…</p>;
@@ -45,17 +49,19 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const team = workflow.data.team;
   if (kind === "brief" && team.briefPreference !== "own") return <p>Choose “Create our own brief” on your team page first. <Link href="/participant/team" className="underline">Open team settings</Link></p>;
   const step = workflow.data.steps.find(item => item.key === (kind === "brief" ? "problem" : kind));
-  if (step?.status === "locked") return <p>Complete the previous steps and eligibility checks before opening this form. <Link href="/participant/submissions" className="underline">View the six steps</Link></p>;
+  if (step?.status === "locked" || step?.status === "unavailable") return <p>Complete the previous steps and eligibility checks before opening this form. <Link href="/participant/submissions" className="underline">View the six steps</Link></p>;
   const forNewBrief = kind !== "brief" && !!existing.data?.content.briefId && existing.data.content.briefId !== team.briefId;
   const submitted = !forNewBrief && !!current && !["draft", "rejected", "revision_requested"].includes(current.status);
   const deadline = kind === "brief" ? workflow.data.steps.find(item => item.key === "problem")?.deadline : stage.data?.deadline;
-  const closed = !!deadline && new Date(deadline).getTime() < Date.now() && !(kind === "brief" ? step?.allowLateSubmissions : stage.data?.allowLateSubmissions);
-  const notYetOpen = !!(kind === "brief" ? step?.startDate : stage.data?.startDate) && new Date((kind === "brief" ? step?.startDate : stage.data?.startDate)!).getTime() > Date.now();
+  const closed = !!deadline && new Date(deadline).getTime() < now && !(kind === "brief" ? step?.allowLateSubmissions : stage.data?.allowLateSubmissions);
+  const notYetOpen = !!(kind === "brief" ? step?.startDate : stage.data?.startDate) && new Date((kind === "brief" ? step?.startDate : stage.data?.startDate)!).getTime() > now;
   const canEdit = kind === "brief" ? workflow.data.canSubmitOwnBrief : workflow.data.canEdit;
-  const readOnly = !!view || !canEdit || submitted || closed || notYetOpen;
+  const evaluating = existing.data?.evaluationStatus === "processing" || (kind === "proposal" && workflow.data.proposal?.aiReviewStatus === "processing");
+  const canRevise = !view && canEdit && !closed && !notYetOpen && (kind === "brief" || !!stage.data?.isActive) && !evaluating;
+  const readOnly = !canRevise || (submitted && !editing);
   const fields = kind === "brief" ? TEAM_BRIEF_FIELDS : PROPOSAL_FIELDS;
   const repositoryUrl = submitted && existing.data?.githubUrl ? existing.data.githubUrl : team.githubRepoUrl;
-  const proposalDecision = kind === "proposal" && !forNewBrief ? existing.data : null;
+  const reviewDecision = kind !== "brief" && !forNewBrief ? existing.data : null;
   async function save(final: boolean) {
     setErrors([]); setSaved(false);
     const problems = kind === "build" ? [] : validateProgrammeForm(fields, answers, final);
@@ -68,8 +74,8 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
     if (problems.length) { setErrors(problems); return; }
     try {
       if (kind === "brief") await briefSave.mutateAsync(final);
-      else { const payload = { stageId, content: { ...answers, briefId: team.briefId }, fileUrls: files, videoUrl: videoUrl || undefined }; await (final ? submit.mutateAsync(payload) : draft.mutateAsync(payload)); }
-      await client.invalidateQueries({ queryKey: workflowKey }); setSaved(true);
+      else { const payload = { stageId, expectedVersion: version, content: { ...answers, briefId: team.briefId }, fileUrls: files, videoUrl: videoUrl || undefined }; await (final ? submit.mutateAsync(payload) : draft.mutateAsync(payload)); }
+      setEditing(false); setDirty(false); await client.invalidateQueries({ queryKey: workflowKey }); setSaved(true);
       if (kind === "brief") toast.success(final ? "Brief submitted for ATF review" : "Brief draft saved");
     } catch (error) { setErrors([error instanceof Error ? error.message : "Could not save. Please retry."]); }
   }
@@ -86,24 +92,27 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
     {forNewBrief && <p className="rounded-lg border p-4 text-sm">Your assigned brief has changed. Review and revise these materials for the new brief; previous versions will be preserved.</p>}
     {current?.status && <p className="rounded-lg bg-muted p-3 text-sm">Status: {current.status.replace(/_/g, " ")}</p>}
     {kind === "brief" && own.data?.reviewFeedback && <p className="rounded-lg border p-4">ATF feedback: {own.data.reviewFeedback}</p>}
-    {proposalDecision?.status === "approved" && proposalDecision.approvalNotes && <p className="rounded-lg border p-4">{proposalDecision.approvalNotes}</p>}
-    {proposalDecision?.status === "rejected" && proposalDecision.rejectionReason && <div className="space-y-2 rounded-lg border p-4">
+    {reviewDecision?.status === "approved" && reviewDecision.approvalNotes && <p className="rounded-lg border p-4">{reviewDecision.approvalNotes}</p>}
+    {reviewDecision?.status === "rejected" && reviewDecision.rejectionReason && <div className="space-y-2 rounded-lg border p-4">
       <h2 className="font-semibold">Changes requested</h2>
-      <p className="whitespace-pre-wrap text-sm">{proposalDecision.rejectionReason}</p>
+      <p className="whitespace-pre-wrap text-sm">{reviewDecision.rejectionReason}</p>
     </div>}
     {notYetOpen && <p className="text-sm text-muted-foreground">This submission window has not opened yet.</p>}
     {closed && <p className="text-sm text-amber-600">The submission window is closed. Contact staff if changes are needed.</p>}
+    {evaluating && <p role="status" className="text-sm">AI evaluation is in progress. Editing is locked until it finishes. Your unsaved changes are preserved.</p>}
+    {kind !== "brief" && submitted && canRevise && !editing && <Button variant="outline" onClick={() => setEditing(true)}>Edit {kind === "proposal" ? "proposal" : "MVP submission"}</Button>}
+    {submitted && editing && <p className="text-sm text-muted-foreground">Resubmitting replaces this version and starts a new review. Its previous approval and scores will no longer apply.</p>}
     {!canEdit && <p className="text-sm text-muted-foreground">{kind === "brief" ? "Only the team lead can edit this form." : "Only the team lead or co-lead can edit this form."}</p>}
-    <form onSubmit={event => { event.preventDefault(); void save(false); }} className="space-y-6"><fieldset disabled={busy || readOnly} className="space-y-6 min-w-0">
-      {kind !== "build" ? <ProgrammeFields fields={fields} answers={answers} onChange={value => { setAnswers(value); setSaved(false); }} readOnly={readOnly} /> : <section className="space-y-5 rounded-xl border bg-card p-5"><h2 className="font-semibold">MVP materials</h2><p className="text-sm">GitHub repository: {repositoryUrl ? <a href={repositoryUrl} target="_blank" rel="noopener noreferrer" className="underline">{repositoryUrl}</a> : <Link href="/participant/team" className="underline">Add the repository on your team page</Link>}</p><Label htmlFor="mvp-video">MP4 demo video (required; maximum 100 MB)</Label>{videoUrl && <video controls src={videoUrl} className="w-full max-w-xl rounded-lg" />}{!readOnly && <Input id="mvp-video" type="file" accept="video/mp4,.mp4" onChange={async event => {
+    <form onSubmit={event => { event.preventDefault(); void save(submitted); }} className="space-y-6"><fieldset disabled={busy || readOnly} className="space-y-6 min-w-0">
+      {kind !== "build" ? <ProgrammeFields fields={fields} answers={answers} onChange={value => { setDirty(true); setAnswers(value); setSaved(false); }} readOnly={readOnly} /> : <section className="space-y-5 rounded-xl border bg-card p-5"><h2 className="font-semibold">MVP materials</h2><p className="text-sm">GitHub repository: {repositoryUrl ? <a href={repositoryUrl} target="_blank" rel="noopener noreferrer" className="underline">{repositoryUrl}</a> : <Link href="/participant/team" className="underline">Add the repository on your team page</Link>}</p><Label htmlFor="mvp-video">MP4 demo video (required; maximum 100 MB)</Label>{videoUrl && <video controls src={videoUrl} className="w-full max-w-xl rounded-lg" />}{!readOnly && <Input id="mvp-video" type="file" accept="video/mp4,.mp4" onChange={async event => {
         const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
         if (!file.name.toLowerCase().endsWith(".mp4") || file.size > 100 * 1024 * 1024) { setErrors(["Choose an MP4 video up to 100 MB"]); return; }
-        setUploading(true); setErrors([]); try { const body = new FormData(); body.append("file", file); const result = await api.post<{ url: string }>("/submissions/upload-video", body); setVideoUrl(result.url); setSaved(false); } catch (error) { setErrors([error instanceof Error ? error.message : "Video upload failed"]); } finally { setUploading(false); }
-      }} />}<label className="flex items-center gap-2 text-sm"><Checkbox checked={answers.acceptApacheLicense === true} onCheckedChange={value => setAnswers({ ...answers, acceptApacheLicense: value === true })} />We confirm the submitted code is under Apache 2.0.</label><p className="text-sm text-muted-foreground">Add PowerPoint slides below. You may also include user-testing evidence and other supporting documents.</p></section>}
-      <ProgrammeAttachments files={files} change={setFiles} readOnly={readOnly} requiredSlides={kind === "build"} onBusy={setUploading} />
+        setUploading(true); setErrors([]); try { const body = new FormData(); body.append("file", file); const result = await api.post<{ url: string }>("/submissions/upload-video", body); setDirty(true); setVideoUrl(result.url); setSaved(false); } catch (error) { setErrors([error instanceof Error ? error.message : "Video upload failed"]); } finally { setUploading(false); }
+      }} />}<label className="flex items-center gap-2 text-sm"><Checkbox checked={answers.acceptApacheLicense === true} onCheckedChange={value => { setDirty(true); setAnswers({ ...answers, acceptApacheLicense: value === true }); }} />We confirm the submitted code is under Apache 2.0.</label><p className="text-sm text-muted-foreground">Add PowerPoint slides below. You may also include user-testing evidence and other supporting documents.</p></section>}
+      <ProgrammeAttachments files={files} change={value => { setDirty(true); setFiles(value); }} readOnly={readOnly} requiredSlides={kind === "build"} onBusy={setUploading} />
     </fieldset>
     {errors.length > 0 && <div role="alert" className="rounded-xl border border-destructive p-4 text-sm text-destructive"><p>Please resolve these issues:</p><ul className="mt-2 list-disc pl-5">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
     {saved && <p role="status" className="text-sm text-green-600">Saved successfully.</p>}
-    {!readOnly && <div className="flex flex-wrap gap-3"><Button type="submit" variant="outline" disabled={busy}>Save draft</Button><Button type="button" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : kind === "brief" ? "Submit brief for review" : kind === "proposal" ? "Submit proposal" : "Submit MVP"}</Button></div>}</form>
+    {!readOnly && <div className="flex flex-wrap gap-3">{!submitted && <Button type="submit" variant="outline" disabled={busy}>Save draft</Button>}<Button type="button" disabled={busy} onClick={() => save(true)}>{busy ? "Saving…" : kind === "brief" ? "Submit brief for review" : kind === "proposal" ? submitted ? "Resubmit proposal" : "Submit proposal" : submitted ? "Resubmit MVP" : "Submit MVP"}</Button>{editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setDirty(false); setErrors([]); }}>Cancel changes</Button>}</div>}</form>
   </div>;
 }

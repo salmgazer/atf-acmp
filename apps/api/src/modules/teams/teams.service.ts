@@ -938,8 +938,13 @@ export class TeamsService {
     const { team, members } = await teamRuleContext(this.teamRepository.manager, id);
     if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot register");
     const country = normalizeTeamCountry(competitionCountry);
-    const report = evaluateTeamRules(team.cohort, members, { builderPolicy: builderRequirementForTeam(team.builderPolicy), competitionCountry: country, hasBrief: !!team.briefId, problemCountry: team.brief ? briefCountry(team.brief) : undefined });
-    if (!report.canRegister) throw new BadRequestException(report.registrationIssues.map(issue => issue.message).join("; "));
+    const report = evaluateTeamRules(team.cohort, members, { registeredAt: team.registeredAt, challengeStartedAt: team.challengeStartedAt, builderPolicy: builderRequirementForTeam(team.builderPolicy), competitionCountry: country, hasBrief: !!team.briefId, problemCountry: team.brief ? briefCountry(team.brief) : undefined });
+    const issues = report.registrationIssues.filter(issue => !(team.registeredAt && team.cohort.status === "evaluation" && issue.code === "cohort_inactive"));
+    if (issues.length) throw new BadRequestException(issues.map(issue => issue.message).join("; "));
+    if (team.registeredAt) {
+      if (country !== normalizeTeamCountry(team.competitionCountry)) throw new BadRequestException("This team is already registered. Ask staff before changing its competition country.");
+      return this.findOne(id);
+    }
     await this.teamRepository.update(id, { competitionCountry: country, registeredAt: new Date(), challengeStartedAt: null, status: TeamStatus.FORMING });
     return this.findOne(id);
   }

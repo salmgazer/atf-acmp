@@ -101,7 +101,7 @@ function DeadlineRequestsContent() {
   const count = Number(days);
   const valid = !approving || (Number.isInteger(count) && count >= 1 && count <= 3650);
   const due = selected?.currentDeadline || selected?.deadlineBefore;
-  const newDeadline = due && valid && approving ? new Date(Date.parse(due) + count * 86400000) : null;
+  const newDeadline = due && valid && approving ? new Date(Math.max(Date.parse(due), Date.now()) + count * 86400000) : null;
 
   function openReview(request: StageExtensionRequest, choice: "approved" | "declined") {
     setSelected(request);

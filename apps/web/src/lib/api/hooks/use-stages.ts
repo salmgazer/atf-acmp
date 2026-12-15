@@ -134,8 +134,9 @@ export function useStages(cohortId?: string, activeOnly?: boolean) {
 }
 
 // Get single stage
-export function useStage(id: string) {
+export function useStage(id: string, poll = false) {
   return useQuery({
+    refetchInterval: poll ? 30000 : false,
     queryKey: stageKeys.detail(id),
     queryFn: async () => {
       return api.get<Stage>(`/stages/${id}`);

@@ -1,6 +1,7 @@
 import { reconcileTeamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "./warmup-deployment";
-import { warmupConfigHash, proposalSubmittedAt } from "@/common/services/team-workflow";
+import { grantStageCorrection } from "@/common/services/stage-corrections";
+import { warmupConfigHash, warmupConfigIsCurrent, proposalSubmittedAt } from "@/common/services/team-workflow";
 import { afterCommit, Transactional } from "@/common/decorators/transactional.decorator";
 import { Not } from "typeorm";
 import { DocumentExtractionService, UnreadableEvaluationDocument } from "./document-extraction.service";
@@ -63,6 +64,15 @@ export class EvaluationProcessor extends WorkerHost {
     super();
   }
 
+  @Transactional()
+  private async claimJob(job: Job<EvaluationJobData>): Promise<EvaluationJob | null> {
+    await this.teamRepo.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [job.data.teamId]);
+    const state = await this.evaluationJobRepo.findOne({ where: { id: job.data.evaluationJobId }, lock: { mode: "pessimistic_write" } });
+    if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return null;
+    await this.updateJobStatus(state.id, { status: EvaluationJobStatus.PROCESSING, bullJobId: job.id, startedAt: new Date(), currentStep: EVALUATION_STEPS.FETCH_SUBMISSION, progress: 10 });
+    return state;
+  }
+
   async process(job: Job<EvaluationJobData>): Promise<void> {
     const { teamId, stageId, cohortId, evaluationJobId } = job.data;
     const startTime = Date.now();
@@ -70,16 +80,8 @@ export class EvaluationProcessor extends WorkerHost {
     this.logger.log(`Processing evaluation job ${job.id} for team ${teamId}`);
 
     try {
-      const state = await this.evaluationJobRepo.findOne({ where: { id: evaluationJobId } });
-      if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return;
-      // Update job status to processing
-      await this.updateJobStatus(evaluationJobId, {
-        status: EvaluationJobStatus.PROCESSING,
-        bullJobId: job.id,
-        startedAt: new Date(),
-        currentStep: EVALUATION_STEPS.FETCH_SUBMISSION,
-        progress: 10,
-      });
+      const state = await this.claimJob(job);
+      if (!state) return;
 
       // Step 1: Fetch team info (submission is optional for code-only evaluation)
       const team = await this.teamRepo.findOne({ where: { id: teamId } });
@@ -270,6 +272,7 @@ export class EvaluationProcessor extends WorkerHost {
       approvedAt: approved ? now : null, approvedBy: null, approvalNotes: approved ? "Approved by AI after all six criteria met the pass mark." : null,
       rejectedAt: approved ? null : now, rejectedBy: null, rejectionReason: rejectionReason ?? null,
     });
+    if (!approved) await grantStageCorrection(manager, team, await this.stageRepo.findOneByOrFail({ id: submission.stageId }));
     await this.submissionRepo.save(submission);
     await manager.save(AuditLog, manager.create(AuditLog, {
       action: approved ? AuditAction.APPROVAL : AuditAction.REJECTION, entityType: "Submission", entityId: submission.id,
@@ -345,13 +348,16 @@ export class EvaluationProcessor extends WorkerHost {
     const proposalStage = await this.stageRepo.findOne({ where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
     const proposal = proposalStage && await this.submissionRepo.findOne({ where: { teamId: team.id, stageId: proposalStage.id } });
     if (!current || current.version !== snapshot.version || current.status !== snapshot.status || team.briefId !== snapshotTeam.briefId || team.status === "disqualified" ||
-      !stage.isActive || !stage.requiresAiEvaluation || configHash !== warmupConfigHash(stage) || !proposalSubmittedAt(proposal, team)) {
+      !stage.isActive || !stage.requiresAiEvaluation || !warmupConfigIsCurrent(configHash, stage) || !proposalSubmittedAt(proposal, team)) {
       await this.evaluationJobRepo.update(jobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission, brief or configuration changed during evaluation" }); return;
     }
     current.feedback = { warmup: { passed: false, awaitingLiveReview, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
     current.evaluationNotes = summary;
     current.status = awaitingLiveReview ? SubmissionStatus.PENDING_APPROVAL : SubmissionStatus.REJECTED;
-    if (!awaitingLiveReview) current.rejectionReason = summary;
+    if (!awaitingLiveReview) {
+      current.rejectionReason = summary;
+      await grantStageCorrection(manager, team, stage);
+    }
     await this.submissionRepo.save(current);
     if (result) await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result);
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });
@@ -440,7 +446,8 @@ export class EvaluationProcessor extends WorkerHost {
 
   @Transactional("evaluation-result")
   private async commitResults(jobId: string, teamId: string, stageId: string, cohortId: string, submissionId: string, aiResult: any, metrics: any, processingTimeMs: number): Promise<void> {
-    const state = await this.evaluationJobRepo.findOne({ where: { id: jobId } });
+    await this.teamRepo.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
+    const state = await this.evaluationJobRepo.findOne({ where: { id: jobId }, lock: { mode: "pessimistic_write" } });
     if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return;
     await this.saveEvaluationResults(teamId, stageId, cohortId, aiResult, metrics);
     await this.submissionRepo.update(submissionId, { status: SubmissionStatus.EVALUATED });

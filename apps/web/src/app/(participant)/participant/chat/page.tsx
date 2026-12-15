@@ -164,7 +164,7 @@ function ChatContent() {
               actions={!readOnly && <ChatEmailPreferences initiallyOpen={searchParams.get("emailSettings") === "1"} />}
             />
             <MessageList
-              key={selectedChannelId}
+              key={`messages:${selectedChannelId}`}
               channelId={selectedChannelId}
               currentUserId={participant.id}
               currentUserType="participant"
@@ -177,7 +177,7 @@ function ChatContent() {
               <p className="shrink-0 border-t px-4 py-3 text-sm text-muted-foreground">Read-only conversation</p>
             ) : (
               <MessageInput
-                key={selectedChannelId}
+                key={`composer:${selectedChannelId}`}
                 channelId={selectedChannelId}
                 channelName={channel.name}
                 initialDraft={drafts.current.get(selectedChannelId)}

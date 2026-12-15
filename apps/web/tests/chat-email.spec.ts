@@ -8,7 +8,7 @@ const errors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => { const list: string[] = []; errors.set(page, list); page.on("pageerror", error => list.push(error.message)); });
 test.afterEach(async ({ page }) => expect(errors.get(page)).toEqual([]));
 
-async function setup(page: Page, context: BrowserContext, options: { hidden?: boolean; unfocused?: boolean; link?: string; noMessages?: boolean; globalEmail?: boolean; history?: boolean; disconnectSocket?: boolean; failFirstSend?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { hidden?: boolean; unfocused?: boolean; link?: string; noMessages?: boolean; globalEmail?: boolean; history?: boolean; longHistory?: boolean; disconnectSocket?: boolean; failFirstSend?: boolean } = {}) {
   const user = { id: participantId, role: "participant", email: "participant@example.test", firstName: "Synthetic", lastName: "Reader", participantId: "SYNTHETIC-001", cohortId: "test-cohort", onboardingComplete: true, mustChangePassword: false, status: "assigned", country: "Ghana", skills: [], interests: [] };
   const channel = { id: channelId, name: "Current team conversation", type: "team", memberCount: 3, isPrivate: true, isArchived: false, createdAt: "2026-11-01T12:00:00Z" };
   const other = { ...channel, id: otherChannelId, name: "Renamed linked conversation" };
@@ -19,11 +19,17 @@ async function setup(page: Page, context: BrowserContext, options: { hidden?: bo
       messages.push(makeMessage(`history-${index}`, `Earlier message ${index}`));
     }
   }
+  if (options.longHistory) {
+    for (let index = 1; index <= 49; index++) {
+      messages.push({ ...makeMessage(`long-history-${index}`, `Discussion ${index}: ${"A detailed update for the team. ".repeat(12)}`), senderId: `teammate-${index}`, createdAt: new Date(Date.UTC(2026, 10, 26 + index)).toISOString() });
+    }
+  }
   const sent: { channelId: string; content: string; replyToId?: string }[] = [];
   const reads: { channelId: string; messageId?: string }[] = [], settings: Record<string, unknown>[] = [];
   let preferences = { id: "preferences", inAppEnabled: true, emailEnabled: options.globalEmail !== false, pushEnabled: true, typeSettings: { chat_message: { email: true, push: false }, team_invitation: { email: true } }, quietHoursStart: "", quietHoursEnd: "", timezone: "UTC" };
   const sockets = new Set<{ send(value: string): void }>();
-  await context.addCookies([{ name: "auth_token", value: "present", url: "http://localhost:63781" }, { name: "auth_portal", value: "participant", url: "http://localhost:63781" }]);
+  const baseURL = test.info().project.use.baseURL ?? "http://localhost:63781";
+  await context.addCookies([{ name: "auth_token", value: "present", url: baseURL }, { name: "auth_portal", value: "participant", url: baseURL }]);
   await page.addInitScript(({ user, options }) => {
     localStorage.setItem("auth_token", "synthetic-chat-token");
     localStorage.setItem("acmp-auth-store", JSON.stringify({ state: { user, token: "synthetic-chat-token", portal: "participant", isAuthenticated: true }, version: 0 }));
@@ -85,7 +91,10 @@ async function setup(page: Page, context: BrowserContext, options: { hidden?: bo
   await page.goto(options.link || "/participant/chat");
   if (options.link?.includes("emailSettings=1")) await expect(page.getByRole("dialog", { name: "Chat email notifications" })).toBeVisible();
   else await expect(page.getByRole("heading", { name: options.link?.includes(otherChannelId) ? other.name : channel.name, exact: true })).toBeVisible();
-  return { reads, settings, sent, async incoming() {
+  return { reads, settings, sent, async emit(event: string, payload: Record<string, unknown>) {
+    await expect.poll(() => sockets.size).toBeGreaterThan(0);
+    for (const socket of sockets) socket.send(`42/chat,${JSON.stringify([event, { channelId, ...payload }])}`);
+  }, async incoming() {
     const next = makeMessage("00000000-0000-4000-8000-000000000005", "A newly received message"); messages.push(next);
     await expect.poll(() => sockets.size).toBeGreaterThan(0);
     for (const socket of sockets) socket.send(`42/chat,${JSON.stringify(["new_message", { channelId, channelType: "team", message: next }])}`);
@@ -178,10 +187,12 @@ test("mobile chat lets you search channels and keeps drafts in their own channel
   await expect(channels).toBeHidden();
   await expect(menu).toBeFocused();
   await expect(composer).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Messages", exact: true })).toHaveCount(1);
   await composer.fill("A separate draft");
   await menu.click();
   await channels.getByRole("button", { name: "Current team conversation" }).click();
   await expect(composer).toHaveValue("Draft for the team");
+  await expect(page.getByRole("region", { name: "Messages", exact: true })).toHaveCount(1);
 
   const footer = page.getByRole("navigation", { name: "Quick navigation" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
@@ -225,4 +236,65 @@ test("new messages leave the reader's scroll position in place until they jump t
   expect(state.reads.at(-1)?.messageId).toBe("history-36");
   await page.getByRole("button", { name: "Jump to latest" }).click();
   await expect.poll(() => state.reads.at(-1)?.messageId).toBe(newest.id);
+});
+
+test("socket events update the visible messages without waiting for a history refetch", async ({ page, context }) => {
+  const state = await setup(page, context);
+  await expect(page.getByText("A message waiting for you", { exact: true })).toBeVisible();
+  // A failed history refetch must not block delivery of events already received.
+  await page.route(`**/chat/channels/${channelId}/messages?*`, route => route.abort());
+  const message = { id: "socket-message", channelId, senderId: "teammate", senderType: "participant", senderName: "Teammate", content: "Delivered through the socket", messageType: "text", createdAt: "2026-11-26T10:01:00Z", reactions: [], isDeleted: false, isEdited: false };
+  await state.emit("new_message", { channelType: "team", message });
+  await expect(page.getByText(message.content, { exact: true })).toBeVisible();
+  await state.emit("new_message", { channelType: "team", message });
+  await expect(page.getByText(message.content, { exact: true })).toHaveCount(1);
+  await state.emit("message_edited", { message: { ...message, content: "Edited through the socket", isEdited: true } });
+  await expect(page.getByText("Edited through the socket", { exact: false })).toBeVisible();
+  await expect(page.getByText(message.content, { exact: true })).toHaveCount(0);
+  await state.emit("message_deleted", { messageId: message.id });
+  await expect(page.getByText("This message was deleted", { exact: true })).toBeVisible();
+});
+
+for (const viewport of [{ width: 1306, height: 595 }, { width: 390, height: 680 }]) {
+  test(`long chat history stays inside one message scroller at ${viewport.width}px`, async ({ page, context }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await setup(page, context, { longHistory: true });
+    const conversation = page.getByRole("region", { name: "Conversation", exact: true });
+    const messages = page.getByRole("region", { name: "Messages", exact: true });
+    await expect(messages).toHaveCount(1);
+    await expect(page.getByText("Loading messages…", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("form", { name: "Message composer" })).toBeInViewport();
+    await expect.poll(() => messages.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
+    expect(await conversation.evaluate(element => [element, ...element.querySelectorAll("*")].filter(item => item instanceof HTMLElement && /auto|scroll/.test(getComputedStyle(item).overflowY) && item.scrollHeight > item.clientHeight + 1).length)).toBe(1);
+    expect(await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }))).toEqual(viewport);
+    await test.info().attach("Chat history", { body: await page.screenshot(), contentType: "image/png" });
+    await messages.evaluate(element => { element.scrollTop = 0; });
+    await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Message composer" })).toBeInViewport();
+  });
+}
+
+test("switching away from a loading conversation keeps only the selected message list", async ({ page, context }) => {
+  await setup(page, context, { history: true });
+  await expect(page.getByText("Earlier message 36", { exact: true })).toBeVisible();
+  let release: () => void = () => {};
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`**/chat/channels/${otherChannelId}/messages?*`, async route => {
+    await delayed;
+    await route.fulfill({ json: { messages: [], hasMore: false } });
+  });
+  try {
+    await page.getByRole("button", { name: "Renamed linked conversation" }).click();
+    await expect(page.getByText("Loading messages…", { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Messages", exact: true })).toHaveCount(1);
+    await expect(page.getByText("Earlier message 36", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Current team conversation" }).click();
+    await expect(page.getByText("Earlier message 36", { exact: true })).toHaveCount(1);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("region", { name: "Messages", exact: true })).toHaveCount(1);
+  await expect(page.getByText("Loading messages…", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Current team conversation", exact: true })).toBeVisible();
 });

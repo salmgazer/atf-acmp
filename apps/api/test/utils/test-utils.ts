@@ -22,6 +22,8 @@ export function createMockRepository<T extends ObjectLiteral>(): jest.Mocked<Rep
     softRemove: jest.fn(),
     createQueryBuilder: jest.fn(() => createMockQueryBuilder()),
     manager: {
+      query: jest.fn().mockResolvedValue([]),
+      existsBy: jest.fn().mockResolvedValue(false),
       transaction: jest.fn((cb) => cb({
         save: jest.fn(),
         findOne: jest.fn(),

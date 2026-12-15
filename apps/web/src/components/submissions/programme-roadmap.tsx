@@ -22,18 +22,22 @@ const unlockMessages: Record<WorkflowStep["key"], string> = {
 
 export function workflowStepState(step: WorkflowStep, progress: TeamWorkflowProgress) {
   const opensLater = !step.completed && !!step.startDate && Date.parse(step.startDate) > Date.now();
-  const locked = !step.completed && (step.status === "locked" || opensLater);
+  const locked = !step.completed && (step.status === "locked" || step.status === "unavailable" || opensLater);
   const awaitingAssignment = step.status === "awaiting_assignment" && !locked && !step.completed;
   const awaitingRegistration = step.status === "awaiting_registration" && !locked && !step.completed;
   let label = "In progress";
   if (step.completed) label = "Completed";
+  else if (step.status === "unavailable") label = "Temporarily unavailable";
   else if (locked) label = "Upcoming · Locked";
+  else if (step.status === "changes_requested") label = "Changes requested";
+  else if (step.key === "warmup" && step.status === "awaiting_review") label = progress.warmup?.jobStatus === "processing" ? "AI evaluation in progress" : "Awaiting ATF review";
   else if (awaitingRegistration) label = "Team registration required";
   else if (awaitingAssignment) label = "Awaiting brief assignment";
   else if (step.key === "proposal" && step.status === "awaiting_review") label = "Awaiting approval";
   else if (step.key === "evaluation") label = "Awaiting evaluation";
   let explanation = unlockMessages[step.key];
-  if (opensLater) explanation = `Opens ${formatUtcDeadline(step.startDate)}`;
+  if (step.status === "unavailable") explanation = "ATF has temporarily closed this stage. Contact staff for help.";
+  else if (opensLater) explanation = `Opens ${formatUtcDeadline(step.startDate)}`;
   else if (awaitingRegistration) explanation = "Your brief is already assigned. The team lead or co-lead must register the team to move to the proposal stage.";
   else if (step.key === "proposal" && progress.steps.some(item => item.key === "problem" && item.status === "awaiting_registration")) explanation = "Available after your team is registered.";
   return {
@@ -79,7 +83,7 @@ export function ProgrammeRoadmap({ progress }: { progress: TeamWorkflowProgress 
           {state.awaitingAssignment && <p className="text-xs text-muted-foreground">Your team has rankings on file. This stage completes when ATF assigns a brief.</p>}
           {!state.awaitingRegistration && <StageCountdown workflowKey={step.key} timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked || step.key === "proposal" && step.status === "awaiting_review"} />}
           {step.key === "proposal" && progress.team && (progress.mentorAccess?.unlocked ? <Link href="/participant/mentors" className="text-xs font-medium text-primary hover:underline">Access mentors</Link> : <p className="text-xs text-muted-foreground">Mentors unlock after your proposal is approved.</p>)}
-          {progress.team && step.stageId && !step.completed && !state.locked && !state.awaitingRegistration && ["problem", "proposal", "warmup", "build"].includes(step.key) && <StageExtensionControl stageId={step.stageId} stageName={step.name} />}
+          {progress.team && step.stageId && !step.completed && step.status !== "awaiting_review" && !state.locked && !state.awaitingRegistration && ["problem", "proposal", "warmup", "build"].includes(step.key) && <StageExtensionControl stageId={step.stageId} stageName={step.name} />}
           {(state.locked || state.awaitingRegistration) && <p className="text-xs leading-relaxed">{state.explanation}</p>}
           {state.awaitingRegistration && <Link href="/participant/team" className="text-sm font-medium text-primary underline">Go to team registration</Link>}
           {step.key === "problem" && progress.team?.briefId ? <div className="mt-auto space-y-1 pt-1"><p className="text-xs">{progress.ownBrief?.id === progress.team.briefId ? "Team-created brief · Approved by ATF" : "Assigned brief"}</p><AssignedBriefLink briefId={progress.team.briefId} title={progress.team.briefTitle} /></div> : !state.locked && <Link href={workflowStepHref(step, progress)} className="mt-auto inline-flex items-center gap-1 pt-1 text-sm font-medium text-primary hover:underline">{state.awaitingAssignment ? "View rankings" : step.completed || step.key === "evaluation" ? "View stage" : "Continue"}<ChevronRight aria-hidden="true" className="h-4 w-4" /></Link>}
