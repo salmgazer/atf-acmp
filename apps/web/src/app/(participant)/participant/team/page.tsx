@@ -928,8 +928,9 @@ function OpenTeamCard({
   joining: boolean;
 }) {
   const confirmedMembers = team.members.filter(member => member.status === "confirmed");
+  const pendingRequests = team.members.filter(member => member.status === "pending").length;
   const capacity = Math.min(5, team.cohort?.teamSizeMax || 5);
-  const spotsLeft = Math.max(0, capacity - confirmedMembers.length);
+  const spotsLeft = Math.max(0, capacity - confirmedMembers.length - pendingRequests);
 
   return (
     <article aria-label={team.name} className="flex h-full min-w-0 flex-col gap-3 rounded-2xl border bg-card p-4 shadow-sm motion-safe:transition-colors hover:border-sidebar-accent-foreground/50 sm:p-5">

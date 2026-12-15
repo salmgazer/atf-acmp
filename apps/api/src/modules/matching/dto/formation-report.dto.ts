@@ -17,3 +17,11 @@ export class FormationReportQueryDto {
 export class FormationReportExportDto extends FormationReportQueryDto {
   @IsIn(['participants', 'leads']) format: 'participants' | 'leads' = 'participants';
 }
+
+export class ReleasePendingRequestsDto {
+  @IsInt() @Min(0) @Max(36500) minWaitingDays: number;
+}
+
+export class PreviewPendingReleaseDto {
+  @Type(() => Number) @IsInt() @Min(0) @Max(36500) minWaitingDays: number;
+}

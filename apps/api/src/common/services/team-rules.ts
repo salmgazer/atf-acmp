@@ -12,6 +12,7 @@ import { Stage } from "@/database/entities/stage.entity";
 import { briefCountry } from "./brief-country-access";
 import { AuditAction, AuditLog } from "@/database/entities/audit-log.entity";
 import { isParticipantView } from "@/auth/participant-view-context";
+import { backfillCapacity } from "./team-recruitment";
 
 export async function teamRuleContext(manager: EntityManager, teamId: string) {
   const team = await manager.findOne(Team, { where: { id: teamId }, relations: ["cohort", "brief", "brief.organization", "members", "members.participant", "members.participant.preference"] });
@@ -102,13 +103,17 @@ export async function assertParticipantTeamAdmission(manager: EntityManager, coh
   if (!canShareTeam(roster)) throw new BadRequestException("Cross-country teams require every member, including you, to opt in to cross-country teaming in their matching preferences");
   return participant;
 }
-export async function assertMemberAdmission(manager: EntityManager, teamId: string, participantId: string) {
+export async function assertMemberAdmission(manager: EntityManager, teamId: string, participantId: string, requireRequestSlot = false) {
   // Serialize admission with the lead's recruitment setting and all other roster changes.
   await manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
   const { team, members } = await teamRuleContext(manager, teamId);
   if (team.recruitmentOpen === false) throw new BadRequestException("This team is marked complete and is closed to new members. The team lead must reopen recruitment first.");
   if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot add members");
   if (!members.some(member => member.id === participantId) && members.length >= Math.min(ATF_TEAM_MAX, team.cohort.teamSizeMax || ATF_TEAM_MAX)) throw new BadRequestException("Team has reached maximum capacity");
+  if (requireRequestSlot) {
+    if (team.status !== TeamStatus.FORMING) throw new BadRequestException("Team is no longer accepting new members");
+    if (!backfillCapacity(team).availableSlots) throw new BadRequestException("This team's remaining spots already have pending requests. You can join by direct invitation if a spot is still open.");
+  }
   return assertParticipantTeamAdmission(manager, team.cohort, participantId, members);
 }
 export async function clearTeamRegistration(manager: EntityManager, teamId: string) {

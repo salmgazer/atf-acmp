@@ -102,18 +102,30 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(current.recruitmentOpen).toBe(false); expect(current.members.filter(row => row.status === 'confirmed')).toHaveLength(4);
     expect(current.members.filter(row => row.status === 'pending')).toHaveLength(0);
   });
-  it("supports four confirmed plus five applicants without reporting nine confirmed members and enforces the true capacity under concurrent approvals", async () => {
+  it("releases historical surplus requests after one of two concurrent approvals fills the last spot", async () => {
     const requests = await Promise.all(Array.from({ length: 5 }, () => pending()));
     const stats = await teams.getStatistics(cohort.id); expect(stats.averageMembers).toBe(4);
     const outcomes = await Promise.allSettled(requests.slice(0, 2).map(request => teams.confirmPendingMember(team.id, request.id, lead.id)));
     expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     const current = await teams.findOne(team.id);
     expect(current.members.filter(row => row.status === 'confirmed')).toHaveLength(5);
-    expect(current.members.filter(row => row.status === 'pending')).toHaveLength(4);
+    expect(current.members.filter(row => row.status === 'pending')).toHaveLength(0);
     const closed = await close();
     expect(closed.members).toHaveLength(5);
-    expect(closed).toHaveProperty('clearedPendingRequestCount', 4);
-    expect(await close()).toHaveProperty('clearedPendingRequestCount', 0);
+    expect(closed).toHaveProperty('clearedPendingRequestCount', 0);
+  });
+  it("accepts only one concurrent ordinary request for the last spot, then lets a direct invitation use the seat", async () => {
+    const [first, second, invited] = await Promise.all([person(), person(), person()]);
+    const outcomes = await Promise.allSettled([first, second].map(candidate => teams.joinByInviteCode(team.inviteCode, candidate.id)));
+    expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.find(result => result.status === 'rejected')).toMatchObject({ reason: { message: expect.stringContaining('pending requests') } });
+    expect(await teams.findOpenTeams(cohort.id, team.name, invited.id)).toEqual([]);
+
+    const invitation = await teams.sendInvitation(team.id, { participantId: invited.id, invitedBy: lead.id });
+    const current = await teams.acceptInvitation(invitation.id);
+    expect(current.members).toHaveLength(5);
+    expect(current.members.every(row => row.status === TeamMemberStatus.CONFIRMED)).toBe(true);
+    expect(await db.getRepository(Participant).countBy([{ id: first.id, status: ParticipantStatus.READY }, { id: second.id, status: ParticipantStatus.READY }])).toBe(2);
   });
   it("skips closed teams in automatic backfill previews without using their remaining slot", async () => {
     const candidate = await person(); await close();

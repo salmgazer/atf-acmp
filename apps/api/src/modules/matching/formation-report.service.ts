@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
 import {
   FORMATION_REPORT_REASONS, FormationContact, FormationReport, FormationReportFilters, FormationReportReason, FormationReportRow,
@@ -13,6 +13,13 @@ import { TeamFormationService } from './team-formation.service';
 import { TeamFormationPreviewDto } from './dto/team-formation.dto';
 
 const iso = (value: Date | string | null | undefined) => value ? new Date(value).toISOString() : null;
+const millisecondsPerDay = 24 * 60 * 60 * 1000;
+const pendingReleaseSelection = `FROM team_members member
+  JOIN teams team ON team.id = member.team_id AND team.deleted_at IS NULL
+  JOIN participants participant ON participant.id = member.participant_id AND participant.deleted_at IS NULL
+  WHERE team.cohort_id = $1 AND participant.cohort_id = $1
+    AND member.status = 'pending' AND member.deleted_at IS NULL
+    AND COALESCE(member.joined_at, member.created_at) <= ($2::timestamptz AT TIME ZONE 'UTC')`;
 const contact = (p?: Participant): FormationContact | null => p ? {
   id: p.id, participantId: p.participantId, name: `${p.firstName} ${p.lastName}`, email: p.email,
   phone: p.phoneNumber || null, whatsapp: p.whatsappNumber || null,
@@ -89,7 +96,7 @@ export function buildFormationReport(snapshot: FormationReportSnapshot, filters:
     const team = member ? teamDetails(member) : placements.get(p.id)?.team || null;
     if (member && !team?.lead) issues.push('A confirmed team lead is unavailable; staff must review the team.');
     allRows.push({ participant: { ...contact(p)!, country: p.country, group: p.group || null, institution: p.institution || null, status: p.status, onboardingComplete: p.onboardingComplete },
-      reason, issues, team, pendingSince: since, waitingDays: since ? Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / 86400000)) : null,
+      reason, issues, team, pendingSince: since, waitingDays: since ? Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / millisecondsPerDay)) : null,
       matching: { preferredRole: pref?.preferredRole || null, firstChoiceSector: pref?.firstChoiceSector || null, backupSector: pref?.backupSector || null,
         teamStatus: pref?.teamStatus || null, crossCountryWilling: pref?.crossCountryWilling ?? null, availabilityNotes: pref?.availabilityNotes || null, completedAt: iso(pref?.matchingProfileCompletedAt) },
       builder: { status: formationBuilderStatus(p), counted: countsAsFormationBuilder(p, previewUsable ? preview?.configUsed.builderEligibility : cohort.formationDefaults?.builderEligibility),
@@ -151,6 +158,8 @@ export function formationReportCsv(rows: FormationReportRow[], format: 'particip
 
 @Injectable()
 export class FormationReportService {
+  private readonly logger = new Logger(FormationReportService.name);
+
   constructor(private readonly db: DataSource, private readonly formation: TeamFormationService) {}
 
   private async collect(cohortId: string, filters: FormationReportFilters) {
@@ -169,5 +178,35 @@ export class FormationReportService {
   async export(cohortId: string, filters: FormationReportFilters, format: 'participants' | 'leads') {
     const { report, rows } = await this.collect(cohortId, filters);
     return formationReportCsv(rows, format, report.generatedAt);
+  }
+
+  async previewPendingRelease(cohortId: string, minWaitingDays: number) {
+    const params = await this.pendingReleaseParams(cohortId, minWaitingDays);
+    const [{ eligible }] = await this.db.query<{ eligible: number }[]>(`SELECT COUNT(*)::int AS eligible ${pendingReleaseSelection}`, params);
+    return { eligible };
+  }
+
+  async releasePendingRequests(cohortId: string, minWaitingDays: number) {
+    const params = await this.pendingReleaseParams(cohortId, minWaitingDays);
+    // Skip requests already being reviewed so a simultaneous approval can finish.
+    const [{ released }] = await this.db.query<{ released: number }[]>(`WITH released_requests AS (
+      DELETE FROM team_members
+      WHERE id IN (SELECT member.id ${pendingReleaseSelection} FOR UPDATE OF member SKIP LOCKED)
+        AND status = 'pending' AND deleted_at IS NULL
+      RETURNING id
+    ) SELECT COUNT(*)::int AS released FROM released_requests`, params);
+    if (released) {
+      try {
+        await this.formation.clearFormationPreviewCache(cohortId);
+      } catch (error) {
+        this.logger.error(`Could not clear formation preview for cohort ${cohortId} after releasing requests`, error);
+      }
+    }
+    return { released, minWaitingDays };
+  }
+
+  private async pendingReleaseParams(cohortId: string, minWaitingDays: number) {
+    if (!await this.db.getRepository(Cohort).existsBy({ id: cohortId })) throw new NotFoundException('Cohort not found');
+    return [cohortId, new Date(Date.now() - minWaitingDays * millisecondsPerDay).toISOString()];
   }
 }

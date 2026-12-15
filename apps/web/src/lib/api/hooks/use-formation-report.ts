@@ -1,5 +1,5 @@
 "use client";
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormationReport, FormationReportFilters } from '@acmp/shared';
 import { api } from '../client';
 
@@ -21,4 +21,22 @@ export async function downloadFormationReport(cohortId: string, filters: Formati
   const link = document.createElement('a'); link.href = url; link.download = `team-formation-${format}-${filters.reason || 'all-reasons'}-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   return result.total;
+}
+
+export function usePendingRequestReleasePreview(cohortId: string, minWaitingDays: number | null, enabled: boolean) {
+  return useQuery({
+    queryKey: [...formationReportKeys.all, cohortId, 'pending-release', minWaitingDays],
+    queryFn: () => api.get<{ eligible: number }>(`/admin/cohorts/${cohortId}/matching/formation/report/pending-release?minWaitingDays=${minWaitingDays}`),
+    enabled: enabled && minWaitingDays !== null,
+  });
+}
+
+export function useReleasePendingRequests(cohortId: string) {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: (minWaitingDays: number) => api.post<{ released: number }>(`/admin/cohorts/${cohortId}/matching/formation/report/pending-release`, { minWaitingDays }),
+    onSuccess: async () => {
+      await Promise.all([['team-formation'], ['teams']].map(queryKey => cache.invalidateQueries({ queryKey })));
+    },
+  });
 }
