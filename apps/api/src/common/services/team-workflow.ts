@@ -25,9 +25,12 @@ export function proposalApprovedAt(proposal: Submission | null | undefined, team
     : null;
 }
 export function warmupIsPassed(warmup: Submission | null | undefined, stage: Stage | null | undefined, team: Team): boolean {
-  const result = warmup?.feedback?.warmup;
-  return !!stage && !!result?.passed && warmup?.status === SubmissionStatus.EVALUATED && !!warmup.evaluatedAt &&
-    result.briefId === team.briefId && warmup.content.briefId === team.briefId && result.submissionVersion === warmup.version &&
+  return !!stage && !!warmup?.feedback?.warmup?.passed && warmup.status === SubmissionStatus.EVALUATED && !!warmup.evaluatedAt &&
+    warmupEvidenceIsCurrent(warmup, stage, team);
+}
+export function warmupEvidenceIsCurrent(warmup: Submission, stage: Stage, team: Team): boolean {
+  const result = warmup.feedback?.warmup;
+  return !!result && result.briefId === team.briefId && warmup.content.briefId === team.briefId && result.submissionVersion === warmup.version &&
     result.deploymentUrl === warmup.content.deploymentUrl && result.repositoryUrl === warmup.githubUrl && result.configHash === warmupConfigHash(stage);
 }
 export async function assertProposalReadyForWarmup(manager: EntityManager, team: Team) {
@@ -47,7 +50,7 @@ export async function assertProposalPassed(manager: EntityManager, team: Team) {
   if (!proposalSubmittedAt(proposal, team)) throw new ForbiddenException("Submit the proposal for your current brief before building starts");
   if (!proposalApprovedAt(proposal, team)) throw new ForbiddenException("Your proposal is awaiting approval before building can start");
   const warmup = await manager.findOne(Submission, { where: { teamId: team.id, stageId: warmupStage.id } });
-  if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup and pass its AI evaluation to unlock the Build phase");
+  if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup and pass verification to unlock the Build phase");
 }
 
 export const warmupConfigHash = (stage: Stage) => createHash("sha256").update(JSON.stringify([stage.instructions, stage.requirements?.exerciseUrl, stage.evaluationPrompt, stage.evaluationCriteria])).digest("hex");

@@ -1,4 +1,5 @@
 import { test, expect, Page, BrowserContext } from "@playwright/test";
+import { WARMUP_REVIEW_CHECKS } from "@acmp/shared";
 const cohortId = "workflow-cohort", teamId = "workflow-team", participantId = "workflow-lead", briefId = "workflow-brief", submissionId = "workflow-proposal";
 const date = "2040-02-01T23:59:00.000Z";
 const briefAnswers = { hasOrganization: "No", setting: "Community clinics", sector: "Healthcare", country: "Ghana", city: "Accra", title: "Missed clinic appointments", problemStatement: "Patients miss appointments in community clinics.", description: "Patients cannot easily track their appointments.", affected: "About 100 people, based on clinic records.", cost: "Lost time and delayed care.", workarounds: "Paper cards are often misplaced.", urgency: "The clinic serves more patients now.", expectedOutcomes: "Fewer missed appointments.", improvement: "More patients attend on time.", dataDescription: "Two years of clinic appointment records.", contactName: "External Contact", contactRole: "Clinic manager", contactEmail: "contact@example.test", contactPhone: "+233123456789", contactConnection: "Manages appointments.", contactSupport: "Yes", contactConsent: true, discovery: "Research", discoveryDetails: "We interviewed clinic users.", consultationCount: 3, findings: "Appointment cards are often lost.", q1: "judgement", q2: "good_records", q3: "hard", q4: "yes", q5: "clear", q6: "very_often", contactReviewed: "Yes", q7: "meaningful", q8: "local", sensitivities: ["Health information"], conflict: "No", original: true, acceptReview: true, shareWithTeams: false };
@@ -118,7 +119,7 @@ test("the participant roadmap opens warmup and evaluation during proposal review
   await expect(proposalStage.locator("time")).toHaveAttribute("datetime", date);
   await expect(proposalStage.getByRole("link", { name: "View proposal", exact: true })).toBeVisible();
   await page.goto("/participant/submissions/workflow-stage-warmup");
-  await expect(page.getByRole("button", { name: "Submit warmup for AI evaluation" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Submit warmup for evaluation" })).toBeEnabled();
 });
 
 test("the dashboard roadmap and completed problem stage link directly to the assigned brief", async ({ page, context }) => {
@@ -483,12 +484,13 @@ test('warmup follows the proposal, links the exercise and saves a deployment and
   await expect(page.getByRole('heading', { name: 'Team warmup', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open the ATF warmup exercise' })).toHaveAttribute('href', 'https://atf.example.test/warmup');
   await page.getByLabel('Public deployment URL').fill('https://warmup.example.test/');
-  await page.getByLabel('Warmup GitHub repository').fill('https://github.com/example/warmup');
+  await page.getByLabel('Warmup source repository').fill('https://github.com/example/warmup');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   expect(state.writes.at(-1)?.body).toMatchObject({ stageId: 'workflow-stage-warmup', content: { deploymentUrl: 'https://warmup.example.test/', repositoryUrl: 'https://github.com/example/warmup', briefId }, fileUrls: [] });
-  await page.getByRole('button', { name: 'Submit warmup for AI evaluation' }).click();
+  await page.getByRole('checkbox', { name: /I shared a disposable test account privately with ATF/ }).check();
+  await page.getByRole('button', { name: 'Submit warmup for evaluation' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'awaiting AI evaluation' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Submit warmup for AI evaluation' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Submit warmup for evaluation' })).toHaveCount(0);
   expect(state.writes.at(-1)?.path).toBe('/api/submissions/submit');
   expect(state.writes.every(write => !write.path.includes('/teams/'))).toBe(true);
 });
@@ -496,8 +498,35 @@ test('warmup follows the proposal, links the exercise and saves a deployment and
 test('warmup explains that ATF must provide the exercise before submissions open', async ({ page, context }) => {
   await setup(page, context, { warmup: true, missingExercise: true }); await page.goto('/participant/submissions/workflow-stage-warmup');
   await expect(page.getByRole('status').filter({ hasText: 'ATF will share the exercise link here' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Submit warmup for AI evaluation' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Submit warmup for evaluation' })).toHaveCount(0);
   await expect(page.getByLabel('Public deployment URL')).toBeDisabled();
+});
+
+test("staff must confirm every live check to pass a warmup", async ({ page, context }) => {
+  const state = await setup(page, context, { staff: true });
+  const review = {
+    id: "warmup-review", version: 3, status: "pending_approval",
+    team: { id: teamId, name: "Synthetic team" }, stage: state.stages[3], submittedAt: date,
+    content: { deploymentUrl: "https://warmup.example.test/" }, githubUrl: "https://github.com/example/warmup",
+    feedback: { warmup: { awaitingLiveReview: true, passed: false, qualityScore: 100, summary: "Source reviewed." } },
+    fileUrls: [],
+  };
+  await page.route("**/api/admin/submissions/pending-approval**", route => route.fulfill({ json: { submissions: [review], total: 1 } }));
+  await page.goto("/staff/submissions/review");
+  const row = page.getByRole("row").filter({ hasText: "Synthetic team" });
+  await expect(row).toContainText("Awaiting live verification");
+  await row.getByRole("button").click();
+  await page.getByRole("menuitem", { name: "Verify warmup" }).click();
+  const dialog = page.getByRole("dialog", { name: "Verify team warmup" });
+  await expect(dialog.getByRole("link", { name: "Open deployed app" })).toHaveAttribute("href", "https://warmup.example.test/");
+  const pass = dialog.getByRole("button", { name: "Mark warmup passed" });
+  await expect(pass).toBeDisabled();
+  for (const check of WARMUP_REVIEW_CHECKS) await dialog.getByRole("checkbox", { name: check.label }).check();
+  await pass.click();
+  await expect.poll(() => state.writes.at(-1)).toMatchObject({
+    path: "/api/admin/submissions/warmup-review/approve",
+    body: { expectedVersion: 3, warmupChecks: WARMUP_REVIEW_CHECKS.map(check => check.id) },
+  });
 });
 
 

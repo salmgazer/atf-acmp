@@ -22,7 +22,7 @@ import { Stage } from "@/database/entities/stage.entity";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
 import { PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, type ProposalEvaluationContext } from "@acmp/shared";
 import { PROPOSAL_EVALUATION_RUBRIC, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
-import { unmetWarmupRequirements, WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
+import { WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
 import { GeminiService, SubmissionData, CodeAnalysisData, GeminiEvaluationResult } from "./gemini.service";
 import { GitHubService } from "@/modules/github/github.service";
 import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
@@ -98,8 +98,15 @@ export class EvaluationProcessor extends WorkerHost {
         await this.evaluateProposal(state, team, stage, submission, startTime);
         return;
       }
+      if (stage.workflowKey === "warmup") {
+        if (!submission || ![SubmissionStatus.SUBMITTED, SubmissionStatus.LATE].includes(submission.status)) {
+          await this.updateJobStatus(evaluationJobId, { status: EvaluationJobStatus.CANCELLED, error: "The warmup is no longer awaiting AI review" });
+          return;
+        }
+        await this.evaluateWarmup(evaluationJobId, team, stage, submission);
+        return;
+      }
       if (!submission || ![SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED].includes(submission.status) || (stage.requiresManualApproval && ![SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED].includes(submission.status))) throw new Error("No approved submission found for team and stage");
-      if (stage.workflowKey === "warmup") { await this.evaluateWarmup(evaluationJobId, team, stage, submission); return; }
       await this.updateJobProgress(evaluationJobId, 20, EVALUATION_STEPS.FETCH_GITHUB);
 
       // Step 3: Analyze GitHub if available (use team's github repo URL)
@@ -299,35 +306,35 @@ export class EvaluationProcessor extends WorkerHost {
       return;
     }
     await this.updateJobProgress(jobId, 25, "Checking public warmup deployment");
-    let passed = false, summary = "";
+    let awaitingLiveReview = false, summary = "";
     let result: GeminiEvaluationResult | undefined;
     try {
       const deployment = await inspectWarmupDeployment(submission.content.deploymentUrl);
       const code = await this.analyzeGitHub(submission.githubUrl || "", true);
-      if (!code?.sampleCode?.length) throw new WarmupEvidenceError("The warmup repository must be accessible and contain source code for AI review");
-      await this.updateJobProgress(jobId, 60, EVALUATION_STEPS.GENERATE_SCORES);
-      result = await this.geminiService.evaluateSubmission({
-        teamName: team.name,
-        stageName: stage.name,
-        stageNumber: stage.number,
-        githubUrl: submission.githubUrl,
-        integerRubricScores: true,
-        evaluationPrompt: `${WARMUP_EVIDENCE_INSTRUCTIONS}\nATF instructions: ${stage.instructions || "Build and deploy a simple to-do-list web app."}\nExercise reference: ${stage.requirements.exerciseUrl}`,
-        additionalContent: { deploymentUrl: deployment.url, deploymentHtml: deployment.html },
-      }, WARMUP_RUBRIC, code);
-      const unmet = unmetWarmupRequirements(result.scores);
-      passed = unmet.length === 0;
-      summary = passed ? result.feedback : `Required areas needing improvement: ${unmet.join(", ")}. ${result.feedback}`;
+      if (code?.sampleCode?.length) {
+        await this.updateJobProgress(jobId, 60, EVALUATION_STEPS.GENERATE_SCORES);
+        result = await this.geminiService.evaluateSubmission({
+          teamName: team.name,
+          stageName: stage.name,
+          stageNumber: stage.number,
+          githubUrl: submission.githubUrl,
+          integerRubricScores: true,
+          evaluationPrompt: `${WARMUP_EVIDENCE_INSTRUCTIONS}\nATF instructions: ${stage.instructions || "Build and deploy a to-do list web app with user accounts."}\nExercise reference: ${stage.requirements.exerciseUrl}`,
+          additionalContent: { deploymentUrl: deployment.url, deploymentHtml: deployment.html },
+        }, WARMUP_RUBRIC, code);
+      }
+      awaitingLiveReview = true;
+      summary = result?.feedback || "Source was unavailable for automated scoring. The reviewer must inspect the repository directly.";
     } catch (error) {
       // Transport/API failures must retry rather than become an authoritative rejection.
       if (!(error instanceof WarmupEvidenceError)) throw error;
       summary = error.message;
     }
-    await this.commitWarmup(jobId, team, stage, submission, configHash, passed, summary, result);
+    await this.commitWarmup(jobId, team, stage, submission, configHash, awaitingLiveReview, summary, result);
   }
 
   @Transactional("warmup-result")
-  private async commitWarmup(jobId: string, snapshotTeam: Team, snapshotStage: Stage, snapshot: Submission, configHash: string, passed: boolean, summary: string, result?: GeminiEvaluationResult): Promise<void> {
+  private async commitWarmup(jobId: string, snapshotTeam: Team, snapshotStage: Stage, snapshot: Submission, configHash: string, awaitingLiveReview: boolean, summary: string, result?: GeminiEvaluationResult): Promise<void> {
     const manager = this.submissionRepo.manager;
     await manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [snapshotTeam.id]);
     const state = await this.evaluationJobRepo.findOne({ where: { id: jobId }, lock: { mode: "pessimistic_write" } });
@@ -341,14 +348,11 @@ export class EvaluationProcessor extends WorkerHost {
       !stage.isActive || !stage.requiresAiEvaluation || configHash !== warmupConfigHash(stage) || !proposalSubmittedAt(proposal, team)) {
       await this.evaluationJobRepo.update(jobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission, brief or configuration changed during evaluation" }); return;
     }
-    current.feedback = { warmup: { passed, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
-    current.evaluatedAt = new Date(); current.evaluationNotes = summary;
-    current.status = passed ? SubmissionStatus.EVALUATED : SubmissionStatus.REJECTED;
-    current.rejectionReason = passed ? undefined : summary;
+    current.feedback = { warmup: { passed: false, awaitingLiveReview, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
+    current.evaluationNotes = summary;
+    current.status = awaitingLiveReview ? SubmissionStatus.PENDING_APPROVAL : SubmissionStatus.REJECTED;
+    if (!awaitingLiveReview) current.rejectionReason = summary;
     await this.submissionRepo.save(current);
-    if (passed) {
-      await reconcileTeamBuildActivation(manager, team.id, "warmup_evaluation");
-    }
     if (result) await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result);
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });
   }
@@ -363,11 +367,11 @@ export class EvaluationProcessor extends WorkerHost {
     });
   }
 
-  private async analyzeGitHub(githubUrl: string, publicOnly = false): Promise<CodeAnalysisData | undefined> {
+  private async analyzeGitHub(githubUrl: string, warmup = false): Promise<CodeAnalysisData | undefined> {
     try {
       const parsed = this.githubService.parseGitHubUrl(githubUrl);
       if (!parsed) {
-        this.logger.warn(`Invalid GitHub URL: ${githubUrl}`);
+        if (!warmup) this.logger.warn("Invalid GitHub URL");
         return undefined;
       }
 
@@ -375,9 +379,9 @@ export class EvaluationProcessor extends WorkerHost {
       const repoName = repo.replace(/\.git$/, "");
 
       // Fetch repository data
-      if (publicOnly) this.githubService.clearRepositoryCache(owner, repoName);
+      if (warmup) this.githubService.clearRepositoryCache(owner, repoName);
       const repoData = await this.githubService.getRepositoryInfo(owner, repoName);
-      if (publicOnly && repoData.isPrivate) throw new WarmupEvidenceError("The warmup repository must be public so it can be reviewed");
+      if (warmup && repoData.isPrivate) return undefined;
       const commits = await this.githubService.getRecentCommits(owner, repoName, 30);
       const languages = await this.githubService.getLanguages(owner, repoName);
       const readme = await this.githubService.getReadme(owner, repoName);
@@ -399,8 +403,8 @@ export class EvaluationProcessor extends WorkerHost {
       };
     } catch (error: any) {
       this.logger.warn(`Failed to analyze GitHub: ${error.message}`);
-      if (publicOnly) {
-        if (error.message === "Repository not found or is private") throw new WarmupEvidenceError("The warmup repository must be public and available for review");
+      if (warmup) {
+        if (error.message === "Repository not found or is private") return undefined;
         throw error;
       }
       return undefined;

@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { ConfigService } from "@nestjs/config";
 import { GeminiService } from "./gemini.service";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { unmetWarmupRequirements, WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
+import { WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
 describe("AI rubric identifier contract", () => {
   const rubric = { criteria: [{ id: "warmup_web_app", name: "Deployed web application", description: "Source and deployment evidence", maxScore: 1, weight: 100 }] };
   const submission = { teamName: "Synthetic team", stageNumber: 4, stageName: "Team warmup" };
@@ -47,23 +47,15 @@ describe("AI rubric identifier contract", () => {
     }, WARMUP_RUBRIC);
   }
 
-  it("gives different quality scores to basic and strong warmups while allowing both to pass", async () => {
-    const basic = await warmupReview([2, 2, 2, 0, 0, 2]);
-    const strong = await warmupReview([3, 3, 3, 3, 2, 2]);
-    expect(basic.overallScore).toBe(46.67);
-    expect(strong.overallScore).toBe(91.67);
-    expect(unmetWarmupRequirements(basic.scores)).toEqual([]);
-    expect(unmetWarmupRequirements(strong.scores)).toEqual([]);
-    expect(basic.scores[0]).toMatchObject({ criterionName: "Deployment", maxScore: 3 });
-  });
-
-  it("requires evidence of each core function regardless of the overall quality score", async () => {
-    const result = await warmupReview([3, 3, 1, 3, 3, 3]);
-    expect(result.overallScore).toBe(86.67);
-    expect(unmetWarmupRequirements(result.scores)).toEqual(["Task completion"]);
+  it("scores the difference between a basic single-user list and a robust warmup", async () => {
+    const basic = await warmupReview([2, 0, 1, 2, 0, 0, 2]);
+    const strong = await warmupReview([3, 3, 3, 3, 3, 2, 2]);
+    expect(basic.overallScore).toBe(31.67);
+    expect(strong.overallScore).toBe(93.33);
+    expect(basic.scores[0]).toMatchObject({ criterionName: "HTTPS deployment", maxScore: 3 });
   });
 
   it.each([[1.5], [4]])("rejects a score of %s for a 0–3 criterion", async points => {
-    await expect(warmupReview([points, 2, 2, 2, 2, 2])).rejects.toThrow("Failed to parse AI evaluation response");
+    await expect(warmupReview([points, 2, 2, 2, 2, 2, 2])).rejects.toThrow("Failed to parse AI evaluation response");
   });
 });

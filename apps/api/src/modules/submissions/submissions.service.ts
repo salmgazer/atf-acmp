@@ -4,10 +4,10 @@ import { Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { EvaluationsService } from "../evaluations/evaluations.service";
 import { EvaluationJob, EvaluationJobStatus } from "@/database/entities/evaluation.entity";
-import { assertProposalReadyForWarmup } from "@/common/services/team-workflow";
+import { assertProposalReadyForWarmup, warmupEvidenceIsCurrent } from "@/common/services/team-workflow";
 import { afterCommit } from "@/common/decorators/transactional.decorator";
 import { assertProblemChosen, assertProposalPassed } from "@/common/services/team-workflow";
-import { isLearningCertificationIssue, PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, validateProgrammeForm } from "@acmp/shared";
+import { isLearningCertificationIssue, PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, validateProgrammeForm, WARMUP_REVIEW_CHECKS } from "@acmp/shared";
 import { parseStageTimestamp } from "@/common/services/stage-time";
 import { assertChallengeStarted } from "@/common/services/team-rules";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -378,7 +378,7 @@ export class SubmissionsService {
       submission.fileUrls = fileUrls;
       submission.videoUrl = videoUrl;
       // If stage requires manual approval, set to pending_approval instead of submitted/late
-      if (stage.requiresManualApproval) {
+      if (stage.requiresManualApproval && stage.workflowKey !== "warmup") {
         submission.status = SubmissionStatus.PENDING_APPROVAL;
       } else {
         submission.status = isLate ? SubmissionStatus.LATE : SubmissionStatus.SUBMITTED;
@@ -391,7 +391,7 @@ export class SubmissionsService {
     } else {
       // Determine status based on whether stage requires manual approval
       let status: SubmissionStatus;
-      if (stage.requiresManualApproval) {
+      if (stage.requiresManualApproval && stage.workflowKey !== "warmup") {
         status = SubmissionStatus.PENDING_APPROVAL;
       } else {
         status = isLate ? SubmissionStatus.LATE : SubmissionStatus.SUBMITTED;
@@ -420,9 +420,9 @@ export class SubmissionsService {
       submission.content = { ...submission.content, briefId: team.briefId, schemaVersion: 1 };
     }
     if (stage.workflowKey === "warmup") {
-      submission.content = { deploymentUrl: content.deploymentUrl, repositoryUrl: content.repositoryUrl, briefId: team.briefId, schemaVersion: 1 };
+      submission.content = { deploymentUrl: content.deploymentUrl, repositoryUrl: content.repositoryUrl, testAccountShared: content.testAccountShared === true, briefId: team.briefId, schemaVersion: 2 };
       submission.githubUrl = content.repositoryUrl;
-      Object.assign(submission, { evaluatedAt: null, evaluatedBy: null, feedback: null, approvedAt: null, approvalNotes: null, rejectedAt: null, rejectionReason: null });
+      Object.assign(submission, { evaluatedAt: null, evaluatedBy: null, evaluationNotes: null, feedback: null, approvedAt: null, approvedBy: null, approvalNotes: null, rejectedAt: null, rejectedBy: null, rejectionReason: null });
     }
     const savedSubmission = await this.submissionRepository.save(submission);
     if (stage.teamTiming) await resolveTeamStageTiming(this.teamRepository.manager, team);
@@ -439,7 +439,7 @@ export class SubmissionsService {
 
 
     // If stage requires manual approval, notify staff
-    if (stage.requiresManualApproval && !(stage.workflowKey === "proposal" && stage.requirements.proposalAiAutoApproval)) {
+    if (stage.requiresManualApproval && stage.workflowKey !== "warmup" && !(stage.workflowKey === "proposal" && stage.requirements.proposalAiAutoApproval)) {
       await this.notifyStaffOfPendingApproval(savedSubmission, team, stage);
     }
 
@@ -464,7 +464,12 @@ export class SubmissionsService {
       if (!stage.requirements.exerciseUrl) throw new BadRequestException("ATF has not configured the warmup exercise link yet");
       if (final) {
         try { if (typeof content?.deploymentUrl !== "string" || content.deploymentUrl.length > 2000) throw new Error(); const url = new URL(content.deploymentUrl); if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443") throw new Error(); } catch { throw new BadRequestException("Provide the public HTTPS URL of your deployed warmup web app"); }
-        if (typeof content?.repositoryUrl !== "string" || content.repositoryUrl.length > 500 || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(content?.repositoryUrl || "")) throw new BadRequestException("Provide the GitHub repository URL for your warmup app");
+        try {
+          if (typeof content?.repositoryUrl !== "string" || content.repositoryUrl.length > 500) throw new Error();
+          const url = new URL(content.repositoryUrl);
+          if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash || url.pathname === "/") throw new Error();
+        } catch { throw new BadRequestException("Provide the HTTPS link to the warmup source repository"); }
+        if (content?.testAccountShared !== undefined && content.testAccountShared !== true) throw new BadRequestException("Confirm that you shared a disposable test account with ATF");
       }
     } else if (stage.workflowKey === "build") {
       await assertProposalPassed(this.teamRepository.manager, team);
@@ -705,7 +710,7 @@ export class SubmissionsService {
       .createQueryBuilder("submission")
       .leftJoinAndSelect("submission.stage", "stage")
       .leftJoinAndSelect("submission.team", "team")
-      .where("(stage.requiresManualApproval = true OR stage.workflowKey = :proposal)", { proposal: "proposal" });
+      .where("(stage.requiresManualApproval = true OR stage.workflowKey IN (:...reviewSteps))", { reviewSteps: ["proposal", "warmup"] });
 
     if (query.stageId) {
       qb.andWhere("submission.stageId = :stageId", { stageId: query.stageId });
@@ -738,14 +743,39 @@ export class SubmissionsService {
     dto: ApproveSubmissionDto,
   ): Promise<Submission> {
     let submission = await this.getSubmission(id);
-    if (submission.stage?.workflowKey === "proposal") {
+    if (submission.stage?.workflowKey === "proposal" || submission.stage?.workflowKey === "warmup") {
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       submission = await this.getSubmission(id);
     }
 
     // Allow approval for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
-    if (stage?.workflowKey === "warmup") throw new BadRequestException("Warmup results are recorded by AI evaluation");
+    if (stage?.workflowKey === "warmup") {
+      const result = submission.feedback?.warmup;
+      if (!stage.isActive || submission.status !== SubmissionStatus.PENDING_APPROVAL || !result?.awaitingLiveReview) {
+        throw new BadRequestException("The warmup is not awaiting live verification");
+      }
+      const { team } = await assertProblemChosen(this.teamRepository.manager, submission.teamId);
+      await assertProposalReadyForWarmup(this.teamRepository.manager, team);
+      if (dto.expectedVersion !== submission.version || !warmupEvidenceIsCurrent(submission, stage, team)) {
+        throw new BadRequestException("The warmup submission or exercise changed. Reload it before reviewing.");
+      }
+      const requiredChecks = WARMUP_REVIEW_CHECKS.map(check => check.id);
+      if (dto.warmupChecks?.length !== requiredChecks.length || !requiredChecks.every(id => dto.warmupChecks?.includes(id))) {
+        throw new BadRequestException("Verify every required warmup check before marking it as passed");
+      }
+      result.passed = true;
+      result.awaitingLiveReview = false;
+      result.verifiedChecks = requiredChecks;
+      submission.status = SubmissionStatus.EVALUATED;
+      submission.evaluatedAt = submission.approvedAt = new Date();
+      submission.evaluatedBy = submission.approvedBy = approverId;
+      submission.approvalNotes = dto.approvalNotes;
+      const saved = await this.submissionRepository.save(submission);
+      await reconcileTeamBuildActivation(this.teamRepository.manager, submission.teamId, "warmup_evaluation");
+      await this.notifyTeamOfApprovalResult(saved, true, dto.approvalNotes);
+      return saved;
+    }
     const canApprove = 
       submission.status === SubmissionStatus.PENDING_APPROVAL ||
       (submission.status === SubmissionStatus.LATE && stage?.requiresManualApproval) || (stage?.workflowKey === "proposal" && submission.status === SubmissionStatus.EVALUATED);
@@ -783,14 +813,20 @@ export class SubmissionsService {
     dto: RejectSubmissionDto,
   ): Promise<Submission> {
     let submission = await this.getSubmission(id);
-    if (submission.stage?.workflowKey === "proposal") {
+    if (submission.stage?.workflowKey === "proposal" || submission.stage?.workflowKey === "warmup") {
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       submission = await this.getSubmission(id);
     }
 
     // Allow rejection for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
-    if (stage?.workflowKey === "warmup") throw new BadRequestException("Warmup results are recorded by AI evaluation");
+    if (stage?.workflowKey === "warmup") {
+      const result = submission.feedback?.warmup;
+      if (submission.status !== SubmissionStatus.PENDING_APPROVAL || !result?.awaitingLiveReview || dto.expectedVersion !== submission.version || !dto.rejectionReason.trim()) {
+        throw new BadRequestException("Reload the warmup awaiting live verification and explain what needs to change");
+      }
+      result.awaitingLiveReview = false;
+    }
     if (stage?.workflowKey === "proposal" && stage.requirements?.proposalAiAutoApproval) throw new BadRequestException("AI makes proposal decisions for this stage");
     if (stage?.workflowKey === "proposal" && dto.expectedVersion !== undefined && dto.expectedVersion !== submission.version) throw new BadRequestException("The proposal changed. Reload it before requesting changes.");
     const canReject = 

@@ -401,6 +401,10 @@ export class SubmissionStatsDto {
 export class ApproveSubmissionDto {
   @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  warmupChecks?: string[];
+  @IsOptional()
   @IsString()
   @MaxLength(2000)
   approvalNotes?: string;
