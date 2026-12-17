@@ -239,7 +239,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(queue.add).toHaveBeenCalledTimes(1);
     expect((await workflow.progress(team.id)).proposal?.aiReviewStatus).toBe("pending");
     await run(job);
-    expect(ai.evaluateSubmission).toHaveBeenCalledWith(expect.objectContaining({ additionalContent: expect.objectContaining({ "Approved brief title": expect.any(String) }) }), PROPOSAL_EVALUATION_RUBRIC);
+    expect(ai.evaluateSubmission).toHaveBeenCalledWith(expect.objectContaining({ additionalContent: expect.objectContaining({ "Approved brief title": expect.any(String) }) }), PROPOSAL_EVALUATION_RUBRIC, undefined, undefined);
     expect(github.parseGitHubUrl).not.toHaveBeenCalled();
     const review = await evaluations.getProposalReview(proposal.id);
     expect(review).toMatchObject({ job: { status: "completed" }, evaluation: { evidenceLimitations: [expect.stringContaining("scan.pdf")], isPublished: false }, canQueue: false });
