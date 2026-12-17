@@ -265,8 +265,14 @@ for (const viewport of [{ width: 1306, height: 595 }, { width: 390, height: 680 
     await expect(messages).toHaveCount(1);
     await expect(page.getByText("Loading messages…", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("form", { name: "Message composer" })).toBeInViewport();
+    await page.evaluate(() => document.fonts.ready);
     await expect.poll(() => messages.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
-    expect(await conversation.evaluate(element => [element, ...element.querySelectorAll("*")].filter(item => item instanceof HTMLElement && /auto|scroll/.test(getComputedStyle(item).overflowY) && item.scrollHeight > item.clientHeight + 1).length)).toBe(1);
+    // The composer textarea can scroll when its placeholder wraps or a draft grows.
+    // Only history panes and their surrounding layout must share one scroller.
+    await expect.poll(() => conversation.evaluate(element => [element, ...element.querySelectorAll("*")]
+      .filter(item => item instanceof HTMLElement && !item.closest('form[aria-label="Message composer"]')
+        && /auto|scroll/.test(getComputedStyle(item).overflowY) && item.scrollHeight > item.clientHeight + 1)
+      .map(item => item.getAttribute("aria-label") || item.tagName))).toEqual(["Messages"]);
     expect(await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }))).toEqual(viewport);
     await test.info().attach("Chat history", { body: await page.screenshot(), contentType: "image/png" });
     await messages.evaluate(element => { element.scrollTop = 0; });

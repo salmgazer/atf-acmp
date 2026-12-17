@@ -180,3 +180,8 @@ export interface EvaluationStatsResponse {
   averageScore: number;
   averageProcessingTime: number;
 }
+
+export class EvaluationSpendQueryDto {
+  @IsOptional() @IsUUID() cohortId?: string;
+  @IsOptional() @IsUUID() stageId?: string;
+}

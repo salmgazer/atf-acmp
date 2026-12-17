@@ -1,5 +1,6 @@
 "use client";
 
+import { EvaluationActivityButton, JobSpend } from "./evaluation-activity";
 import { format } from "date-fns";
 import {
   Bot,
@@ -33,6 +34,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+        <div><p className="text-sm font-semibold">AI spend <JobSpend spend={evaluation.spend} /></p>
+          <p className="mt-1 text-xs text-muted-foreground">Estimated USD across this team’s stage attempts and resubmissions. Historical untracked usage is excluded.</p></div>
+        <EvaluationActivityButton jobId={evaluation.latestJobId} />
+      </div>
       {/* Score Summary */}
       <div className="grid gap-4 md:grid-cols-3">
         <Card>

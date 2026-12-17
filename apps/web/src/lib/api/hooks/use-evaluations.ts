@@ -46,6 +46,8 @@ export interface EvaluationMetrics {
 }
 
 export interface Evaluation {
+  spend?: EvaluationSpend | null;
+  latestJobId?: string | null;
   proposalContext?: ProposalEvaluationContext;
   evidenceLimitations?: string[];
   id: string;
@@ -86,6 +88,7 @@ export interface Evaluation {
 export type EvaluationJobStatus = "pending" | "processing" | "completed" | "failed" | "cancelled";
 
 export interface EvaluationJob {
+  spend?: EvaluationSpend | null;
   id: string;
   teamId: string;
   stageId: string;
@@ -170,6 +173,7 @@ export function useEvaluations(params?: {
         `/admin/evaluations${query ? `?${query}` : ""}`
       );
     },
+    refetchInterval: 5000,
   });
 }
 
@@ -180,6 +184,7 @@ export function useEvaluation(id: string | null) {
       return api.get<Evaluation>(`/admin/evaluations/${id}`);
     },
     enabled: !!id,
+    refetchInterval: 5000,
   });
 }
 
@@ -417,5 +422,43 @@ export function useMyEvaluation(stageId: string | null) {
       return api.get<Evaluation | null>(`/evaluations/my/${stageId}`);
     },
     enabled: !!stageId,
+  });
+}
+
+
+export interface EvaluationSpend {
+  estimatedUsd: number | null;
+  requests: number;
+  unpricedRequests: number;
+  inputTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  cachedTokens: number;
+}
+
+export interface EvaluationActivity {
+  job: Pick<EvaluationJob, "id" | "status" | "progress" | "currentStep" | "attempts" | "team" | "stage" | "createdAt">;
+  spend: EvaluationSpend | null;
+  events: Array<{ id: string; createdAt: string; kind: string; message: string }>;
+  calls: Array<{ id: string; model: string; purpose: string; attempt: number; status: string;
+    startedAt: string; finishedAt: string | null; inputTokens: number | null; outputTokens: number | null;
+    thinkingTokens: number | null; cachedTokens: number | null; estimatedUsd: number | null }>;
+}
+
+export function useEvaluationActivity(jobId: string | null) {
+  return useQuery({
+    queryKey: [...evaluationKeys.jobs(), "activity", jobId],
+    queryFn: () => api.get<EvaluationActivity>(`/admin/evaluations/jobs/${jobId}/activity`),
+    enabled: !!jobId,
+    refetchInterval: query => ["pending", "processing"].includes(query.state.data?.job.status || "") ? 2000 : false,
+  });
+}
+
+export function useEvaluationSpend(cohortId: string, stageId?: string) {
+  return useQuery({
+    queryKey: [...evaluationKeys.all, "spend", cohortId, stageId],
+    queryFn: () => api.get<EvaluationSpend>(`/admin/evaluations/spend?${new URLSearchParams({ cohortId, ...(stageId ? { stageId } : {}) })}`),
+    enabled: !!cohortId,
+    refetchInterval: 5000,
   });
 }
