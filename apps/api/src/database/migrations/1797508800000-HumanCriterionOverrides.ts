@@ -26,5 +26,5 @@ export class HumanCriterionOverrides1797508800000 implements MigrationInterface 
         [row.id, JSON.stringify(rubric), score]);
     }
   }
-  async down(): Promise<void> { throw new Error("Preserve evaluation rubric snapshots and scoring-policy audit history"); }
+  async down(): Promise<void> { throw new Error("Evaluation rubric snapshots and scoring-policy audit history must be preserved"); }
 }
