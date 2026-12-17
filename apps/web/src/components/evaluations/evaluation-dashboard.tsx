@@ -420,7 +420,7 @@ function EvaluationsTable({
           <TableHead>Stage</TableHead>
           <TableHead>AI spend (USD)</TableHead>
           <TableHead>AI Score</TableHead>
-          <TableHead>Human Score</TableHead>
+          <TableHead>Reviewed total</TableHead>
           <TableHead>Final</TableHead>
           <TableHead>Tokens</TableHead>
           <TableHead>Status</TableHead>

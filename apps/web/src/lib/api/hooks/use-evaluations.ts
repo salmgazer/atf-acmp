@@ -46,6 +46,9 @@ export interface EvaluationMetrics {
 }
 
 export interface Evaluation {
+  scoringError?: string;
+  scoringRubric?: Array<{ id: string; name: string; maxScore: number; weight: number }>;
+  effectiveScores?: Array<(AIScoreResult | HumanScoreResult) & { source: "human" | "ai"; weight: number }>;
   submission?: { id: string; fileUrls: Array<{ name: string; url: string; type?: string }>;
     githubUrl?: string; videoUrl?: string; deploymentUrl?: string } | null;
   spend?: EvaluationSpend | null;

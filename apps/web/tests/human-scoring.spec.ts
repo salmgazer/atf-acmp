@@ -6,7 +6,7 @@ const githubUrl = "https://github.com/taskpaddy-fake/warmup";
 const videoUrl = "https://files.example.test/demo.mp4";
 const deploymentUrl = "https://warmup.example.test/";
 
-async function setup(page: Page, context: BrowserContext, missing = false) {
+async function setup(page: Page, context: BrowserContext, missing = false, overrides: Record<string, unknown> = {}) {
   const user = { id: "staff", email: "staff@example.test", role: "program_manager", firstName: "Test" };
   await context.addCookies([{ name: "auth_token", value: "present", url: "http://localhost:63781" }, { name: "auth_portal", value: "staff", url: "http://localhost:63781" }]);
   await page.addInitScript(({ user }) => {
@@ -14,19 +14,24 @@ async function setup(page: Page, context: BrowserContext, missing = false) {
     localStorage.setItem("acmp-auth-store", JSON.stringify({ state: { user, token: "test-token", portal: "staff", isAuthenticated: true }, version: 0 }));
   }, { user });
   const errors: string[] = [], writes: string[] = [];
+  const posted: any[] = [];
   let requests = 0;
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
-    if (route.request().method() !== "GET") writes.push(path);
+    if (route.request().method() !== "GET") {
+      writes.push(path);
+      if (path.endsWith("/human-score")) posted.push(route.request().postDataJSON());
+    }
     let data: unknown = [];
     if (path.endsWith("/auth/me")) data = user;
     else if (path.endsWith(`/evaluations/${id}`)) {
       requests++;
       data = { id, teamId: "team", stageId: "stage", cohortId: "cohort", aiWeight: 0.4, team: { id: "team", name: "Synthetic warmup team" },
         stage: { id: "stage", name: "Team warmup", number: 4, workflowKey: "warmup" }, aiOverallScore: 33,
+        scoringRubric: [{ id: "deployment", name: "Deployment", maxScore: 3, weight: 100 }],
         aiFeedback: `Evidence reviewed ${requests}`, aiScores: [{ criterionId: "deployment", criterionName: "Deployment", score: 1, maxScore: 3, explanation: "Synthetic evidence", confidence: 0.9 }],
-        submission: missing ? { id: "submission", fileUrls: [], githubUrl: "javascript:alert(1)" } : { id: "submission", fileUrls: [{ name: "Evidence.pdf", url: docsUrl }], githubUrl, videoUrl, deploymentUrl } };
+        submission: missing ? { id: "submission", fileUrls: [], githubUrl: "javascript:alert(1)" } : { id: "submission", fileUrls: [{ name: "Evidence.pdf", url: docsUrl }], githubUrl, videoUrl, deploymentUrl }, ...overrides };
     }
     await route.fulfill({ json: data });
   });
@@ -35,7 +40,7 @@ async function setup(page: Page, context: BrowserContext, missing = false) {
   await page.goto(`/staff/evaluations/${id}/score`);
   await expect(page.getByText("Drag the blue handle to score", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Got it", exact: true }).click();
-  return { errors, writes, requestCount: () => requests };
+  return { errors, writes, posted, requestCount: () => requests };
 }
 
 test("reviewers can drag, use keys or type scores and retain edits through background refreshes", async ({ page, context }) => {
@@ -99,4 +104,34 @@ test("mobile review shows honest missing-resource states and a usable score hand
   expect(box.width).toBeGreaterThanOrEqual(36);
   await page.screenshot({ path: "/tmp/acmp-human-score-mobile.png", fullPage: true });
   expect(state.errors).toEqual([]);
+});
+
+
+test("partial reviews retain AI criteria and use rubric weights rather than blending totals", async ({ page, context }) => {
+  const state = await setup(page, context, false, {
+    scoringRubric: [{ id: "deployment", name: "Deployment", maxScore: 3, weight: 20 }, { id: "items", name: "Items", maxScore: 3, weight: 80 }],
+    aiScores: [{ criterionId: "deployment", criterionName: "Deployment", score: 3, maxScore: 3, explanation: "Synthetic deployment", confidence: 1 },
+      { criterionId: "items", criterionName: "Items", score: 3, maxScore: 3, explanation: "Synthetic items", confidence: 1 }],
+    aiOverallScore: 100,
+    humanScores: [{ criterionId: "deployment", criterionName: "Deployment", score: 0, maxScore: 3 }],
+  });
+  await expect(page.getByRole("spinbutton", { name: "Numeric score for Deployment", exact: true })).toHaveValue("0");
+  await expect(page.getByRole("spinbutton", { name: "Numeric score for Items", exact: true })).toHaveValue("3");
+  await expect(page.getByText("80%", { exact: true })).toBeVisible();
+  await expect(page.getByText("Human score will be published", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("AI score will be published", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Submit Human Scores", exact: true }).click();
+  await expect.poll(() => state.posted.length).toBe(1);
+  expect(state.posted[0].scores).toEqual([{ criterionId: "deployment", criterionName: "Deployment", score: 0, maxScore: 3 }]);
+});
+
+test("reviewers can restore AI scores and submit no human overrides", async ({ page, context }) => {
+  const state = await setup(page, context);
+  await page.getByRole("spinbutton", { name: "Numeric score for Deployment", exact: true }).fill("0");
+  await expect(page.getByText("Human score will be published", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Use AI score for Deployment", exact: true }).click();
+  await expect(page.getByRole("spinbutton", { name: "Numeric score for Deployment", exact: true })).toHaveValue("1");
+  await page.getByRole("button", { name: "Submit Human Scores", exact: true }).click();
+  await expect.poll(() => state.posted.length).toBe(1);
+  expect(state.posted[0].scores).toEqual([]);
 });
