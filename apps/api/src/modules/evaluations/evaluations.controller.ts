@@ -29,6 +29,7 @@ import {
   TriggerSingleEvaluationDto,
   EvaluationQueryDto,
   JobQueryDto,
+  EvaluationSpendQueryDto,
   SubmitHumanScoreDto,
   UpdateAIWeightDto,
   PublishEvaluationsDto,
@@ -95,6 +96,20 @@ export class EvaluationsController {
   async clearQueue() {
     const count = await this.evaluationsService.clearQueue();
     return { message: `Cleared ${count} jobs from queue` };
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("spend")
+  @ApiOperation({ summary: "Measured AI usage and estimated spend across all matching jobs, including retries" })
+  getSpend(@Query() query: EvaluationSpendQueryDto) {
+    return this.evaluationsService.getSpend(query.cohortId, query.stageId);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("jobs/:id/activity")
+  @ApiOperation({ summary: "Read evaluation activity and per-request usage" })
+  getActivity(@Param("id", ParseUUIDPipe) id: string) {
+    return this.evaluationsService.getActivity(id);
   }
 
   // ============ Job Management ============

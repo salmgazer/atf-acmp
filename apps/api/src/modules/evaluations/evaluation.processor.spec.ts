@@ -461,7 +461,8 @@ describe("EvaluationProcessor", () => {
         expect.objectContaining({
           criteria: stageWithCriteria.evaluationCriteria,
         }),
-        expect.objectContaining({ sampleCode: expect.any(Array) })
+        expect.objectContaining({ sampleCode: expect.any(Array) }),
+        undefined
       );
     });
 
@@ -490,7 +491,8 @@ describe("EvaluationProcessor", () => {
             expect.objectContaining({ id: "impact" }),
           ]),
         }),
-        expect.objectContaining({ sampleCode: expect.any(Array) })
+        expect.objectContaining({ sampleCode: expect.any(Array) }),
+        undefined
       );
     });
   });

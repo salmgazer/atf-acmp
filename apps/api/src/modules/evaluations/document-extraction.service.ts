@@ -1,5 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { PDFParse } from "pdf-parse";
 import { extractRawText } from "mammoth";
 import { UploadService } from "@/common/services/upload.service";
 
@@ -15,6 +14,9 @@ export class DocumentExtractionService {
     let content: string;
     try {
       if (extension === "pdf") {
+        // PDF.js loads native canvas bindings. A failure there must stay local
+        // to this document, rather than prevent the API/evaluator from starting.
+        const { PDFParse } = await import("pdf-parse");
         const parser = new PDFParse({ data: new Uint8Array(data) });
         try { content = (await parser.getText()).text; } finally { await parser.destroy(); }
       } else if (extension === "docx") content = (await extractRawText({ buffer: data })).value;

@@ -1,5 +1,6 @@
 "use client";
 
+import { EvaluationActivityButton, JobSpend } from "./evaluation-activity";
 import { format } from "date-fns";
 import {
   Bot,
@@ -7,8 +8,6 @@ import {
   Star,
   CheckCircle,
   Clock,
-  Loader2,
-  AlertCircle,
   ThumbsUp,
   Lightbulb,
 } from "lucide-react";
@@ -33,6 +32,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+        <div><p className="text-sm font-semibold">AI spend <JobSpend spend={evaluation.spend} /></p>
+          <p className="mt-1 text-xs text-muted-foreground">Estimated USD across this team’s stage attempts and resubmissions. Historical untracked usage is excluded.</p></div>
+        <EvaluationActivityButton jobId={evaluation.latestJobId} />
+      </div>
       {/* Score Summary */}
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
@@ -63,12 +67,12 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <User className="h-5 w-5 text-blue-600" />
-                <span className="font-medium">Human Score</span>
+                <span className="font-medium">Reviewed total</span>
               </div>
               {humanScore !== null ? (
                 <span className="text-3xl font-bold text-blue-600">{humanScore}%</span>
               ) : (
-                <Badge variant="outline">Pending</Badge>
+                <Badge variant="outline">AI retained</Badge>
               )}
             </div>
             {evaluation.humanEvaluatedAt && (
@@ -95,7 +99,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-2">
-              Weight: {Math.round(evaluation.aiWeight * 100)}% AI / {Math.round((1 - evaluation.aiWeight) * 100)}% Human
+              Human scores take precedence per criterion. Remaining criteria use AI.
             </p>
           </CardContent>
         </Card>
@@ -160,6 +164,17 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
           </CardContent>
         </Card>
       )}
+
+      {!!evaluation.effectiveScores?.length && <Card>
+        <CardHeader><CardTitle>{evaluation.isPublished ? "Published scores" : "Scores to publish"}</CardTitle></CardHeader>
+        <CardContent className="space-y-4">{evaluation.effectiveScores.map(score => <div key={score.criterionId} className="space-y-2">
+          <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{score.criterionName}</span>
+            <span className="flex items-center gap-3"><Badge variant="outline">{score.source === "human" ? "Human" : "AI"}</Badge>
+              <span className="font-semibold">{score.score}/{score.maxScore}</span></span></div>
+          <Progress value={score.score / score.maxScore * 100} className="h-2" indicatorClassName={score.source === "human" ? "bg-blue-600" : "bg-violet-600"} />
+          <p className="text-sm text-muted-foreground">{score.source === "human" ? ("comment" in score ? score.comment : undefined) : ("explanation" in score ? score.explanation : undefined)}</p>
+        </div>)}</CardContent>
+      </Card>}
 
       {/* Human Scores Breakdown */}
       {evaluation.humanScores && evaluation.humanScores.length > 0 && (

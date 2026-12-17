@@ -1,5 +1,6 @@
 "use client";
 
+import { EvaluationActivityButton, EvaluationSpendSummary, JobSpend } from "./evaluation-activity";
 import { StaffOnly, useStaffPermission } from "@/components/auth/staff-only";
 import { useState, type ReactNode } from "react";
 import { format } from "date-fns";
@@ -201,6 +202,8 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
         )}
         queue={canManage && <QueueStatus />}
       />
+
+      <EvaluationSpendSummary cohortId={cohortId} stageId={selectedStageId || undefined} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <div className="min-w-0 overflow-hidden rounded-[1.375rem] border bg-card shadow-sm">
@@ -415,8 +418,9 @@ function EvaluationsTable({
           </TableHead></StaffOnly>
           <TableHead>Team</TableHead>
           <TableHead>Stage</TableHead>
+          <TableHead>AI spend (USD)</TableHead>
           <TableHead>AI Score</TableHead>
-          <TableHead>Human Score</TableHead>
+          <TableHead>Reviewed total</TableHead>
           <TableHead>Final</TableHead>
           <TableHead>Tokens</TableHead>
           <TableHead>Status</TableHead>
@@ -448,6 +452,7 @@ function EvaluationsTable({
             <TableCell>
               {evaluation.stage ? <Badge variant="outline" title={evaluation.stage.name} className="bg-muted/50 text-muted-foreground">Stage {evaluation.stage.number}</Badge> : "—"}
             </TableCell>
+            <TableCell><JobSpend spend={evaluation.spend} /></TableCell>
             <TableCell>
               {legacyWarmup ? (
                 <Badge variant="outline">{legacyWarmup.score === 1 ? "Passed" : "Needs changes"}</Badge>
@@ -480,9 +485,9 @@ function EvaluationsTable({
               )}
             </TableCell>
             <TableCell>
-              {evaluation.metrics?.tokensUsed ? (
+              {evaluation.spend ? (
                 <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-                  {(evaluation.metrics.tokensUsed / 1000).toFixed(1)}k tokens
+                  {((evaluation.spend.inputTokens + evaluation.spend.outputTokens + evaluation.spend.thinkingTokens) / 1000).toFixed(1)}k tokens
                 </span>
               ) : (
                 <span className="text-xs text-muted-foreground">-</span>
@@ -590,6 +595,7 @@ function JobsTable({
             <TableHead>Stage</TableHead>
             <TableHead>Status</TableHead>
             <TableHead>Progress</TableHead>
+            <TableHead>AI spend (USD)</TableHead>
             <TableHead>Duration</TableHead>
             <TableHead>Created</TableHead>
             <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
@@ -635,6 +641,7 @@ function JobsTable({
                     </span>
                   )}
                 </TableCell>
+                <TableCell><JobSpend spend={job.spend} /></TableCell>
                 <TableCell>
                   {isProcessing ? (
                     <span className="text-xs text-muted-foreground">Running...</span>
@@ -648,6 +655,8 @@ function JobsTable({
                   {format(new Date(job.createdAt), "MMM d, h:mm a")}
                 </TableCell>
                 <TableCell>
+                  <div className="flex items-center justify-end gap-1">
+                  <EvaluationActivityButton jobId={job.id} />
                   {((job.status === "failed" && job.attempts < job.maxAttempts) || job.status === "pending") && (
                     <StaffOnly permission="manage"><DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -671,6 +680,7 @@ function JobsTable({
                       </DropdownMenuContent>
                     </DropdownMenu></StaffOnly>
                   )}
+                  </div>
                 </TableCell>
               </TableRow>
             );
