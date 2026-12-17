@@ -1,3 +1,4 @@
+import { EvaluationTelemetryService } from "./evaluation-telemetry.service";
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { BullModule } from "@nestjs/bullmq";
@@ -46,7 +47,7 @@ import { EVALUATION_QUEUE_NAME, DEFAULT_JOB_OPTIONS } from "./evaluation.constan
     NotificationsModule,
   ],
   controllers: [EvaluationsController, ParticipantEvaluationsController],
-  providers: [EvaluationsService, EvaluationProcessor, GeminiService, DocumentExtractionService],
+  providers: [EvaluationTelemetryService, EvaluationsService, EvaluationProcessor, GeminiService, DocumentExtractionService],
   exports: [EvaluationsService, GeminiService],
 })
 export class EvaluationsModule {}

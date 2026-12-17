@@ -9,6 +9,7 @@ import {
   SchemaType,
 } from "@google/generative-ai";
 import { AI_EVALUATION_CONFIG } from "./evaluation.constants";
+import { EvaluationCallObserver, ProviderUsage, usageCost } from "./evaluation-pricing";
 import { AIScoreResult, EvaluationMetrics } from "@/database/entities/evaluation.entity";
 
 export interface EvaluationRubric {
@@ -61,7 +62,7 @@ export interface GeminiEvaluationResult {
   strengths: string[];
   improvements: string[];
   confidence: number;
-  tokensUsed: number;
+  tokensUsed?: number;
 }
 
 @Injectable()
@@ -134,6 +135,7 @@ export class GeminiService implements OnModuleInit {
     submission: SubmissionData,
     rubric: EvaluationRubric,
     codeAnalysis?: CodeAnalysisData,
+    observer?: EvaluationCallObserver,
   ): Promise<GeminiEvaluationResult> {
     if (!this.isConfigured) {
       throw new Error("Gemini AI service not configured");
@@ -144,8 +146,10 @@ export class GeminiService implements OnModuleInit {
     try {
       const generationConfig = this.getGenerationConfig();
       if (submission.integerRubricScores) generationConfig.responseSchema = this.getIntegerRubricResponseSchema(rubric);
-      const result = await this.callGeminiWithRetry(prompt, generationConfig);
-      return this.parseEvaluationResponse(result, rubric, submission.strictScoring, submission.integerRubricScores);
+      const result = await this.callGeminiWithRetry(prompt, generationConfig, 3, observer, "Rubric scoring");
+      const parsed = this.parseEvaluationResponse(result.text, rubric, submission.strictScoring, submission.integerRubricScores);
+      const usage = usageCost(result.usage, null);
+      return { ...parsed, tokensUsed: usage ? usage.input + usage.output + usage.thinking : undefined };
     } catch (error) {
       this.logger.error("Failed to evaluate submission", error);
       throw error;
@@ -155,7 +159,7 @@ export class GeminiService implements OnModuleInit {
   /**
    * Analyze code repository quality
    */
-  async analyzeCodeQuality(codeData: CodeAnalysisData): Promise<EvaluationMetrics> {
+  async analyzeCodeQuality(codeData: CodeAnalysisData, observer?: EvaluationCallObserver): Promise<EvaluationMetrics> {
     if (!this.isConfigured) {
       throw new Error("Gemini AI service not configured");
     }
@@ -163,8 +167,10 @@ export class GeminiService implements OnModuleInit {
     const prompt = this.buildCodeAnalysisPrompt(codeData);
 
     try {
-      const result = await this.callGeminiWithRetry(prompt);
-      return this.parseCodeAnalysisResponse(result);
+      const result = await this.callGeminiWithRetry(prompt, this.getGenerationConfig(), 3, observer, "Code quality review");
+      const parsed = this.parseCodeAnalysisResponse(result.text);
+      const usage = usageCost(result.usage, null);
+      return { ...parsed, tokensUsed: usage ? usage.input + usage.output + usage.thinking : undefined };
     } catch (error) {
       this.logger.error("Failed to analyze code", error);
       throw error;
@@ -304,25 +310,22 @@ Return a JSON object with this exact structure:
 }`;
   }
 
-  private async callGeminiWithRetry(prompt: string, generationConfig = this.getGenerationConfig(), maxRetries = 3): Promise<string> {
+  private async callGeminiWithRetry(prompt: string, generationConfig = this.getGenerationConfig(), maxRetries = 3,
+    observer?: EvaluationCallObserver, purpose = "AI review"): Promise<{ text: string; usage?: ProviderUsage }> {
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const model = this.configService.get<string>("GEMINI_MODEL") || AI_EVALUATION_CONFIG.defaultModel;
+      // Persist the request before dispatch. Each retry has its own ledger entry.
+      const callId = observer && await observer.start(model, purpose, attempt);
+      let result;
       try {
-        const result = await this.model.generateContent({
+        result = await this.model.generateContent({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig,
         });
-
-        const response = result.response;
-        const text = response.text();
-
-        if (!text) {
-          throw new Error("Empty response from Gemini");
-        }
-
-        return text;
       } catch (error: any) {
+        if (callId) await observer!.finish(callId, undefined, false);
         lastError = error;
         this.logger.warn(
           `Gemini API call failed (attempt ${attempt}/${maxRetries}): ${error.message}`,
@@ -336,7 +339,14 @@ Return a JSON object with this exact structure:
             await this.delay(AI_EVALUATION_CONFIG.retryDelay * attempt);
           }
         }
+        continue;
       }
+      // Keep accounting outside the provider retry block. A storage error must
+      // never cause the same billable provider request to be issued again here.
+      if (callId) await observer!.finish(callId, result.response.usageMetadata, true);
+      const text = result.response.text();
+      if (!text) throw new Error("Empty response from Gemini");
+      return { text, usage: result.response.usageMetadata };
     }
 
     throw lastError || new Error("Failed to get response from Gemini");
@@ -397,11 +407,6 @@ Return a JSON object with this exact structure:
 
       const overallScore = scoreAgainstRubric(rubric.criteria, scores);
 
-      // Estimate tokens used (rough approximation)
-      const tokensUsed = Math.ceil(
-        (responseText.length + cleanedText.length) / 4,
-      );
-
       return {
         scores,
         overallScore: Math.round(overallScore * 100) / 100,
@@ -409,7 +414,6 @@ Return a JSON object with this exact structure:
         strengths: parsed.strengths || [],
         improvements: parsed.improvements || [],
         confidence: Number(parsed.overallConfidence) || 0.8,
-        tokensUsed,
       };
     } catch (error) {
       this.logger.error("Failed to parse evaluation response", { error });
@@ -450,7 +454,6 @@ Return a JSON object with this exact structure:
           readmeQuality: Number(parsed.documentation?.readmeQuality) || 0,
           codeComments: Number(parsed.documentation?.codeComments) || 0,
         },
-        tokensUsed: Math.ceil((responseText.length + cleanedText.length) / 4),
       };
     } catch (error) {
       this.logger.error("Failed to parse code analysis response", {
@@ -461,14 +464,4 @@ Return a JSON object with this exact structure:
     }
   }
 
-  /**
-   * Estimate cost based on tokens used
-   * Pricing as of 2024 for Gemini 1.5 Flash
-   */
-  estimateCost(tokensUsed: number): number {
-    // Approximate pricing: $0.00001875 per 1K input tokens, $0.000075 per 1K output tokens
-    // Using average estimate
-    const costPer1KTokens = 0.00005;
-    return (tokensUsed / 1000) * costPer1KTokens;
-  }
 }

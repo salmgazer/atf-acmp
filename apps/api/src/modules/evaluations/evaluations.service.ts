@@ -1,3 +1,4 @@
+import { EvaluationTelemetryService, SpendSummary } from "./evaluation-telemetry.service";
 import { Interval } from "@nestjs/schedule";
 import { randomUUID } from "crypto";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -6,6 +7,7 @@ import { Stage } from "@/database/entities/stage.entity";
 import { scoreAgainstRubric, DEFAULT_EVALUATION_CRITERIA } from "@/common/services/rubric-scoring";
 import {
   Injectable,
+  Optional,
   NotFoundException,
   BadRequestException,
   Logger,
@@ -64,6 +66,7 @@ export class EvaluationsService {
     @InjectQueue(EVALUATION_QUEUE_NAME)
     private evaluationQueue: Queue<EvaluationJobData>,
     private oneSignalService: OneSignalService,
+    @Optional() private readonly telemetry?: EvaluationTelemetryService,
   ) {}
 
   // ============ Trigger Methods ============
@@ -308,7 +311,8 @@ export class EvaluationsService {
       .take(limit)
       .getManyAndCount();
 
-    return { data, total, page, limit };
+    const spend = await this.telemetry?.forEvaluations(data.map(item => item.id));
+    return { data: data.map(item => Object.assign(item, { spend: spend?.[item.id] ?? null })), total, page, limit };
   }
 
   private currentEvaluations() {
@@ -328,7 +332,7 @@ export class EvaluationsService {
       ))`, { proposalRubricVersion: String(PROPOSAL_REVIEW_RUBRIC_VERSION) });
   }
 
-  async getEvaluation(id: string): Promise<Evaluation> {
+  async getEvaluation(id: string): Promise<Evaluation & { spend: SpendSummary | null; latestJobId: string | null }> {
     const evaluation = await this.evaluationRepo.findOne({
       where: { id },
       relations: ["team", "stage"],
@@ -341,7 +345,9 @@ export class EvaluationsService {
       throw new NotFoundException("This review belongs to a previous proposal version");
     }
 
-    return evaluation;
+    const spend = await this.telemetry?.forEvaluations([id]);
+    const latestJobId = await this.telemetry?.latestJob(evaluation.teamId, evaluation.stageId);
+    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJobId ?? null });
   }
 
   async getEvaluationForTeam(teamId: string, stageId: string): Promise<Evaluation | null> {
@@ -384,7 +390,8 @@ export class EvaluationsService {
       .take(limit)
       .getManyAndCount();
 
-    return { data, total, page, limit };
+    const spend = await this.telemetry?.forJobs(data.map(item => item.id));
+    return { data: data.map(item => Object.assign(item, { spend: spend?.[item.id] ?? null })), total, page, limit };
   }
 
   async getJob(id: string): Promise<EvaluationJob> {
@@ -400,6 +407,19 @@ export class EvaluationsService {
     return job;
   }
 
+
+  async getActivity(id: string) {
+    const job = await this.getJob(id);
+    const activity = await this.telemetry!.activity(id);
+    // Activity contains curated operational events only, no prompts or provider errors.
+    return { ...activity, job: { id: job.id, status: job.status, progress: job.progress,
+      currentStep: job.currentStep, attempts: job.attempts, team: job.team && { id: job.team.id, name: job.team.name },
+      stage: job.stage && { id: job.stage.id, name: job.stage.name, number: job.stage.number }, createdAt: job.createdAt } };
+  }
+
+  async getSpend(cohortId?: string, stageId?: string) {
+    return this.telemetry!.spend(cohortId, stageId);
+  }
 
   // ============ Queue Status Methods ============
 
