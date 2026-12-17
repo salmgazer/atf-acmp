@@ -46,6 +46,8 @@ export interface EvaluationMetrics {
 }
 
 export interface Evaluation {
+  submission?: { id: string; fileUrls: Array<{ name: string; url: string; type?: string }>;
+    githubUrl?: string; videoUrl?: string; deploymentUrl?: string } | null;
   spend?: EvaluationSpend | null;
   latestJobId?: string | null;
   proposalContext?: ProposalEvaluationContext;
