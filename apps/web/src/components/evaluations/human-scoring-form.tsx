@@ -55,6 +55,8 @@ interface FormValues {
     score: number;
     maxScore: number;
     comment: string;
+    useHuman: boolean;
+    weight: number;
   }>;
   feedback: string;
 }
@@ -102,20 +104,26 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
   useEffect(() => {
     if (!evaluation || initializedEvaluation.current === evaluation.id) return;
     initializedEvaluation.current = evaluation.id;
-    const initialScores = evaluation.humanScores?.length ? evaluation.humanScores : evaluation.aiScores || [];
-    reset({ scores: initialScores.map(item => ({ criterionId: item.criterionId, criterionName: item.criterionName,
-      score: item.score, maxScore: item.maxScore, comment: "comment" in item ? item.comment || "" : "" })),
-      feedback: evaluation.humanFeedback || "" });
+    const criteria = evaluation.scoringRubric || (evaluation.aiScores || []).map(s => ({
+      id: s.criterionId, name: s.criterionName, maxScore: s.maxScore, weight: 100 / (evaluation.aiScores?.length || 1),
+    }));
+    reset({ scores: criteria.map(criterion => {
+      const human = evaluation.humanScores?.find(s => s.criterionId === criterion.id);
+      const ai = evaluation.aiScores?.find(s => s.criterionId === criterion.id);
+      return { criterionId: criterion.id, criterionName: criterion.name, maxScore: criterion.maxScore,
+        score: human?.score ?? ai?.score ?? 0, comment: human?.comment || "", weight: criterion.weight, useHuman: !!human || !ai };
+    }), feedback: evaluation.humanFeedback || "" });
   }, [evaluation, reset]);
 
   const scores = watch("scores");
 
-  // Calculate human overall score
-  const calculateHumanScore = (): number => {
-    if (scores.length === 0) return 0;
-    const total = scores.reduce((sum, s) => sum + s.score, 0);
-    const max = scores.reduce((sum, s) => sum + s.maxScore, 0);
-    return max > 0 ? Math.round((total / max) * 100) : 0;
+  // The preview uses rubric weights, with human precedence per criterion.
+  const calculateHumanScore = (): number => !scores.some(s => s.useHuman) && evaluation?.aiOverallScore != null
+    ? Number(evaluation.aiOverallScore)
+    : Math.round(scores.reduce((sum, s) => sum + (s.maxScore > 0 ? s.score / s.maxScore * s.weight : 0), 0) * 100) / 100;
+  const changeScore = (index: number, value: number) => {
+    setValue(`scores.${index}.score`, value, { shouldDirty: true });
+    setValue(`scores.${index}.useHuman`, true, { shouldDirty: true });
   };
 
   const onSubmit = async (data: FormValues) => {
@@ -123,7 +131,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     try {
       await submitScore({
         evaluationId,
-        scores: data.scores.map((s) => ({
+        scores: data.scores.filter(s => s.useHuman).map((s) => ({
           criterionId: s.criterionId,
           criterionName: s.criterionName,
           score: s.score,
@@ -180,7 +188,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                 <User className="h-5 w-5" />
                 {humanScore}%
               </div>
-              <div className="text-xs text-muted-foreground">Your Score</div>
+              <div className="text-xs text-muted-foreground">Final score preview</div>
             </div>
                     <Popover open={showScoreHint} onOpenChange={changeScoreHint}>
                       <PopoverTrigger asChild><Button type="button" size="sm" variant="outline"><CircleHelp aria-hidden className="size-4" /> How to score</Button></PopoverTrigger>
@@ -193,6 +201,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
           </div>
         </div>
 
+        {evaluation.scoringError && <Alert variant="destructive"><AlertDescription>{evaluation.scoringError}</AlertDescription></Alert>}
         {/* Error Alert */}
         {error && (
           <Alert variant="destructive">
@@ -298,7 +307,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
 
                   </div>
                   <CardDescription>
-                    Drag the blue handles or enter your scores. AI scores are shown for reference.
+                    Changing a score uses your human score for that criterion. Other criteria keep their AI score. Select “Use AI score” to remove an override.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
@@ -335,10 +344,23 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                               <div className="flex items-center gap-1.5">
                                 <Input type="number" aria-label={`Numeric score for ${field.criterionName}`} min={0} max={maxScore} step={1}
                                   value={currentScore} className="h-10 w-16 text-center font-semibold tabular-nums"
-                                  onChange={event => setValue(`scores.${index}.score`, Math.min(maxScore, Math.max(0, Math.round(Number(event.target.value) || 0))), { shouldDirty: true })} />
+                                  onChange={event => changeScore(index, Math.min(maxScore, Math.max(0, Math.round(Number(event.target.value) || 0))))} />
                                 <span className="text-sm text-muted-foreground">/ {maxScore}</span>
                               </div>
                             </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Badge variant="outline" className={scores[index]?.useHuman ? "text-blue-600" : "text-purple-600"}>
+                              {scores[index]?.useHuman ? "Human score will be published" : "AI score will be published"}
+                            </Badge>
+                            {aiCriterion && <Button type="button" size="sm" variant="ghost"
+                              aria-label={`${scores[index]?.useHuman ? "Use AI score" : "Use human score"} for ${field.criterionName}`}
+                              onClick={() => {
+                                const useHuman = !scores[index]?.useHuman;
+                                setValue(`scores.${index}.useHuman`, useHuman, { shouldDirty: true });
+                                if (!useHuman) setValue(`scores.${index}.score`, aiCriterion.score, { shouldDirty: true });
+                              }}>{scores[index]?.useHuman ? "Use AI score" : "Use human score"}</Button>}
                           </div>
 
                           {/* Score Slider */}
@@ -355,9 +377,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                               min={0}
                               max={maxScore}
                               step={1}
-                              onValueChange={([value]) =>
-                                setValue(`scores.${index}.score`, value, { shouldDirty: true })
-                              }
+                              onValueChange={([value]) => changeScore(index, value)}
                             />
                             <div className="flex justify-between mt-1">
                               <span className="text-xs text-muted-foreground">0</span>
@@ -390,7 +410,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                           {/* Comment */}
                           <Textarea
                             placeholder={`Add comments for ${field.criterionName} (optional)`}
-                            {...register(`scores.${index}.comment`)}
+                            {...register(`scores.${index}.comment`, { onChange: () => setValue(`scores.${index}.useHuman`, true, { shouldDirty: true }) })}
                             rows={2}
                           />
                         </div>
@@ -426,7 +446,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={isSubmitting}>
+                <Button type="submit" disabled={isSubmitting || !!evaluation.scoringError}>
                   {isSubmitting ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (

@@ -1,10 +1,11 @@
+import { PROPOSAL_EVALUATION_RUBRIC } from "./proposal-evaluation";
 import { EvaluationTelemetryService, SpendSummary } from "./evaluation-telemetry.service";
 import { Interval } from "@nestjs/schedule";
 import { randomUUID } from "crypto";
-import { Transactional } from "@/common/decorators/transactional.decorator";
+import { afterCommit, Transactional } from "@/common/decorators/transactional.decorator";
 import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
 import { Stage } from "@/database/entities/stage.entity";
-import { scoreAgainstRubric, DEFAULT_EVALUATION_CRITERIA } from "@/common/services/rubric-scoring";
+import { evaluationRubric, evaluationScoreView, finalEvaluationScore, resolvedEvaluationScores } from "@/common/services/evaluation-scoring";
 import {
   Injectable,
   Optional,
@@ -346,6 +347,8 @@ export class EvaluationsService {
       throw new NotFoundException("This review belongs to a previous proposal version");
     }
 
+    const scoreView = evaluationScoreView(evaluation.stage?.workflowKey === "proposal"
+      ? { ...evaluation, scoringRubric: PROPOSAL_EVALUATION_RUBRIC.criteria } : evaluation);
     const spend = await this.telemetry?.forEvaluations([id]);
     const latestJobId = await this.telemetry?.latestJob(evaluation.teamId, evaluation.stageId);
     const current = await this.submissionRepo.findOne({ where: { teamId: evaluation.teamId, stageId: evaluation.stageId } });
@@ -356,7 +359,7 @@ export class EvaluationsService {
         : evaluation.team?.githubRepoUrl || current.githubUrl,
       deploymentUrl: current.content?.deploymentUrl,
     } : null;
-    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJobId ?? null, submission });
+    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJobId ?? null, submission, ...scoreView });
   }
 
   async getEvaluationForTeam(teamId: string, stageId: string): Promise<Evaluation | null> {
@@ -364,7 +367,8 @@ export class EvaluationsService {
       where: { teamId, stageId },
       relations: ["stage"],
     });
-    return evaluation?.stage?.workflowKey === "proposal" ? null : evaluation;
+    if (!evaluation || evaluation.stage?.workflowKey === "proposal") return null;
+    return Object.assign(evaluation, evaluationScoreView(evaluation));
   }
 
   async getJobs(query: JobQueryDto): Promise<{
@@ -522,11 +526,13 @@ export class EvaluationsService {
 
   // ============ Human Scoring Methods ============
 
+  @Transactional("human-evaluation")
   async submitHumanScore(
     evaluationId: string,
     dto: SubmitHumanScoreDto,
     evaluatorId: string,
   ): Promise<Evaluation> {
+    await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE id=$1 FOR UPDATE", [evaluationId]);
     const evaluation = await this.evaluationRepo.findOne({
       where: { id: evaluationId },
       relations: ["stage"],
@@ -538,41 +544,55 @@ export class EvaluationsService {
 
     if (!evaluation.stage) throw new BadRequestException("Evaluation stage is missing");
     if (evaluation.stage.workflowKey === "proposal") throw new BadRequestException("Record the decision in the proposal review screen");
-    const humanOverallScore = scoreAgainstRubric(evaluation.stage.evaluationCriteria || DEFAULT_EVALUATION_CRITERIA, dto.scores);
+    evaluation.scoringRubric = evaluationRubric(evaluation);
+    // Merge only after validating the submitted subset, including a deliberate zero.
+    const effectiveScores = resolvedEvaluationScores({ ...evaluation, humanScores: dto.scores });
+    const calculatedScore = finalEvaluationScore({ ...evaluation, humanScores: dto.scores });
 
-    evaluation.humanScores = dto.scores;
-    evaluation.humanOverallScore = humanOverallScore;
-    evaluation.humanFeedback = dto.feedback;
+    evaluation.humanScores = effectiveScores.filter(s => s.source === "human").map(s => ({
+      criterionId: s.criterionId, criterionName: s.criterionName, score: s.score, maxScore: s.maxScore, comment: s.comment,
+    }));
+    evaluation.humanOverallScore = dto.scores.length ? calculatedScore! : null as any;
+    evaluation.humanFeedback = dto.feedback ?? null as any;
     evaluation.humanEvaluatedAt = new Date();
     evaluation.humanEvaluatorId = evaluatorId;
 
-    // Recalculate final score
-    const calculatedScore = evaluation.calculateFinalScore();
+    // Store the resolved total for publication and leaderboards.
     evaluation.finalScore = calculatedScore ?? undefined;
 
     return this.evaluationRepo.save(evaluation);
   }
 
+  @Transactional("publish-evaluations")
   async publishEvaluations(evaluationIds: string[]): Promise<number> {
+    await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [evaluationIds]);
     const selected = await this.evaluationRepo.find({ where: { id: In(evaluationIds) }, relations: ["stage"] });
     if (selected?.some(evaluation => evaluation.stage?.workflowKey === "proposal")) {
       throw new BadRequestException("Share proposal feedback through the proposal review decision");
     }
-    const result = await this.evaluationRepo.update(
-      { id: In(evaluationIds) },
-      { isPublished: true, publishedAt: new Date() },
-    );
+    // Recalculate with the same rule used by the scoring editor before publishing.
+    for (const evaluation of selected) {
+      evaluation.scoringRubric = evaluationRubric(evaluation);
+      evaluation.finalScore = finalEvaluationScore(evaluation) ?? undefined;
+      evaluation.isPublished = true;
+      evaluation.publishedAt = new Date();
+    }
+    await this.evaluationRepo.save(selected);
 
     // Send push notifications to team members
-    await this.notifyTeamsOfPublishedEvaluations(evaluationIds);
+    afterCommit(this, () => this.notifyTeamsOfPublishedEvaluations(evaluationIds));
 
-    return result.affected || 0;
+    return selected.length;
   }
 
   private async notifyTeamsOfPublishedEvaluations(evaluationIds: string[]): Promise<void> {
     try {
+      // Publication notifications run after commit; use unscoped repositories
+      // rather than the now-completed transaction's query runner.
+      const evaluationRepo = this.evaluationRepo.manager.connection?.getRepository(Evaluation) || this.evaluationRepo;
+      const teamMemberRepo = this.teamMemberRepo.manager.connection?.getRepository(TeamMember) || this.teamMemberRepo;
       // Get published evaluations with stage info
-      const evaluations = await this.evaluationRepo.find({
+      const evaluations = await evaluationRepo.find({
         where: { id: In(evaluationIds) },
         relations: ["stage"],
       });
@@ -583,7 +603,7 @@ export class EvaluationsService {
       if (teamIds.length === 0) return;
 
       // Get team members for all teams
-      const teamMembers = await this.teamMemberRepo.find({
+      const teamMembers = await teamMemberRepo.find({
         where: { teamId: In(teamIds) },
       });
 
@@ -641,10 +661,6 @@ export class EvaluationsService {
       throw new NotFoundException("Evaluation not found");
     }
 
-    evaluation.aiWeight = aiWeight;
-    const calculatedScore = evaluation.calculateFinalScore();
-    evaluation.finalScore = calculatedScore ?? undefined;
-
-    return this.evaluationRepo.save(evaluation);
+    throw new BadRequestException("AI/human blending is no longer supported. Human scores override AI per criterion.");
   }
 }

@@ -162,7 +162,7 @@ export class EvaluationProcessor extends WorkerHost {
       if (!aiResult) throw new Error("AI evaluation returned no result");
 
       const processingTime = Date.now() - startTime;
-      await this.commitResults(evaluationJobId, teamId, stageId, cohortId, submission.id, aiResult, metrics, processingTime);
+      await this.commitResults(evaluationJobId, teamId, stageId, cohortId, submission.id, aiResult, metrics, processingTime, this.buildRubricFromStage(stage).criteria);
 
       this.logger.log(
         `Completed evaluation job ${job.id} in ${processingTime}ms`,
@@ -248,7 +248,7 @@ export class EvaluationProcessor extends WorkerHost {
     const evaluation = await this.evaluationRepo.findOneBy({ teamId, stageId }) || this.evaluationRepo.create({ teamId, stageId, cohortId: team.cohortId });
     Object.assign(evaluation, { proposalContext: context, evidenceLimitations, aiScores: result.scores, aiOverallScore: result.overallScore,
       aiFeedback: result.feedback, aiStrengths: result.strengths, aiImprovements: result.improvements,
-      aiEvaluatedAt: new Date(), finalScore: result.overallScore, isPublished: false });
+      scoringRubric: PROPOSAL_EVALUATION_RUBRIC.criteria, aiEvaluatedAt: new Date(), finalScore: result.overallScore, isPublished: false });
     await this.evaluationRepo.save(evaluation);
     if (stage.requirements?.proposalAiAutoApproval) {
       await this.decideProposal(jobId, team, submission, result, evidenceLimitations);
@@ -370,7 +370,7 @@ export class EvaluationProcessor extends WorkerHost {
       await grantStageCorrection(manager, team, stage);
     }
     await this.submissionRepo.save(current);
-    if (result) await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result);
+    if (result) await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result, undefined, WARMUP_RUBRIC.criteria);
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });
   }
 
@@ -461,11 +461,11 @@ export class EvaluationProcessor extends WorkerHost {
 
 
   @Transactional("evaluation-result")
-  private async commitResults(jobId: string, teamId: string, stageId: string, cohortId: string, submissionId: string, aiResult: any, metrics: any, processingTimeMs: number): Promise<void> {
+  private async commitResults(jobId: string, teamId: string, stageId: string, cohortId: string, submissionId: string, aiResult: any, metrics: any, processingTimeMs: number, rubric: Stage["evaluationCriteria"]): Promise<void> {
     await this.teamRepo.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [teamId]);
     const state = await this.evaluationJobRepo.findOne({ where: { id: jobId }, lock: { mode: "pessimistic_write" } });
     if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return;
-    await this.saveEvaluationResults(teamId, stageId, cohortId, aiResult, metrics);
+    await this.saveEvaluationResults(teamId, stageId, cohortId, aiResult, metrics, rubric);
     await this.submissionRepo.update(submissionId, { status: SubmissionStatus.EVALUATED });
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any, processingTimeMs });
   }
@@ -476,8 +476,10 @@ export class EvaluationProcessor extends WorkerHost {
     cohortId: string,
     aiResult?: any,
     metrics?: any,
+    rubric?: Stage["evaluationCriteria"],
   ): Promise<void> {
     // Find or create evaluation record
+    await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE team_id=$1 AND stage_id=$2 FOR UPDATE", [teamId, stageId]);
     let evaluation = await this.evaluationRepo.findOne({
       where: { teamId, stageId },
     });
@@ -491,6 +493,7 @@ export class EvaluationProcessor extends WorkerHost {
     }
 
     if (aiResult) {
+      evaluation.scoringRubric = rubric;
       evaluation.aiScores = aiResult.scores;
       evaluation.aiOverallScore = aiResult.overallScore;
       evaluation.aiFeedback = aiResult.feedback;

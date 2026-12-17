@@ -1,3 +1,5 @@
+import { finalEvaluationScore } from "../../common/services/evaluation-scoring";
+import type { RubricCriterion } from "../../common/services/rubric-scoring";
 import {
   Entity,
   Column,
@@ -90,6 +92,9 @@ export class Evaluation extends BaseEntity {
   @JoinColumn({ name: "cohort_id" })
   cohort: Cohort;
 
+  @Column({ name: "scoring_rubric", type: "jsonb", nullable: true })
+  scoringRubric?: RubricCriterion[];
+
   @Column({ name: "ai_scores", type: "jsonb", nullable: true })
   aiScores?: AIScoreResult[];
 
@@ -118,7 +123,7 @@ export class Evaluation extends BaseEntity {
   finalScore?: number;
 
   @Column({ name: "ai_weight", type: "decimal", precision: 3, scale: 2, default: () => "0.4" })
-  aiWeight: number; // Default 40% AI, 60% human
+  aiWeight: number; // Legacy column retained for historical compatibility; no longer used.
 
   @Column({ name: "metrics", type: "jsonb", nullable: true })
   metrics?: EvaluationMetrics;
@@ -138,29 +143,11 @@ export class Evaluation extends BaseEntity {
   @Column({ name: "published_at", type: "timestamp", nullable: true })
   publishedAt?: Date;
 
-  /**
-   * Calculate final weighted score
-   */
+  /** Human overrides take precedence for each criterion; remaining scores use AI. */
   calculateFinalScore(): number | null {
-    if (this.aiOverallScore == null && this.humanOverallScore == null) {
-      return null;
-    }
-
-    if (this.humanOverallScore == null) {
-      return Number(this.aiOverallScore);
-    }
-
-    if (this.aiOverallScore == null) {
-      return Number(this.humanOverallScore);
-    }
-
-    const aiWeight = Number(this.aiWeight);
-    const humanWeight = 1 - aiWeight;
-    return (
-      Number(this.aiOverallScore) * aiWeight +
-      Number(this.humanOverallScore) * humanWeight
-    );
+    return finalEvaluationScore(this);
   }
+
 }
 
 @Entity("evaluation_jobs")
