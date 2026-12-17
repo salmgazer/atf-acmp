@@ -101,5 +101,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     expect(Number((await db.query(`SELECT final_score FROM evaluations WHERE id=$1`, [untouched]))[0].final_score)).toBe(100);
     expect(Number((await db.query(`SELECT final_score FROM evaluation_score_policy_history WHERE evaluation_id=$1`, [reviewed]))[0].final_score)).toBe(88);
     expect(await db.runMigrations()).toEqual([]);
+    await expect(db.undoLastMigration()).rejects.toThrow("must be preserved");
+    expect(Number((await db.query(`SELECT final_score FROM evaluations WHERE id=$1`, [reviewed]))[0].final_score)).toBe(80);
   });
 });
