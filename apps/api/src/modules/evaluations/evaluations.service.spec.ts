@@ -382,6 +382,24 @@ describe("EvaluationsService", () => {
   });
 
   describe("getEvaluation", () => {
+    it("returns the warmup submission's documents, repository, deployment and video rather than the team's build repository", async () => {
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "warmup" }, team: { githubRepoUrl: "https://github.com/synthetic/build" } });
+      const submission = { id: "warmup-submission", fileUrls: [{ name: "Evidence.pdf", url: "https://files.example.test/evidence.pdf" }],
+        githubUrl: "https://github.com/synthetic/warmup", videoUrl: "https://files.example.test/demo.mp4", content: { deploymentUrl: "https://warmup.example.test" } };
+      submissionRepo.findOne.mockResolvedValue(submission);
+      expect((await service.getEvaluation("eval-1")).submission).toEqual({
+        id: submission.id, fileUrls: submission.fileUrls, githubUrl: submission.githubUrl,
+        videoUrl: submission.videoUrl, deploymentUrl: submission.content.deploymentUrl,
+      });
+      expect(submissionRepo.findOne).toHaveBeenCalledWith({ where: { teamId: mockEvaluation.teamId, stageId: mockEvaluation.stageId } });
+    });
+
+    it("uses the team repository for build submissions and leaves missing files absent", async () => {
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "build" }, team: { githubRepoUrl: "https://github.com/synthetic/build" } });
+      submissionRepo.findOne.mockResolvedValue({ id: "build-submission", content: {} });
+      expect((await service.getEvaluation("eval-1")).submission).toMatchObject({ fileUrls: [], githubUrl: "https://github.com/synthetic/build" });
+    });
+
     it("should return evaluation by id", async () => {
       evaluationRepo.findOne.mockResolvedValue(mockEvaluation);
 

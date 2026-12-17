@@ -332,7 +332,8 @@ export class EvaluationsService {
       ))`, { proposalRubricVersion: String(PROPOSAL_REVIEW_RUBRIC_VERSION) });
   }
 
-  async getEvaluation(id: string): Promise<Evaluation & { spend: SpendSummary | null; latestJobId: string | null }> {
+  async getEvaluation(id: string): Promise<Evaluation & { spend: SpendSummary | null; latestJobId: string | null;
+    submission: { id: string; fileUrls: Submission["fileUrls"]; githubUrl?: string; videoUrl?: string; deploymentUrl?: string } | null }> {
     const evaluation = await this.evaluationRepo.findOne({
       where: { id },
       relations: ["team", "stage"],
@@ -347,7 +348,15 @@ export class EvaluationsService {
 
     const spend = await this.telemetry?.forEvaluations([id]);
     const latestJobId = await this.telemetry?.latestJob(evaluation.teamId, evaluation.stageId);
-    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJobId ?? null });
+    const current = await this.submissionRepo.findOne({ where: { teamId: evaluation.teamId, stageId: evaluation.stageId } });
+    const submission = current ? {
+      id: current.id, fileUrls: current.fileUrls || [], videoUrl: current.videoUrl,
+      githubUrl: evaluation.stage?.workflowKey === "warmup"
+        ? current.githubUrl || current.content?.repositoryUrl
+        : evaluation.team?.githubRepoUrl || current.githubUrl,
+      deploymentUrl: current.content?.deploymentUrl,
+    } : null;
+    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJobId ?? null, submission });
   }
 
   async getEvaluationForTeam(teamId: string, stageId: string): Promise<Evaluation | null> {
