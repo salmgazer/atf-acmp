@@ -14,7 +14,7 @@ const queueMetrics = [
   { key: "delayed", label: "Delayed", icon: Timer, color: "text-orange-700 dark:text-orange-300" },
 ] as const;
 
-export function QueueStatus() {
+export function QueueStatus({ cohortId, stageId, stageNumber }: { cohortId: string; stageId?: string; stageNumber?: number }) {
   const { data: status, isLoading, isError, isFetching, refetch } = useQueueStatus();
   const pause = usePauseQueue();
   const resume = useResumeQueue();
@@ -23,8 +23,7 @@ export function QueueStatus() {
   if (isError || !status) return <PortalPageState title="Queue status unavailable" retry={() => void refetch()} />;
 
   const isChanging = pause.isPending || resume.isPending;
-  const { mutate: toggleQueue } = status.paused ? resume : pause;
-  const ActionIcon = status.paused ? Play : Pause;
+  const selectedIsActive = !status.paused && status.activeScope?.cohortId === cohortId && status.activeScope?.stageId === stageId;
 
   return (
     <section aria-labelledby="evaluation-queue-title" className="min-w-0 rounded-2xl border border-border/80 bg-background/65 shadow-sm">
@@ -39,15 +38,17 @@ export function QueueStatus() {
               {status.paused ? "Paused" : "Active"}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">All cohorts</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{status.activeScope ? `${status.paused ? "Last active" : "Running"}: Stage ${status.activeScope.stageNumber} · ${status.activeScope.stageName}${status.activeScope.cohortId !== cohortId ? " (another cohort)" : ""}` : "No stage activated. Select a stage to start processing."}</p>
+          <p className="mt-1 text-[0.6875rem] text-muted-foreground">Counts include all queue history. Other stages wait for manual activation.</p>
         </div>
         <div className="flex items-center gap-1.5">
           <Button type="button" variant="ghost" size="icon" aria-label="Refresh queue status" disabled={isFetching} onClick={() => void refetch()} className="size-8">
             <RefreshCw aria-hidden className={cn("size-3.5", isFetching && "motion-safe:animate-spin")} />
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => toggleQueue()} disabled={isChanging} className="h-8">
-            {isChanging ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <ActionIcon aria-hidden />}
-            {status.paused ? "Resume" : "Pause"}
+          {!status.paused && <Button type="button" size="sm" variant="outline" onClick={() => pause.mutate()} disabled={isChanging} className="h-8"><Pause aria-hidden /> Pause active stage</Button>}
+          <Button type="button" size="sm" variant="outline" onClick={() => stageId && resume.mutate({ cohortId, stageId })} disabled={isChanging || !stageId || selectedIsActive} className="h-8">
+            {resume.isPending ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <Play aria-hidden />}
+            {selectedIsActive ? `Stage ${stageNumber} active` : stageId ? `Activate Stage ${stageNumber}` : "Select a stage"}
           </Button>
         </div>
       </div>

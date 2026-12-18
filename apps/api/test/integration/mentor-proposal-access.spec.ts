@@ -15,7 +15,7 @@ import { Team, TeamMember, TeamRole } from "@/database/entities/team.entity";
 import { Participant } from "@/database/entities/participant.entity";
 import { Stage, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
-import { Mentor, MentorStatus, MentorClaim, MentorClaimStatus, MentorAvailability, MentorAvailabilityException, ScheduledSession, ScheduledSessionStatus, DayOfWeek } from "@/database/entities/mentor.entity";
+import { Mentor, MentorAssignment, MentorSession, MentorPayment, MentorPaymentStatus, MentorStatus, MentorClaim, MentorClaimStatus, MentorAvailability, MentorAvailabilityException, ScheduledSession, ScheduledSessionStatus, DayOfWeek } from "@/database/entities/mentor.entity";
 import { User, Role } from "@/database/entities/user.entity";
 import { RefreshToken } from "@/database/entities/refresh-token.entity";
 import { mentorAccessForTeam } from "@/common/services/mentor-access";
@@ -23,6 +23,8 @@ import { JwtStrategy } from "@/auth/strategies/jwt.strategy";
 import { JwtAuthGuard } from "@/auth/guards/jwt-auth.guard";
 import { RolesGuard } from "@/auth/guards/roles.guard";
 import { ResourceAccessGuard } from "@/common/guards/resource-access.guard";
+import { MentorsService } from "@/modules/mentors/mentors.service";
+import { MentorPaymentsService } from "@/modules/mentors/mentor-payments.service";
 import { MentorClaimsService } from "@/modules/mentors/mentor-claims.service";
 import { MentorClaimsController, MentorClaimSessionsController, MentorPortalSessionsController } from "@/modules/mentors/mentor-claims.controller";
 import { MentorAvailabilityPublicController } from "@/modules/mentors/mentor-availability.controller";
@@ -33,6 +35,7 @@ class LegacyMentorReadProbe { @Get(":id") profile() { return { readable: true };
 const url = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
 (url ? describe : describe.skip)("Mentor access requires approval of the current proposal", () => {
   let admin: DataSource, db: DataSource, databaseName: string, app: INestApplication, base: string, jwt: JwtService, service: MentorClaimsService;
+  let legacy: MentorsService, billing: MentorPaymentsService;
   let cohort: Cohort, team: Team, stages: Stage[], brief: Brief, lead: Participant, mentor: Mentor, claim: MentorClaim, session: ScheduledSession, accessToken: string;
   const future = new Date(Date.now() + 7 * DAY), date = future.toISOString().slice(0, 10);
   const availability = { getWeeklyAvailability: jest.fn().mockResolvedValue([]), getAvailableSlots: jest.fn().mockResolvedValue({ slots: [{ startTime: "10:00", startDateTime: `${date}T10:00:00Z`, durationMinutes: 45, isAvailable: true }] }) };
@@ -46,6 +49,8 @@ const url = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
     target.pathname = `/${databaseName}`;
     db = await new DataSource({ type: "postgres", url: target.toString(), entities: [path.join(__dirname, "../../src/database/entities/*.entity.ts")], migrations: [path.join(__dirname, "../../src/database/migrations/*.ts")] }).initialize(); await db.runMigrations();
     service = new MentorClaimsService(db.getRepository(Mentor), db.getRepository(MentorClaim), db.getRepository(ScheduledSession), db.getRepository(Team), db.getRepository(Stage), db.getRepository(Submission), db.getRepository(MentorAvailability), db.getRepository(MentorAvailabilityException), calendar as any, availability as any, notifications as any);
+    legacy = new MentorsService(db.getRepository(Mentor), db.getRepository(MentorAssignment), db.getRepository(MentorSession), db.getRepository(ScheduledSession), db.getRepository(MentorPayment), db.getRepository(Team), db.getRepository(Cohort), db.getRepository(User), db.getRepository(TeamMember), {} as any, {} as any, {} as any, new ConfigService(), {} as any);
+    billing = new MentorPaymentsService(db.getRepository(Mentor), db.getRepository(MentorPayment), db.getRepository(ScheduledSession), db.getRepository(Cohort));
     const module = await Test.createTestingModule({ imports: [PassportModule.register({ defaultStrategy: "jwt" }), JwtModule.register({ secret: "mentor-gate-regression-only" })],
       controllers: [MentorClaimsController, MentorClaimSessionsController, MentorPortalSessionsController, MentorAvailabilityPublicController, LegacyMentorReadProbe],
       providers: [JwtStrategy, { provide: DataSource, useValue: db }, { provide: MentorClaimsService, useValue: service }, { provide: MentorAvailabilityService, useValue: availability }, { provide: ConfigService, useValue: new ConfigService({ jwt: { secret: "mentor-gate-regression-only" } }) }] }).compile();
@@ -142,4 +147,75 @@ const url = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
     expect((await mentorAccessForTeam(db.manager, team.id)).unlocked).toBe(false); await proposal(); expect((await mentorAccessForTeam(db.manager, team.id)).unlocked).toBe(true);
     expect(await db.query("SELECT id FROM team_stage_timings WHERE team_id=$1", [team.id])).toHaveLength(0);
   });
+  const log = () => ({ teamId: team.id, sessionDate: new Date(Date.now() - DAY).toISOString(), durationMinutes: 60 });
+  it("gates manual logging and staff mentor assignment on current proposal approval", async () => {
+    await expect(legacy.createSession(mentor.id, log())).rejects.toThrow("approval");
+    await expect(legacy.assignToTeam(mentor.id, { teamId: team.id })).rejects.toThrow("approval");
+    expect(await db.getRepository(MentorSession).countBy({ mentorId: mentor.id })).toBe(0);
+    await proposal();
+    await expect(legacy.createSession(mentor.id, log())).resolves.toMatchObject({ teamId: team.id });
+    await db.getRepository(MentorClaim).update(claim.id, { status: MentorClaimStatus.RELEASED });
+    await expect(legacy.createSession(mentor.id, log())).rejects.toThrow("no active connection");
+  });
+  it("does not treat cancelled bookings or released/expired claims as current team connections", async () => {
+    await proposal();
+    expect(await legacy.getMentorTeams(mentor.id)).toHaveLength(1);
+    await db.getRepository(ScheduledSession).update(session.id, { status: ScheduledSessionStatus.CANCELLED });
+    await db.getRepository(MentorClaim).update(claim.id, { status: MentorClaimStatus.RELEASED });
+    expect(await legacy.getMentorTeams(mentor.id)).toHaveLength(0);
+    expect(await legacy.getTeamMentor(team.id)).toBeNull();
+    await db.getRepository(MentorClaim).update(claim.id, { status: MentorClaimStatus.ACTIVE, expiresAt: new Date(Date.now() - DAY) });
+    expect(await legacy.getMentorTeams(mentor.id)).toHaveLength(0);
+    await expect(legacy.createSession(mentor.id, log())).rejects.toThrow("no active connection");
+  });
+  it("keeps a locked existing connection visible but refuses new session logs", async () => {
+    const saved = await proposal();
+    await db.getRepository(Submission).update(saved.id, { status: SubmissionStatus.REJECTED });
+    expect(await legacy.getMentorTeams(mentor.id)).toEqual([expect.objectContaining({ id: team.id, mentorAccessUnlocked: false })]);
+    await expect(legacy.createSession(mentor.id, log())).rejects.toThrow("Resubmit");
+  });
+  it("rejects cross-cohort and inactive mentors, even with approved proposals", async () => {
+    await proposal();
+    await db.getRepository(Mentor).update(mentor.id, { status: MentorStatus.INACTIVE });
+    await expect(legacy.createSession(mentor.id, log())).rejects.toThrow("active mentor");
+    const other = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
+    await db.getRepository(Mentor).update(mentor.id, { status: MentorStatus.ACTIVE, cohortId: other.id });
+    await expect(legacy.createSession(mentor.id, log())).rejects.toThrow("team's cohort");
+  });
+  it("counts completed booked calls only, excluding manual logs, scheduled and cancelled calls", async () => {
+    await proposal(); await legacy.createSession(mentor.id, log());
+    await db.getRepository(Cohort).update(cohort.id, { sessionRate: 25 });
+    expect(await billing.getMentorEarnings(mentor.id)).toMatchObject({ completedSessions: 0, totalEarned: 0, totalPaid: 0 });
+    await db.getRepository(ScheduledSession).update(session.id, { status: ScheduledSessionStatus.COMPLETED, completedAt: new Date() });
+    expect(await billing.getMentorEarnings(mentor.id)).toMatchObject({ completedSessions: 1, totalEarned: 25, totalPaid: 0, unpaidAmount: 25 });
+    await db.getRepository(ScheduledSession).update(session.id, { status: ScheduledSessionStatus.CANCELLED });
+    expect(await billing.getMentorEarnings(mentor.id)).toMatchObject({ completedSessions: 0, totalEarned: 0 });
+  });
+  it("rejects payments for uncompleted calls, missing/duplicate calls, zero rates and incorrect amounts", async () => {
+    const pay = (changes = {}) => billing.createPayment({ mentorId: mentor.id, sessionIds: [session.id], amount: 25, ...changes });
+    await expect(pay()).rejects.toThrow("completed booked calls");
+    await expect(pay({ sessionIds: [] })).rejects.toThrow("exactly once");
+    await expect(pay({ sessionIds: [session.id, session.id] })).rejects.toThrow("exactly once");
+    await db.getRepository(ScheduledSession).update(session.id, { status: ScheduledSessionStatus.COMPLETED, completedAt: new Date() });
+    await expect(pay()).rejects.toThrow("positive session rate");
+    await db.getRepository(Cohort).update(cohort.id, { sessionRate: 25 });
+    await expect(pay({ amount: 50 })).rejects.toThrow("configured session rate");
+    await expect(pay({ sessionIds: [randomUUID()] })).rejects.toThrow("completed booked calls");
+  });
+  it("reserves completed booked calls once under concurrent recording and records payment only after confirmation", async () => {
+    await db.getRepository(Cohort).update(cohort.id, { sessionRate: 25 });
+    await db.getRepository(ScheduledSession).update(session.id, { status: ScheduledSessionStatus.COMPLETED, completedAt: new Date() });
+    const results = await Promise.allSettled([1, 2].map(() => billing.createPayment({ mentorId: mentor.id, sessionIds: [session.id], sessionsCount: 99, amount: 25 })));
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    const payment = (results.find(r => r.status === "fulfilled") as PromiseFulfilledResult<MentorPayment>).value;
+    expect(payment).toMatchObject({ status: "pending", sessionsCount: 1 });
+    expect(await billing.getMentorEarnings(mentor.id)).toMatchObject({ totalPaid: 0, unpaidAmount: 25 });
+    await expect(billing.markPaymentCompleted(payment.id)).rejects.toThrow("reference");
+    await billing.markPaymentCompleted(payment.id, "SYNTHETIC-TRANSFER-ONLY", "test", randomUUID());
+    expect(await billing.getMentorEarnings(mentor.id)).toMatchObject({ totalPaid: 25, unpaidAmount: 0 });
+    expect(await billing.getBookedCalls(mentor.id)).toEqual([expect.objectContaining({ id: session.id, paymentStatus: "completed" })]);
+    await expect(billing.updatePayment(payment.id, { status: MentorPaymentStatus.CANCELLED })).rejects.toThrow("retained for audit");
+    await expect(billing.deletePayment(payment.id)).rejects.toThrow("Cannot delete");
+  });
+
 });
