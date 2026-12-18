@@ -348,6 +348,27 @@ describe("EvaluationsService", () => {
   });
 
   describe("getEvaluations", () => {
+    it("returns current proposal decisions in one bounded query without exposing proposal contents", async () => {
+      const qb = createMockQueryBuilder();
+      const proposal = { ...mockEvaluation, proposalContext: { submissionId: "proposal-1" } };
+      qb.getManyAndCount.mockResolvedValue([[proposal], 1]);
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      submissionRepo.find.mockResolvedValue([{ id: "proposal-1", status: SubmissionStatus.APPROVED }]);
+      const result = await service.getEvaluations({ page: 1, limit: 25 });
+      expect(result.data[0]).toMatchObject({ proposalDecision: { submissionId: "proposal-1", status: "approved" } });
+      expect(submissionRepo.find).toHaveBeenCalledTimes(1);
+      expect(submissionRepo.find).toHaveBeenCalledWith(expect.objectContaining({ select: { id: true, status: true } }));
+    });
+
+    it.each([true, false])("excludes proposals when filtering score publication=%s", async isPublished => {
+      const qb = createMockQueryBuilder();
+      qb.getManyAndCount.mockResolvedValue([[], 0]);
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      await service.getEvaluations({ isPublished });
+      expect(qb.andWhere).toHaveBeenCalledWith("stage.workflow_key IS DISTINCT FROM 'proposal'");
+      expect(submissionRepo.find).not.toHaveBeenCalled();
+    });
+
     it("should return paginated evaluations", async () => {
       const mockQueryBuilder = createMockQueryBuilder();
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[mockEvaluation], 1]);

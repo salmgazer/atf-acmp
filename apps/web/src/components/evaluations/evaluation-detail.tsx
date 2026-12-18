@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Evaluation } from "@/lib/api/hooks/use-evaluations";
+import { isProposalEvaluation, ProposalDecisionBadge } from "./proposal-decision";
 
 interface EvaluationDetailProps {
   evaluation: Evaluation;
@@ -28,11 +29,8 @@ interface EvaluationDetailProps {
 
 export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
   const isWarmup = evaluation.stage?.workflowKey === "warmup";
-  const isProposal = evaluation.stage?.workflowKey === "proposal" || !!evaluation.proposalContext;
+  const isProposal = isProposalEvaluation(evaluation);
   const proposalId = evaluation.proposalContext?.submissionId || evaluation.submission?.id;
-  const proposalStatus = evaluation.submission?.status;
-  const proposalStatusLabel = proposalStatus === "approved" ? "Approved" : proposalStatus === "rejected" ? "Changes requested"
-    : proposalStatus === "draft" ? "Draft" : proposalStatus ? "Awaiting approval" : "Decision unavailable";
   const adequateCriteria = PROPOSAL_REVIEW_CRITERIA.filter(criterion => evaluation.aiScores?.some(score =>
     score.criterionId === criterion.id && score.score >= 3 && score.score <= 5 && score.maxScore === 5)).length;
   const legacyWarmup = isWarmup && evaluation.aiScores?.length === 1
@@ -54,8 +52,8 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
           <span className="text-sm font-medium">Proposal decision</span>
-          <Badge variant="outline" className={proposalStatus === "approved" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : undefined}>{proposalStatusLabel}</Badge>
-          <p className="w-full text-xs text-muted-foreground">Scores and feedback are shown below. Proposal review and approval are managed on the submission page.</p>
+          <ProposalDecisionBadge evaluation={evaluation} />
+          <p className="w-full text-sm text-muted-foreground">Proposals have no separate Publish step. Scores inform the approval decision; the outcome is shared through approval or a request for changes. Open the proposal submission to review its decision.</p>
         </CardContent>
       </Card>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">

@@ -55,6 +55,7 @@ export interface Evaluation {
   spend?: EvaluationSpend | null;
   latestJobId?: string | null;
   proposalContext?: ProposalEvaluationContext;
+  proposalDecision?: { submissionId: string; status: string } | null;
   evidenceLimitations?: string[];
   id: string;
   teamId: string;

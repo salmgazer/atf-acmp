@@ -111,6 +111,50 @@ test("proposal table action opens evaluation details rather than the submission 
   expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
 });
 
+for (const [status, label] of [["approved", "Approved"], ["rejected", "Changes requested"], ["pending_approval", "Awaiting decision"]]) {
+  test(`proposal table and detail show ${label} without publication controls`, async ({ page, context }) => {
+    const state = await setup(page, context, true);
+    state.state.evaluation.submission.status = status;
+    await page.goto("/staff/evaluations");
+    const row = page.getByRole("row").filter({ hasText: "Synthetic Cedar Team" });
+    await expect(row.getByText(label, { exact: true })).toBeVisible();
+    await expect(row.getByRole("checkbox")).toHaveCount(0);
+    await expect(row.getByText("Pending", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("note")).toContainText("Proposals have no separate Publish step.");
+    await page.getByLabel("Stage", { exact: true }).click();
+    await page.getByRole("option", { name: "Stage 3: Submit a proposal", exact: true }).click();
+    await expect(page.getByLabel("Publication", { exact: true })).toHaveCount(0);
+    await row.getByRole("button", { name: "Actions for Synthetic Cedar Team" }).click();
+    await expect(page.getByRole("menuitem", { name: "Review proposal", exact: true })).toHaveAttribute("href", `/staff/submissions/proposals/${submissionId}`);
+    await page.getByRole("menuitem", { name: "View Details", exact: true }).click();
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+    await expect(page.getByText("Publication Status", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Proposals have no separate Publish step.", { exact: false })).toBeVisible();
+    expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
+  });
+}
+
+test("a legacy proposal row is identified by its stage even without proposal context", async ({ page, context }) => {
+  const state = await setup(page, context, true);
+  delete state.state.evaluation.proposalContext;
+  state.state.evaluation.submission.status = "approved";
+  await page.goto("/staff/evaluations");
+  const row = page.getByRole("row").filter({ hasText: "Synthetic Cedar Team" });
+  await expect(row.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(row.getByRole("checkbox")).toHaveCount(0);
+  expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
+});
+
+test("proposal table uses the current decision returned by the list API", async ({ page, context }) => {
+  const state = await setup(page, context, true);
+  Object.assign(state.state.evaluation, { proposalDecision: { submissionId, status: "approved" } });
+  await page.goto("/staff/evaluations");
+  const row = page.getByRole("row").filter({ hasText: "Synthetic Cedar Team" });
+  await expect(row.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(row.getByText("Changes requested", { exact: true })).toHaveCount(0);
+  expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
+});
+
 test("missing brief links and obsolete proposal assessments have honest empty states", async ({ page, context }) => {
   const state = await setup(page, context, false);
   Object.assign(state.state.evaluation, { brief: null });

@@ -372,6 +372,8 @@ export class EvaluationsService {
     }
 
     if (isPublished !== undefined) {
+      // Proposal outcomes are released by an approval decision, never publication.
+      qb.andWhere("stage.workflow_key IS DISTINCT FROM 'proposal'");
       qb.andWhere("evaluation.isPublished = :isPublished", { isPublished });
     }
 
@@ -384,7 +386,11 @@ export class EvaluationsService {
       .getManyAndCount();
 
     const spend = await this.telemetry?.forEvaluations(data.map(item => item.id));
-    return { data: data.map(item => Object.assign(item, { spend: spend?.[item.id] ?? null })), total, page, limit };
+    const proposalIds = data.flatMap(item => item.proposalContext?.submissionId ? [item.proposalContext.submissionId] : []);
+    const decisions = proposalIds.length ? await this.submissionRepo.find({ where: { id: In(proposalIds) }, select: { id: true, status: true } }) : [];
+    const decisionsById = new Map(decisions.map(submission => [submission.id, { submissionId: submission.id, status: submission.status }]));
+    return { data: data.map(item => Object.assign(item, { spend: spend?.[item.id] ?? null,
+      proposalDecision: item.proposalContext ? decisionsById.get(item.proposalContext.submissionId) ?? null : undefined })), total, page, limit };
   }
 
   private currentEvaluations() {

@@ -69,6 +69,7 @@ import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EvaluationHeader } from "./evaluation-header";
 import { QueueStatus } from "./queue-status";
+import { isProposalEvaluation, ProposalDecisionBadge } from "./proposal-decision";
 import {
   useEvaluations,
   useEvaluationJobs,
@@ -125,12 +126,14 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
   const [showRequeueDialog, setShowRequeueDialog] = useState(false);
   const [requeueStatus, setRequeueStatus] = useState("both");
   const [selectedEvaluations, setSelectedEvaluations] = useState<string[]>([]);
+  const selectedStage = stages?.find(stage => stage.id === selectedStageId);
+  const proposalSelected = selectedStage?.workflowKey === "proposal";
 
   const evaluationsQuery = useEvaluations({
     cohortId,
     stageId: selectedStageId || undefined,
     search: debouncedSearch || undefined,
-    isPublished: publication === "all" ? undefined : publication === "published",
+    isPublished: proposalSelected || publication === "all" ? undefined : publication === "published",
     page: evaluationPage, limit: pageSize,
   });
   const jobsQuery = useEvaluationJobs({
@@ -162,8 +165,6 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
   function resetPages() { setEvaluationPage(1); setJobsPage(1); setSelectedEvaluations([]); }
   function changeSearch(value: string) { setSearch(value); resetPages(); }
   function changePageSize(size: PageSize) { setPageSize(size); resetPages(); }
-  const selectedStage = stages?.find(stage => stage.id === selectedStageId);
-  const proposalSelected = selectedStage?.workflowKey === "proposal";
   const queueAction = selectedStage && jobsQuery.isSuccess && jobsTotal === 0 && !search.trim() && jobStatus === "all" ? (
     <StaffOnly permission="manage">
       <Button className="mt-4" variant="outline" onClick={() => setShowTriggerDialog(true)}>
@@ -174,6 +175,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
 
   function changeStage(value: string) {
     setSelectedStageId(value === "all" ? "" : value);
+    setPublication("all");
     resetPages();
   }
 
@@ -298,11 +300,11 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                 <Select value={jobStatus} onValueChange={value => { setJobStatus(value as EvaluationJobStatus | "all"); setJobsPage(1); }}>
                   <SelectTrigger id="evaluation-job-status" className="h-9 bg-background"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">All job statuses</SelectItem>{Object.entries(jobStatusConfig).map(([value, config]) => <SelectItem key={value} value={value}>{config.label}</SelectItem>)}</SelectContent>
-                </Select></> : <><Label htmlFor="evaluation-publication" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Publication</Label>
+                </Select></> : !proposalSelected ? <><Label htmlFor="evaluation-publication" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Publication</Label>
                 <Select value={publication} onValueChange={value => { setPublication(value); setEvaluationPage(1); setSelectedEvaluations([]); }}>
                   <SelectTrigger id="evaluation-publication" className="h-9 bg-background"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">All results</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="unpublished">Unpublished</SelectItem></SelectContent>
-                </Select></>}
+                </Select><p className="mt-1 text-xs text-muted-foreground">Warmup and build results only.</p></> : <p className="text-sm text-muted-foreground">Proposals use approval decisions.</p>}
             </div>
           </div>
 
@@ -323,6 +325,10 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
           )}
 
           <TabsContent value="evaluations" className="mt-0 border-t focus-visible:ring-inset">
+            {(proposalSelected || evaluations.some(isProposalEvaluation)) && <div role="note" className="space-y-1 border-b bg-muted/30 px-4 py-3 text-sm sm:px-5">
+              <p className="font-semibold">Proposal decisions</p>
+              <p className="text-muted-foreground">Proposals have no separate Publish step. Their approval or request-for-changes decision shares the outcome with the team. <Link className="font-medium text-primary underline underline-offset-4" href="/staff/submissions/review">Open submissions review</Link></p>
+            </div>}
             {canManage && selectedEvaluations.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-primary/5 px-4 py-2 sm:px-5">
                 <span className="text-sm font-medium">{selectedEvaluations.length} selected</span>
@@ -492,7 +498,7 @@ function EvaluationsTable({
     }
   };
 
-  const publishable = evaluations.filter(evaluation => !evaluation.proposalContext);
+  const publishable = evaluations.filter(evaluation => !isProposalEvaluation(evaluation));
   const allSelected = publishable.length > 0 && publishable.every(evaluation => selectedIds.includes(evaluation.id));
   const toggleAll = () => {
     if (allSelected) {
@@ -507,12 +513,12 @@ function EvaluationsTable({
       <TableHeader>
         <TableRow>
           <StaffOnly permission="manage"><TableHead className="w-12">
-            <Checkbox
+            {publishable.length > 0 && <Checkbox
               aria-label="Select all publishable evaluations"
               checked={allSelected ? true : selectedIds.length > 0 ? "indeterminate" : false}
               disabled={publishable.length === 0}
               onCheckedChange={toggleAll}
-            />
+            />}
           </TableHead></StaffOnly>
           <TableHead>Team</TableHead>
           <TableHead>Stage</TableHead>
@@ -532,17 +538,17 @@ function EvaluationsTable({
             : undefined;
 
           const isSelected = selectedIds.includes(evaluation.id);
+          const isProposal = isProposalEvaluation(evaluation);
           const teamName = evaluation.team?.name || "Unknown";
           const aiScore = evaluation.aiOverallScore == null ? undefined : Math.round(evaluation.aiOverallScore);
 
           return <TableRow key={evaluation.id} data-state={isSelected ? "selected" : undefined}>
             <StaffOnly permission="manage"><TableCell>
-              <Checkbox
+              {isProposal ? <span className="text-muted-foreground" title="Proposals use approval decisions, not publication">—</span> : <Checkbox
                 aria-label={`Select evaluation for ${teamName}`}
                 checked={isSelected}
-                disabled={!!evaluation.proposalContext}
                 onCheckedChange={() => toggleSelection(evaluation.id)}
-              />
+              />}
             </TableCell></StaffOnly>
             <TableCell className="min-w-40 font-semibold [overflow-wrap:anywhere]">
               {teamName}
@@ -566,7 +572,7 @@ function EvaluationsTable({
               )}
             </TableCell>
             <TableCell>
-              {evaluation.humanOverallScore != null ? (
+              {isProposal ? <span className="text-muted-foreground">—</span> : evaluation.humanOverallScore != null ? (
                 <Badge variant="outline" className="border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300">
                   <User className="mr-1 h-3 w-3" />
                   {Math.round(evaluation.humanOverallScore)}%
@@ -576,7 +582,7 @@ function EvaluationsTable({
               )}
             </TableCell>
             <TableCell>
-              {!legacyWarmup && !evaluation.proposalContext && evaluation.finalScore != null ? (
+              {!legacyWarmup && !isProposal && evaluation.finalScore != null ? (
                 <span className="font-bold tabular-nums">{Math.round(evaluation.finalScore)}%</span>
               ) : (
                 "-"
@@ -592,8 +598,8 @@ function EvaluationsTable({
               )}
             </TableCell>
             <TableCell>
-              {evaluation.proposalContext ? (
-                <Badge variant="outline" className="border-violet-500/20 bg-violet-500/10 text-violet-700 dark:text-violet-300">AI assessment</Badge>
+              {isProposal ? (
+                <ProposalDecisionBadge evaluation={evaluation} />
               ) : evaluation.isPublished ? (
                 <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Published</Badge>
               ) : (
@@ -614,7 +620,10 @@ function EvaluationsTable({
                       View Details
                     </Link>
                   </DropdownMenuItem>
-                  {!evaluation.proposalContext && <StaffOnly permission="review"><DropdownMenuItem asChild>
+                  {isProposal && evaluation.proposalContext?.submissionId && <DropdownMenuItem asChild>
+                    <Link href={`/staff/submissions/proposals/${evaluation.proposalContext.submissionId}`}><ClipboardList className="mr-2 h-4 w-4" />Review proposal</Link>
+                  </DropdownMenuItem>}
+                  {!isProposal && <StaffOnly permission="review"><DropdownMenuItem asChild>
                     <Link href={`/staff/evaluations/${evaluation.id}/score`}>
                       <Edit className="mr-2 h-4 w-4" />
                       Human Score
