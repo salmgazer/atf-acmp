@@ -108,6 +108,7 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
       {aiReview.isLoading && <p className="text-sm">Loading assessment…</p>}
       {aiReview.isError && <p role="alert" className="text-sm">Could not load the AI assessment. <Button variant="outline" onClick={() => aiReview.refetch()}>Retry</Button></p>}
       {assessment ? <>
+        <Button asChild variant="outline"><Link href={`/staff/evaluations/${assessment.id}`}>View full evaluation</Link></Button>
         <p className="font-medium">{Number(assessment.aiOverallScore).toFixed(1)}% · Proposal version {assessment.proposalContext?.submissionVersion}</p>
         <p className="whitespace-pre-wrap text-sm">{assessment.aiFeedback}</p>
         <dl className="divide-y">

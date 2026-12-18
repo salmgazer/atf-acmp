@@ -394,7 +394,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                                 aria-valuetext={`${aiCriterion.score} out of ${aiCriterion.maxScore}`}
                                 value={(aiCriterion.score / aiCriterion.maxScore) * 100}
                                 className="h-2 flex-1"
-                                indicatorClassName="bg-violet-600 dark:bg-violet-400"
+                                indicatorClassName="bg-emerald-600 dark:bg-emerald-400"
                               />
                               <span className="text-muted-foreground">You:</span>
                               <Progress

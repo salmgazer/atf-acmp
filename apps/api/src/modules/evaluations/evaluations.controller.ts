@@ -27,9 +27,12 @@ import { EvaluationsService } from "./evaluations.service";
 import {
   TriggerEvaluationDto,
   TriggerSingleEvaluationDto,
+  RequeueEvaluationJobsDto,
+  EvaluationStageScopeDto,
   EvaluationQueryDto,
   JobQueryDto,
   EvaluationSpendQueryDto,
+  EvaluationSpendBreakdownDto,
   SubmitHumanScoreDto,
   UpdateAIWeightDto,
   PublishEvaluationsDto,
@@ -83,11 +86,12 @@ export class EvaluationsController {
   }
 
   @Post("queue/resume")
-  @ApiOperation({ summary: "Resume the evaluation queue" })
+  @Audit({ action: AuditAction.UPDATE, entityType: "EvaluationQueue", getDescription: () => "Activated evaluation processing for one cohort stage" })
+  @ApiOperation({ summary: "Activate only the selected cohort/stage evaluation queue" })
   @ApiResponse({ status: 200, description: "Queue resumed" })
-  async resumeQueue() {
-    await this.evaluationsService.resumeQueue();
-    return { message: "Queue resumed" };
+  async resumeQueue(@Body() dto: EvaluationStageScopeDto) {
+    await this.evaluationsService.resumeQueue(dto);
+    return { message: "Selected stage activated" };
   }
 
   @Delete("queue/clear")
@@ -106,6 +110,13 @@ export class EvaluationsController {
   }
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("spend/breakdown")
+  @ApiOperation({ summary: "Break down estimated AI spend by stage, model and paginated provider request" })
+  getSpendBreakdown(@Query() query: EvaluationSpendBreakdownDto) {
+    return this.evaluationsService.getSpendBreakdown(query);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
   @Get("jobs/:id/activity")
   @ApiOperation({ summary: "Read evaluation activity and per-request usage" })
   getActivity(@Param("id", ParseUUIDPipe) id: string) {
@@ -113,6 +124,13 @@ export class EvaluationsController {
   }
 
   // ============ Job Management ============
+
+  @Post("jobs/requeue")
+  @Audit({ action: AuditAction.CREATE, entityType: "EvaluationJob", getDescription: () => "Re-enqueued eligible failed or cancelled evaluation jobs" })
+  @ApiOperation({ summary: "Re-enqueue failed or cancelled jobs for one cohort and stage, retaining attempt history" })
+  requeueJobs(@Body() dto: RequeueEvaluationJobsDto) {
+    return this.evaluationsService.requeueJobs(dto);
+  }
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
   @Get("jobs")
@@ -133,7 +151,7 @@ export class EvaluationsController {
   }
 
   @Post("jobs/:id/retry")
-  @ApiOperation({ summary: "Retry a failed evaluation job" })
+  @ApiOperation({ summary: "Re-enqueue a failed or cancelled evaluation job with fresh attempts" })
   @ApiParam({ name: "id", description: "Job ID" })
   @ApiResponse({ status: 200, description: "Job retried" })
   async retryJob(@Param("id", ParseUUIDPipe) id: string) {

@@ -2,6 +2,7 @@
 
 import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
+import { MentorBillingPanel } from "@/components/mentors/mentor-billing-panel";
 import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -91,8 +92,8 @@ function formatCurrency(amount: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(amount);
 }
 
@@ -282,6 +283,7 @@ function MentorDetailContent({ id }: { id: string }) {
             </div>
 
             {/* Payment History */}
+            {earnings && <MentorBillingPanel mentorId={id} rate={earnings.sessionRate} payments={payments || []} />}
             <div className="rounded-lg border bg-card">
               <div className="p-4 border-b flex items-center justify-between">
                 <h2 className="text-lg font-semibold">Payment History</h2>
@@ -353,17 +355,17 @@ function MentorDetailContent({ id }: { id: string }) {
             <div className="rounded-lg border bg-card">
               <div className="p-4 border-b">
                 <h2 className="text-lg font-semibold">
-                  Teams with Active Claims ({claimedTeamsCount})
+                  Current team connections ({claimedTeamsCount})
                 </h2>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Teams that have claimed this mentor through the participant portal
+                  Active claims and staff assignments. Cancelled booking history does not create a connection.
                 </p>
               </div>
               {teams?.length === 0 ? (
                 <div className="p-6 text-center">
                   <Users className="mx-auto h-10 w-10 text-muted-foreground/50" />
                   <p className="mt-2 text-sm text-muted-foreground">
-                    No teams have claimed this mentor yet
+                    No current team connections
                   </p>
                 </div>
               ) : (
@@ -391,7 +393,9 @@ function MentorDetailContent({ id }: { id: string }) {
                             <span className="text-xs text-muted-foreground">
                               {team.members?.length || 0} members
                             </span>
+                            {team.mentorAccessUnlocked === false && <Badge variant="outline">Access locked</Badge>}
                           </div>
+                          {team.mentorAccessUnlocked === false && <p className="mt-2 text-sm text-muted-foreground">{team.mentorAccessReason}</p>}
                         </div>
                       </div>
                     </div>
@@ -404,12 +408,13 @@ function MentorDetailContent({ id }: { id: string }) {
             <div className="rounded-lg border bg-card">
               <div className="p-4 border-b flex items-center justify-between">
                 <h2 className="text-lg font-semibold">
-                  Session History ({sessions?.length || 0})
+                  Manual session logs ({sessions?.length || 0})
                 </h2>
                 <span className="text-sm text-muted-foreground">
                   {Math.round(totalSessionMinutes / 60 * 10) / 10}h total
                 </span>
               </div>
+              <p className="px-4 pt-3 text-xs text-muted-foreground">Historical notes only. These logs do not count toward earnings or mark a booked call complete.</p>
               {sessions?.length === 0 ? (
                 <div className="p-6 text-center">
                   <Calendar className="mx-auto h-10 w-10 text-muted-foreground/50" />

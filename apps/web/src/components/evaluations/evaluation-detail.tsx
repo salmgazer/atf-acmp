@@ -1,7 +1,9 @@
 "use client";
 
 import { EvaluationActivityButton, JobSpend } from "./evaluation-activity";
+import Link from "next/link";
 import { format } from "date-fns";
+import { PROPOSAL_REVIEW_CRITERIA } from "@acmp/shared";
 import {
   Bot,
   User,
@@ -10,7 +12,10 @@ import {
   Clock,
   ThumbsUp,
   Lightbulb,
+  ArrowUpRight,
+  Info,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -23,6 +28,13 @@ interface EvaluationDetailProps {
 
 export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
   const isWarmup = evaluation.stage?.workflowKey === "warmup";
+  const isProposal = evaluation.stage?.workflowKey === "proposal" || !!evaluation.proposalContext;
+  const proposalId = evaluation.proposalContext?.submissionId || evaluation.submission?.id;
+  const proposalStatus = evaluation.submission?.status;
+  const proposalStatusLabel = proposalStatus === "approved" ? "Approved" : proposalStatus === "rejected" ? "Changes requested"
+    : proposalStatus === "draft" ? "Draft" : proposalStatus ? "Awaiting approval" : "Decision unavailable";
+  const adequateCriteria = PROPOSAL_REVIEW_CRITERIA.filter(criterion => evaluation.aiScores?.some(score =>
+    score.criterionId === criterion.id && score.score >= 3 && score.score <= 5 && score.maxScore === 5)).length;
   const legacyWarmup = isWarmup && evaluation.aiScores?.length === 1
     ? evaluation.aiScores.find(score => score.criterionId === "warmup_web_app")
     : undefined;
@@ -32,24 +44,38 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
 
   return (
     <div className="space-y-6">
+      {isProposal && <Card>
+        <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1.5">
+            <CardTitle>Proposal assessment</CardTitle>
+            <p className="text-sm text-muted-foreground">{evaluation.proposalContext ? `Proposal version ${evaluation.proposalContext.submissionVersion} · ` : ""}Each of the six criteria must score at least 3 out of 5 for automatic approval. An overall percentage alone does not determine the decision.</p>
+          </div>
+          {proposalId && <Button asChild variant="outline" className="shrink-0"><Link href={`/staff/submissions/proposals/${proposalId}`}>View proposal submission <ArrowUpRight aria-hidden className="size-4" /></Link></Button>}
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <span className="text-sm font-medium">Proposal decision</span>
+          <Badge variant="outline" className={proposalStatus === "approved" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : undefined}>{proposalStatusLabel}</Badge>
+          <p className="w-full text-xs text-muted-foreground">Scores and feedback are shown below. Proposal review and approval are managed on the submission page.</p>
+        </CardContent>
+      </Card>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
         <div><p className="text-sm font-semibold">AI spend <JobSpend spend={evaluation.spend} /></p>
           <p className="mt-1 text-xs text-muted-foreground">Estimated USD across this team’s stage attempts and resubmissions. Historical untracked usage is excluded.</p></div>
         <EvaluationActivityButton jobId={evaluation.latestJobId} />
       </div>
       {/* Score Summary */}
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className={`grid gap-4 ${isProposal ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
         <Card>
           <CardContent className="pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Bot className="h-5 w-5 text-purple-600" />
-                <span className="font-medium">{legacyWarmup ? "Warmup result" : isWarmup ? "Warmup quality score" : "AI Score"}</span>
+                <Bot className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                <span className="font-medium">{legacyWarmup ? "Warmup result" : isWarmup ? "Warmup quality score" : isProposal ? "Proposal quality score" : "AI Score"}</span>
               </div>
               {legacyWarmup ? (
                 <Badge variant="outline">{legacyWarmup.score === 1 ? "Passed" : "Needs changes"}</Badge>
               ) : aiScore !== null ? (
-                <span className="text-3xl font-bold text-purple-600">{aiScore}%</span>
+                <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{aiScore}%</span>
               ) : (
                 <Badge variant="outline">Pending</Badge>
               )}
@@ -62,7 +88,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
           </CardContent>
         </Card>
 
-        <Card>
+        {!isProposal && <Card>
           <CardContent className="pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -81,9 +107,17 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               </p>
             )}
           </CardContent>
-        </Card>
+        </Card>}
 
-        <Card>
+        {isProposal ? <Card>
+          <CardContent className="pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">Criteria meeting approval threshold</span>
+              <span className="text-3xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{adequateCriteria}/{PROPOSAL_REVIEW_CRITERIA.length}</span>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">Based on the AI assessment. The proposal decision is shown above.</p>
+          </CardContent>
+        </Card> : <Card>
           <CardContent className="pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -93,7 +127,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               {legacyWarmup ? (
                 <span className="text-muted-foreground">—</span>
               ) : finalScore !== null ? (
-                <span className="text-3xl font-bold text-primary">{finalScore}%</span>
+                <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{finalScore}%</span>
               ) : (
                 <Badge variant="outline">Pending</Badge>
               )}
@@ -102,11 +136,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               Human scores take precedence per criterion. Remaining criteria use AI.
             </p>
           </CardContent>
-        </Card>
+        </Card>}
       </div>
 
       {/* Publication Status */}
-      <Card>
+      {!isProposal && <Card>
         <CardContent className="pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium">Publication Status</span>
@@ -128,14 +162,19 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
             </p>
           )}
         </CardContent>
-      </Card>
+      </Card>}
+
+      {!!evaluation.evidenceLimitations?.length && <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Info aria-hidden className="size-4 text-amber-600" /> Evidence limitations</CardTitle></CardHeader>
+        <CardContent><ul className="list-disc space-y-2 pl-5 text-sm text-muted-foreground">{evaluation.evidenceLimitations.map((item, index) => <li key={index}>{item}</li>)}</ul></CardContent>
+      </Card>}
 
       {/* AI Scores Breakdown */}
       {!legacyWarmup && evaluation.aiScores && evaluation.aiScores.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Bot className="h-5 w-5 text-purple-600" />
+              <Bot className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
               AI Evaluation Breakdown
             </CardTitle>
           </CardHeader>
@@ -154,7 +193,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                   aria-valuetext={`${score.score} out of ${score.maxScore}`}
                   value={(score.score / score.maxScore) * 100}
                   className="h-2"
-                  indicatorClassName="bg-violet-600 dark:bg-violet-400"
+                  indicatorClassName="bg-emerald-600 dark:bg-emerald-400"
                 />
                 {score.explanation && (
                   <p className="text-sm text-muted-foreground">{score.explanation}</p>
@@ -165,13 +204,13 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
         </Card>
       )}
 
-      {!!evaluation.effectiveScores?.length && <Card>
+      {!isProposal && !!evaluation.effectiveScores?.length && <Card>
         <CardHeader><CardTitle>{evaluation.isPublished ? "Published scores" : "Scores to publish"}</CardTitle></CardHeader>
         <CardContent className="space-y-4">{evaluation.effectiveScores.map(score => <div key={score.criterionId} className="space-y-2">
           <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{score.criterionName}</span>
             <span className="flex items-center gap-3"><Badge variant="outline">{score.source === "human" ? "Human" : "AI"}</Badge>
               <span className="font-semibold">{score.score}/{score.maxScore}</span></span></div>
-          <Progress value={score.score / score.maxScore * 100} className="h-2" indicatorClassName={score.source === "human" ? "bg-blue-600" : "bg-violet-600"} />
+          <Progress aria-label={`Final score for ${score.criterionName}`} aria-valuetext={`${score.score} out of ${score.maxScore}`} value={score.score / score.maxScore * 100} className="h-2" indicatorClassName="bg-emerald-600 dark:bg-emerald-400" />
           <p className="text-sm text-muted-foreground">{score.source === "human" ? ("comment" in score ? score.comment : undefined) : ("explanation" in score ? score.explanation : undefined)}</p>
         </div>)}</CardContent>
       </Card>}
@@ -200,7 +239,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                   aria-valuetext={`${score.score} out of ${score.maxScore}`}
                   value={(score.score / score.maxScore) * 100}
                   className="h-2"
-                  indicatorClassName="bg-blue-600 dark:bg-blue-400"
+                  indicatorClassName="bg-emerald-600 dark:bg-emerald-400"
                 />
                 {score.comment && (
                   <p className="text-sm text-muted-foreground italic">{score.comment}</p>
@@ -218,7 +257,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
           <Card>
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
-                <Bot className="h-4 w-4 text-purple-600" />
+                <Bot className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 AI Feedback
               </CardTitle>
             </CardHeader>

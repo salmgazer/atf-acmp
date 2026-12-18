@@ -68,6 +68,37 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await db.getRepository(AuditLog).findOneBy({ entityId: receipt.batchId })).toMatchObject({ actorId: actor.id, action: "bulk_import" });
   });
 
+  it("reuses one contact account for multiple briefs of the same partner, including repeated imports", async () => {
+    for (const row of fixture.rows) row["Email of contact person"] = `  ${fixture.hosts[0].toUpperCase()}  `;
+    const preview = await service.preview(input(), actor);
+    expect(preview).toMatchObject({ ready: true, newPartners: 1, newUsers: 3, newBriefs: 3 });
+    const receipt = await service.apply({ ...input(), previewHash: preview.previewHash }, actor);
+    expect(receipt).toMatchObject({ createdPartners: 1, createdUsers: 3, createdBriefs: 3 });
+    const contact = await db.getRepository(User).findOneByOrFail({ email: fixture.hosts[0] });
+    const partner = await db.getRepository(Organization).findOneByOrFail({ name: fixture.name });
+    expect(await db.getRepository(OrganizationUser).countBy({ organizationId: partner.id, userId: contact.id })).toBe(1);
+    for (const briefId of receipt.briefIds) expect(await db.getRepository(BriefContact).findOneBy({ briefId, email: contact.email })).toMatchObject({ isPrimary: true });
+    const repeat = await service.preview(input(), actor);
+    expect(repeat).toMatchObject({ ready: true, newUsers: 0, skippedBriefs: 3 });
+    await service.apply({ ...input(), previewHash: repeat.previewHash }, actor);
+    expect(await db.getRepository(Brief).countBy({ organizationId: partner.id })).toBe(3);
+    // A later submission also reuses the partner and existing contact account.
+    fixture.rows.splice(0, 2);
+    fixture.rows[0]["Session ID"] = randomUUID();
+    fixture.rows[0]["Opportunity title"] = "Fourth distinct brief with the same contact";
+    const later = await service.preview(input(), actor);
+    expect(later).toMatchObject({ ready: true, newPartners: 0, newUsers: 0, newBriefs: 1 });
+    expect(await service.apply({ ...input(), previewHash: later.previewHash }, actor)).toMatchObject({ createdPartners: 0, createdUsers: 0, createdBriefs: 1 });
+  });
+
+  it("allows the same contact to be both partner owner and main contact on every brief", async () => {
+    for (const row of fixture.rows) row["Email of contact person"] = fixture.owner;
+    const preview = await service.preview(input(), actor);
+    expect(preview).toMatchObject({ ready: true, newUsers: 2 });
+    const receipt = await service.apply({ ...input(), previewHash: preview.previewHash }, actor);
+    for (const briefId of receipt.briefIds) expect(await db.getRepository(BriefContact).findOneBy({ briefId, email: fixture.owner })).toMatchObject({ isPrimary: true });
+  });
+
   it("skips identical reruns and refuses changed source content or a stale preview", async () => {
     const preview = await service.preview(input(), actor);
     await expect(service.apply({ ...input(), sourceTimezone: "Africa/Nairobi", previewHash: preview.previewHash }, actor)).rejects.toThrow("Refresh the preview");

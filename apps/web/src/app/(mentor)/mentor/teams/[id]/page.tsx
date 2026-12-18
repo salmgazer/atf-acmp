@@ -164,7 +164,7 @@ function TeamDetailContent({ id }: { id: string }) {
           <div className="flex flex-wrap gap-2.5">
             <Dialog open={showLogSessionDialog} onOpenChange={setShowLogSessionDialog}>
               <DialogTrigger asChild>
-                <Button>
+                <Button disabled={team.mentorAccessUnlocked === false}>
                   <Plus className="mr-2 h-4 w-4" />
                   Log Session
                 </Button>
@@ -173,7 +173,7 @@ function TeamDetailContent({ id }: { id: string }) {
                 <DialogHeader>
                   <DialogTitle>Log Mentoring Session</DialogTitle>
                   <DialogDescription>
-                    Record details about your session with {team.name}
+                    Record notes about your session with {team.name}. Notes do not create earnings. Complete the booked call in your calendar after it has finished.
                   </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4 py-4">
@@ -348,7 +348,7 @@ function TeamDetailContent({ id }: { id: string }) {
                   <Button variant="outline" onClick={() => setShowLogSessionDialog(false)}>
                     Cancel
                   </Button>
-                  <Button onClick={handleLogSession} disabled={logSessionMutation.isPending}>
+                  <Button onClick={handleLogSession} disabled={logSessionMutation.isPending || team.mentorAccessUnlocked === false}>
                     {logSessionMutation.isPending && (
                       <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
                     )}
@@ -367,6 +367,8 @@ function TeamDetailContent({ id }: { id: string }) {
           </div>
         </div>
 
+        {team.mentorAccessUnlocked === false && <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">{team.mentorAccessReason}</p>}
+        <div className="rounded-xl border bg-card p-4 text-sm">To record earnings for a completed booked call, <Link className="font-semibold underline" href="/mentor/calendar">open your calendar</Link> and confirm that the call took place.</div>
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
           <div className="min-w-0 space-y-4">
             {/* Brief Info */}

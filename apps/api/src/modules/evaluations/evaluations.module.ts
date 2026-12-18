@@ -4,6 +4,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { BullModule } from "@nestjs/bullmq";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Evaluation, EvaluationJob } from "@/database/entities/evaluation.entity";
+import { EvaluationQueueControl } from "@/database/entities/evaluation-queue-control.entity";
 import { Submission, Stage } from "@/database/entities/stage.entity";
 import { Team, TeamMember } from "@/database/entities/team.entity";
 import { EvaluationsService } from "./evaluations.service";
@@ -23,6 +24,7 @@ import { EVALUATION_QUEUE_NAME, DEFAULT_JOB_OPTIONS } from "./evaluation.constan
     TypeOrmModule.forFeature([
       Evaluation,
       EvaluationJob,
+      EvaluationQueueControl,
       Submission,
       Stage,
       Team,

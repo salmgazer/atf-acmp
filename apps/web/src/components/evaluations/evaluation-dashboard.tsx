@@ -2,7 +2,7 @@
 
 import { EvaluationActivityButton, EvaluationSpendSummary, JobSpend } from "./evaluation-activity";
 import { StaffOnly, useStaffPermission } from "@/components/auth/staff-only";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,6 +24,8 @@ import {
   ListChecks,
   Users,
   Gauge,
+  Search,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -58,6 +60,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { TablePagination, type PageSize } from "@/components/ui/table-pagination";
+import { useDebounce } from "@/lib/hooks/use-debounce";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PortalPageState } from "@/components/ui/portal-page";
 import { cn } from "@/lib/utils";
@@ -70,7 +75,9 @@ import {
   useEvaluationStats,
   useTriggerBatchEvaluation,
   useRetryJob,
+  useRequeueEvaluationJobs,
   useCancelJob,
+  useQueueStatus,
   usePublishEvaluations,
   type Evaluation,
   type EvaluationJob,
@@ -107,29 +114,57 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
   const queryClient = useQueryClient();
   const [selectedStageId, setSelectedStageId] = useState<string>("");
   const [activeTab, setActiveTab] = useState("evaluations");
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search.trim(), 300);
+  const [jobStatus, setJobStatus] = useState<EvaluationJobStatus | "all">("all");
+  const [publication, setPublication] = useState("all");
+  const [evaluationPage, setEvaluationPage] = useState(1);
+  const [jobsPage, setJobsPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(25);
   const [showTriggerDialog, setShowTriggerDialog] = useState(false);
+  const [showRequeueDialog, setShowRequeueDialog] = useState(false);
+  const [requeueStatus, setRequeueStatus] = useState("both");
   const [selectedEvaluations, setSelectedEvaluations] = useState<string[]>([]);
 
   const evaluationsQuery = useEvaluations({
     cohortId,
     stageId: selectedStageId || undefined,
+    search: debouncedSearch || undefined,
+    isPublished: publication === "all" ? undefined : publication === "published",
+    page: evaluationPage, limit: pageSize,
   });
   const jobsQuery = useEvaluationJobs({
     cohortId,
     stageId: selectedStageId || undefined,
+    search: debouncedSearch || undefined,
+    status: jobStatus === "all" ? undefined : jobStatus,
+    page: jobsPage, limit: pageSize,
   });
   const { data: stats } = useEvaluationStats(cohortId, selectedStageId || null);
 
   const triggerBatchMutation = useTriggerBatchEvaluation();
   const retryJobMutation = useRetryJob();
+  const requeueMutation = useRequeueEvaluationJobs();
   const cancelJobMutation = useCancelJob();
   const publishMutation = usePublishEvaluations();
 
   const evaluations = evaluationsQuery.data?.data || [];
   const jobs = jobsQuery.data?.data || [];
+  const evaluationTotal = evaluationsQuery.data?.total ?? 0;
+  const jobsTotal = jobsQuery.data?.total ?? 0;
+  // A retry, cancellation or polling update can remove the last row on a page.
+  useEffect(() => {
+    if (evaluationsQuery.isSuccess && !evaluationsQuery.isFetching) setEvaluationPage(page => Math.min(page, Math.max(1, Math.ceil(evaluationTotal / pageSize))));
+  }, [evaluationTotal, pageSize, evaluationsQuery.isSuccess, evaluationsQuery.isFetching]);
+  useEffect(() => {
+    if (jobsQuery.isSuccess && !jobsQuery.isFetching) setJobsPage(page => Math.min(page, Math.max(1, Math.ceil(jobsTotal / pageSize))));
+  }, [jobsTotal, pageSize, jobsQuery.isSuccess, jobsQuery.isFetching]);
+  function resetPages() { setEvaluationPage(1); setJobsPage(1); setSelectedEvaluations([]); }
+  function changeSearch(value: string) { setSearch(value); resetPages(); }
+  function changePageSize(size: PageSize) { setPageSize(size); resetPages(); }
   const selectedStage = stages?.find(stage => stage.id === selectedStageId);
   const proposalSelected = selectedStage?.workflowKey === "proposal";
-  const queueAction = selectedStage && jobsQuery.isSuccess && jobs.length === 0 ? (
+  const queueAction = selectedStage && jobsQuery.isSuccess && jobsTotal === 0 && !search.trim() && jobStatus === "all" ? (
     <StaffOnly permission="manage">
       <Button className="mt-4" variant="outline" onClick={() => setShowTriggerDialog(true)}>
         Queue eligible submissions
@@ -139,7 +174,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
 
   function changeStage(value: string) {
     setSelectedStageId(value === "all" ? "" : value);
-    setSelectedEvaluations([]);
+    resetPages();
   }
 
   const handleTriggerEvaluation = async () => {
@@ -149,10 +184,10 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
     }
 
     try {
-      const result = await triggerBatchMutation.mutateAsync({ cohortId, stageId: selectedStageId });
+      const result = await triggerBatchMutation.mutateAsync({ cohortId, stageId: selectedStageId, activate: true });
       queryClient.invalidateQueries({ queryKey: ["evaluations"] });
       setShowTriggerDialog(false);
-      if (result.queued > 0) setActiveTab("jobs");
+      if (result.queued > 0) { changeSearch(""); setJobStatus("all"); setJobsPage(1); setActiveTab("jobs"); }
     } catch {
       // Error handled by mutation
     }
@@ -162,6 +197,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
     try {
       await retryJobMutation.mutateAsync(jobId);
       queryClient.invalidateQueries({ queryKey: ["evaluations", "jobs"] });
+      setJobStatus("all"); setJobsPage(1);
     } catch {
       // Error handled by mutation
     }
@@ -174,6 +210,16 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
     } catch {
       // Error handled by mutation
     }
+  };
+
+  const handleRequeue = async () => {
+    if (!selectedStageId) return;
+    try {
+      await requeueMutation.mutateAsync({ cohortId, stageId: selectedStageId,
+        statuses: requeueStatus === "both" ? ["failed", "cancelled"] : [requeueStatus as "failed" | "cancelled"] });
+      setShowRequeueDialog(false);
+      changeSearch(""); setJobStatus("all"); setJobsPage(1); setActiveTab("jobs");
+    } catch { /* Mutation reports the error. */ }
   };
 
   const handlePublish = async () => {
@@ -200,22 +246,22 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
             <Play aria-hidden className="size-4" /> Trigger Evaluation
           </Button>
         )}
-        queue={canManage && <QueueStatus />}
+        queue={canManage && <QueueStatus cohortId={cohortId} stageId={selectedStageId} stageNumber={selectedStage?.number} />}
       />
 
       <EvaluationSpendSummary cohortId={cohortId} stageId={selectedStageId || undefined} />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
+      <Tabs value={activeTab} onValueChange={tab => { setActiveTab(tab); setSelectedEvaluations([]); }}>
         <div className="min-w-0 overflow-hidden rounded-[1.375rem] border bg-card shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
             <TabsList aria-label="Evaluation workspace" className="h-auto w-full justify-start rounded-xl border bg-muted/65 p-1 sm:w-auto">
               <TabsTrigger value="evaluations" className={tabClass}>
                 <ListChecks aria-hidden className="size-4 shrink-0" />
-                Evaluations <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">({evaluations.length})</span>
+                Evaluations <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">({evaluationTotal})</span>
               </TabsTrigger>
               <TabsTrigger value="jobs" className={tabClass}>
                 <ClipboardList aria-hidden className="size-4 shrink-0" />
-                Jobs <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">({jobs.length})</span>
+                Jobs <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">({jobsTotal})</span>
               </TabsTrigger>
             </TabsList>
 
@@ -235,6 +281,28 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3 border-t bg-muted/20 px-4 py-3 sm:px-5">
+            <div className="min-w-48 flex-1">
+              <Label htmlFor="evaluation-team-search" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Search teams</Label>
+              <div className="relative"><Search aria-hidden className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+                <Input id="evaluation-team-search" value={search} maxLength={200} placeholder="Search by team name…" className="h-9 bg-background pl-9 pr-9"
+                  onChange={event => changeSearch(event.target.value)} />
+                {search && <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 size-9" aria-label="Clear team search" onClick={() => changeSearch("")}><X aria-hidden className="size-4" /></Button>}
+              </div>
+            </div>
+            <div className="w-full sm:w-52">
+              {activeTab === "jobs" ? <><Label htmlFor="evaluation-job-status" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Job status</Label>
+                <Select value={jobStatus} onValueChange={value => { setJobStatus(value as EvaluationJobStatus | "all"); setJobsPage(1); }}>
+                  <SelectTrigger id="evaluation-job-status" className="h-9 bg-background"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="all">All job statuses</SelectItem>{Object.entries(jobStatusConfig).map(([value, config]) => <SelectItem key={value} value={value}>{config.label}</SelectItem>)}</SelectContent>
+                </Select></> : <><Label htmlFor="evaluation-publication" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Publication</Label>
+                <Select value={publication} onValueChange={value => { setPublication(value); setEvaluationPage(1); setSelectedEvaluations([]); }}>
+                  <SelectTrigger id="evaluation-publication" className="h-9 bg-background"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="all">All results</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="unpublished">Unpublished</SelectItem></SelectContent>
+                </Select></>}
             </div>
           </div>
 
@@ -276,9 +344,17 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                 emptyAction={queueAction}
               />
             )}
+            {!evaluationsQuery.isError && evaluationsQuery.data && <div role="region" aria-label="Evaluation results pagination" className="border-t px-4 py-3 sm:px-5">
+              <TablePagination page={evaluationPage} pageSize={pageSize} totalItems={evaluationTotal} totalPages={Math.ceil(evaluationTotal / pageSize)}
+                onPageChange={page => { setEvaluationPage(page); setSelectedEvaluations([]); }} onPageSizeChange={changePageSize} className="flex-wrap gap-3 [&>div]:flex-wrap" />
+            </div>}
           </TabsContent>
 
           <TabsContent value="jobs" className="mt-0 border-t focus-visible:ring-inset">
+            {canManage && <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3 sm:px-5">
+              <p className="text-xs text-muted-foreground">{selectedStage ? "Re-enqueue failed or cancelled work for this cohort and stage." : "Select a stage to re-enqueue failed or cancelled jobs."}</p>
+              <Button variant="outline" size="sm" disabled={!selectedStageId || requeueMutation.isPending} onClick={() => setShowRequeueDialog(true)}><RefreshCw aria-hidden className="size-4" /> Re-enqueue jobs</Button>
+            </div>}
             {jobsQuery.isError ? (
               <div className="p-4"><PortalPageState title="Could not load evaluation jobs" retry={() => void jobsQuery.refetch()} /></div>
             ) : (
@@ -290,9 +366,30 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                 emptyAction={queueAction}
               />
             )}
+            {!jobsQuery.isError && jobsQuery.data && <div role="region" aria-label="Evaluation jobs pagination" className="border-t px-4 py-3 sm:px-5">
+              <TablePagination page={jobsPage} pageSize={pageSize} totalItems={jobsTotal} totalPages={Math.ceil(jobsTotal / pageSize)}
+                onPageChange={setJobsPage} onPageSizeChange={changePageSize} className="flex-wrap gap-3 [&>div]:flex-wrap" />
+            </div>}
           </TabsContent>
         </div>
       </Tabs>
+
+      <StaffOnly permission="manage"><Dialog open={showRequeueDialog} onOpenChange={open => { if (!requeueMutation.isPending) setShowRequeueDialog(open); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Re-enqueue evaluation jobs</DialogTitle>
+            <DialogDescription>For the selected cohort only · Stage {selectedStage?.number}: {selectedStage?.name}</DialogDescription></DialogHeader>
+          <div className="space-y-4 py-3">
+            <div className="space-y-2"><Label htmlFor="requeue-status">Jobs to re-enqueue</Label>
+              <Select value={requeueStatus} onValueChange={setRequeueStatus} disabled={requeueMutation.isPending}><SelectTrigger id="requeue-status"><SelectValue /></SelectTrigger><SelectContent>
+                <SelectItem value="both">Failed and cancelled</SelectItem><SelectItem value="failed">Failed only</SelectItem><SelectItem value="cancelled">Cancelled only</SelectItem>
+              </SelectContent></Select></div>
+            <p className="text-sm text-muted-foreground">Includes all matching jobs across every page, regardless of team search. Each eligible team gets a fresh job with three automatic attempts. Previous logs and spend are retained.</p>
+            <p className="text-sm text-muted-foreground">Newer jobs, completed assessments and obsolete submissions are skipped. This action keeps the queue’s current paused or running state.</p>
+          </div>
+          <DialogFooter><Button variant="outline" disabled={requeueMutation.isPending} onClick={() => setShowRequeueDialog(false)}>Cancel</Button>
+            <Button disabled={!selectedStageId || requeueMutation.isPending} onClick={handleRequeue}>{requeueMutation.isPending && <Loader2 aria-hidden className="motion-safe:animate-spin" />} Re-enqueue matching jobs</Button></DialogFooter>
+        </DialogContent>
+      </Dialog></StaffOnly>
 
       {/* Trigger Dialog */}
       <StaffOnly permission="manage"><Dialog open={showTriggerDialog} onOpenChange={setShowTriggerDialog}>
@@ -300,7 +397,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
           <DialogHeader>
             <DialogTitle>Trigger AI Evaluation</DialogTitle>
             <DialogDescription>
-              Queue eligible submissions for the selected stage
+              Queue eligible submissions and activate only the selected cohort and stage
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -332,6 +429,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                   : "The evaluator reviews the submitted evidence using the selected stage’s criteria."}
               </p>
             </div>
+            <p className="text-xs text-muted-foreground">Only this cohort and stage will run. Jobs for other stages stay held until staff activate them. Any attempt already running can finish. Warmup jobs without a submitted proposal for their current brief are skipped; proposal evaluation is never started as a dependency.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowTriggerDialog(false)}>
@@ -460,7 +558,7 @@ function EvaluationsTable({
                 <div className="flex items-center gap-2.5 whitespace-nowrap">
                   <span className="w-9 font-bold tabular-nums">{aiScore}%</span>
                   <span aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-muted">
-                    <span className="block h-full rounded-full bg-violet-600 dark:bg-violet-400" style={{ width: `${Math.max(0, Math.min(aiScore, 100))}%` }} />
+                    <span className="block h-full rounded-full bg-emerald-600 dark:bg-emerald-400" style={{ width: `${Math.max(0, Math.min(aiScore, 100))}%` }} />
                   </span>
                 </div>
               ) : (
@@ -511,7 +609,7 @@ function EvaluationsTable({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem asChild>
-                    <Link href={evaluation.proposalContext ? `/staff/submissions/proposals/${evaluation.proposalContext.submissionId}` : `/staff/evaluations/${evaluation.id}`}>
+                    <Link href={`/staff/evaluations/${evaluation.id}`}>
                       <Eye className="mr-2 h-4 w-4" />
                       View Details
                     </Link>
@@ -554,21 +652,17 @@ function JobsTable({
   onCancel: (id: string) => void;
   emptyAction?: ReactNode;
 }) {
+  const canManageQueue = useStaffPermission("manage");
+  const { data: queueStatus } = useQueueStatus(canManageQueue);
   if (isLoading) return <LoadingTable>Loading evaluation jobs…</LoadingTable>;
   if (jobs.length === 0) {
-    return <EmptyTable icon={Clock} title="No jobs for this selection" hint="Jobs appear here after staff queue submissions for evaluation." action={emptyAction} />;
+    return <EmptyTable icon={Clock} title="No jobs for this selection" hint="Try another stage, job status or team search. New jobs appear after eligible submissions are queued." action={emptyAction} />;
   }
 
-  // Sort: processing first, then pending, then others by date
-  const sortedJobs = [...jobs].sort((a, b) => {
-    const order: Record<EvaluationJobStatus, number> = { processing: 0, pending: 1, failed: 2, completed: 3, cancelled: 4 };
-    if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-  });
 
   return (
     <>
-      {sortedJobs.filter(job => job.status === "processing").map(job => (
+      {jobs.filter(job => job.status === "processing").map(job => (
         <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-500/15 bg-sky-500/5 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300">
@@ -602,12 +696,13 @@ function JobsTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sortedJobs.map((job) => {
+          {jobs.map((job) => {
             const status = jobStatusConfig[job.status];
             const StatusIcon = status.icon;
             const isProcessing = job.status === "processing";
             const isCompleted = job.status === "completed";
             const isWaitingToRetry = job.status === "pending" && job.attempts > 0;
+            const awaitingActivation = job.status === "pending" && queueStatus && (queueStatus.paused || queueStatus.activeScope?.cohortId !== job.cohortId || queueStatus.activeScope?.stageId !== job.stageId);
             const teamName = job.team?.name || "Unknown";
 
             return (
@@ -621,7 +716,7 @@ function JobsTable({
                 <TableCell>
                   <Badge variant="outline" className={cn("border-transparent", status.color)}>
                     <StatusIcon aria-hidden className={cn("size-3", isProcessing && "motion-safe:animate-spin")} />
-                    {isWaitingToRetry ? "Waiting to retry" : status.label}
+                    {awaitingActivation ? "Awaiting stage activation" : isWaitingToRetry ? "Waiting to retry" : status.label}
                   </Badge>
                 </TableCell>
                 <TableCell>
@@ -656,8 +751,8 @@ function JobsTable({
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-1">
-                  <EvaluationActivityButton jobId={job.id} />
-                  {((job.status === "failed" && job.attempts < job.maxAttempts) || job.status === "pending") && (
+                  <EvaluationActivityButton jobId={job.id} failure={job.status === "failed" || !!job.error} />
+                  {(["failed", "cancelled", "pending"].includes(job.status)) && (
                     <StaffOnly permission="manage"><DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="size-8" aria-label={`Job actions for ${teamName}`}>
@@ -665,10 +760,10 @@ function JobsTable({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {job.status === "failed" && job.attempts < job.maxAttempts && (
+                        {["failed", "cancelled"].includes(job.status) && (
                           <StaffOnly permission="manage"><DropdownMenuItem onClick={() => onRetry(job.id)}>
                             <RefreshCw className="mr-2 h-4 w-4" />
-                            Retry
+                            Re-enqueue
                           </DropdownMenuItem></StaffOnly>
                         )}
                         {job.status === "pending" && (

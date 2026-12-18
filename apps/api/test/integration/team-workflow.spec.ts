@@ -27,6 +27,7 @@ import { TeamWorkflowController, AdminTeamWorkflowController } from "@/modules/t
 import { Evaluation, EvaluationJob } from "@/database/entities/evaluation.entity";
 import { AuditAction, AuditLog } from "@/database/entities/audit-log.entity";
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
+import { EvaluationQueueControl } from "@/database/entities/evaluation-queue-control.entity";
 import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
 import { UnreadableEvaluationDocument } from "@/modules/evaluations/document-extraction.service";
 import { PROPOSAL_EVALUATION_RUBRIC } from "@/modules/evaluations/proposal-evaluation";
@@ -165,9 +166,11 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const documents = { extract: jest.fn().mockRejectedValue(new UnreadableEvaluationDocument("Scanned PDF")) };
     const processor = new EvaluationProcessor(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission),
       db.getRepository(Team), db.getRepository(Stage), ai as any, github as any, documents as any, triggers as any);
-    const run = (job: EvaluationJob) => processor.process({ id: job.id, data: {
+    const run = async (job: EvaluationJob) => {
+      await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: job.cohortId, stageId: job.stageId }, ["id"]);
+      return processor.process({ id: job.id, data: {
       teamId: job.teamId, stageId: job.stageId, cohortId: job.cohortId, evaluationJobId: job.id,
-    }, attemptsMade: 0, opts: { attempts: 3 } } as any);
+    }, attemptsMade: 0, opts: { attempts: 3 } } as any); };
     return { evaluations, submit, run, queue, ai, github, result };
   }
 
@@ -236,6 +239,9 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
       fileUrls: [{ url: "https://example.test/scan.pdf", name: "scan.pdf", type: "application/pdf", size: 100 }] });
     const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id });
     expect(job.proposalContext).toMatchObject({ submissionId: proposal.id, submissionVersion: proposal.version });
+    expect(queue.add).not.toHaveBeenCalled();
+    await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: cohort.id, stageId: stages[2].id }, ["id"]);
+    await evaluations.dispatchPendingJob(job.id);
     expect(queue.add).toHaveBeenCalledTimes(1);
     expect((await workflow.progress(team.id)).proposal?.aiReviewStatus).toBe("pending");
     await run(job);
