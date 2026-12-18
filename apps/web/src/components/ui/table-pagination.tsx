@@ -45,7 +45,7 @@ export function TablePagination({
             value={String(pageSize)}
             onValueChange={(value) => onPageSizeChange(Number(value) as PageSize)}
           >
-            <SelectTrigger className="h-8 w-[70px]">
+            <SelectTrigger aria-label="Rows per page" className="h-8 w-[70px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -87,6 +87,8 @@ export function TablePagination({
             ) : (
               <button
                 key={pageNum}
+                aria-current={page === pageNum ? "page" : undefined}
+                aria-label={`Page ${pageNum}`}
                 onClick={() => onPageChange(pageNum as number)}
                 className={cn(
                   "inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-sm font-medium transition-colors",

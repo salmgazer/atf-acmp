@@ -78,6 +78,11 @@ describe("EvaluationsService", () => {
     stageRepo = createMockRepository();
     stageRepo.findOne.mockResolvedValue({ id: "stage-1", cohortId: "cohort-1", isActive: true, requiresAiEvaluation: true, approvalMode: "auto", evaluationCriteria: [{ id: "c1", maxScore: 10, weight: 100 }] });
     evaluationJobRepo = createMockRepository();
+    Object.assign(evaluationJobRepo.manager, {
+      findOneBy: jest.fn().mockResolvedValue({ id: "global", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }),
+      upsert: jest.fn(), update: jest.fn(),
+    });
+    (evaluationJobRepo.manager.existsBy as jest.Mock).mockResolvedValue(true);
     submissionRepo = createMockRepository();
     teamRepo = createMockRepository();
     teamRepo.findOne.mockResolvedValue(mockTeam);
@@ -266,22 +271,23 @@ describe("EvaluationsService", () => {
   });
 
   describe("retryFailedJob", () => {
-    it("should retry a failed job", async () => {
-      const failedJob = {
-        ...mockEvaluationJob,
-        status: EvaluationJobStatus.FAILED,
-        canRetry: jest.fn().mockReturnValue(true),
-      };
-      evaluationJobRepo.findOne.mockResolvedValue(failedJob);
-      evaluationJobRepo.save.mockResolvedValue({
-        ...failedJob,
-        status: EvaluationJobStatus.PENDING,
-      });
-
+    it.each([EvaluationJobStatus.FAILED, EvaluationJobStatus.CANCELLED])("re-enqueues exhausted %s jobs without erasing history", async status => {
+      const previous = { ...mockEvaluationJob, status, attempts: 3, maxAttempts: 3, error: "Previous failure", createdAt: new Date() };
+      const manager = { query: jest.fn(), existsBy: jest.fn().mockResolvedValue(true),
+        findOne: jest.fn().mockResolvedValue(previous),
+        findOneBy: jest.fn(async entity => entity === EvaluationJob ? previous : entity === Team ? mockTeam : entity === Stage
+          ? { id: "stage-1", isActive: true, requiresAiEvaluation: true } : entity === Submission ? mockSubmission : null),
+        create: jest.fn((_entity, data) => data), save: jest.fn(async (_entity, data) => data) };
+      evaluationJobRepo.manager.transaction = jest.fn(cb => cb(manager)) as any;
+      evaluationJobRepo.findOne.mockImplementation(async options => options.where && !Array.isArray(options.where) && options.where.status ? manager.save.mock.results[0]?.value : previous);
       const result = await service.retryFailedJob("job-1");
-
       expect(result.status).toBe(EvaluationJobStatus.PENDING);
-      expect(mockQueue.add).toHaveBeenCalled();
+      expect(result.id).not.toBe(previous.id);
+      expect(result.attempts).toBe(0);
+      expect(result.maxAttempts).toBe(3);
+      expect(previous.status).toBe(status);
+      expect(previous.error).toBe("Previous failure");
+      expect(mockQueue.add).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ evaluationJobId: result.id }), expect.objectContaining({ attempts: 3 }));
     });
 
     it("should throw NotFoundException if job not found", async () => {
@@ -295,9 +301,10 @@ describe("EvaluationsService", () => {
     it("should throw BadRequestException if job cannot be retried", async () => {
       const nonRetryableJob = {
         ...mockEvaluationJob,
-        canRetry: jest.fn().mockReturnValue(false),
+        status: EvaluationJobStatus.PROCESSING,
       };
       evaluationJobRepo.findOne.mockResolvedValue(nonRetryableJob);
+      evaluationJobRepo.manager.transaction = jest.fn(cb => cb({ query: jest.fn(), findOneBy: jest.fn().mockResolvedValue(nonRetryableJob) })) as any;
 
       await expect(service.retryFailedJob("job-1")).rejects.toThrow(
         BadRequestException
@@ -390,7 +397,7 @@ describe("EvaluationsService", () => {
         githubUrl: "https://github.com/synthetic/warmup", videoUrl: "https://files.example.test/demo.mp4", content: { deploymentUrl: "https://warmup.example.test" } };
       submissionRepo.findOne.mockResolvedValue(submission);
       expect((await service.getEvaluation("eval-1")).submission).toEqual({
-        id: submission.id, fileUrls: submission.fileUrls, githubUrl: submission.githubUrl,
+        id: submission.id, status: undefined, fileUrls: submission.fileUrls, githubUrl: submission.githubUrl,
         videoUrl: submission.videoUrl, deploymentUrl: submission.content.deploymentUrl,
       });
       expect(submissionRepo.findOne).toHaveBeenCalledWith({ where: { teamId: mockEvaluation.teamId, stageId: mockEvaluation.stageId } });
@@ -402,12 +409,33 @@ describe("EvaluationsService", () => {
       expect((await service.getEvaluation("eval-1")).submission).toMatchObject({ fileUrls: [], githubUrl: "https://github.com/synthetic/build" });
     });
 
+    it("returns the current brief and proposal decision for evaluation detail navigation", async () => {
+      const qb = { ...createMockQueryBuilder(), getExists: jest.fn().mockResolvedValue(true) };
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "proposal" },
+        team: { brief: { id: "brief-1", title: "Community health", contactEmail: "private@example.test" } },
+        proposalContext: { submissionId: "proposal-1", submissionVersion: 2, briefId: "brief-1" } });
+      submissionRepo.findOne.mockResolvedValue({ id: "proposal-1", status: SubmissionStatus.APPROVED });
+      const result = await service.getEvaluation("eval-1");
+      expect(result.brief).toEqual({ id: "brief-1", title: "Community health" });
+      expect(result.submission).toMatchObject({ id: "proposal-1", status: "approved" });
+      expect(evaluationRepo.findOne).toHaveBeenCalledWith({ where: { id: "eval-1" }, relations: ["team", "team.brief", "stage"] });
+    });
+
+    it("keeps obsolete proposal evaluations inaccessible on the dedicated detail page", async () => {
+      const qb = { ...createMockQueryBuilder(), getExists: jest.fn().mockResolvedValue(false) };
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "proposal" } });
+      await expect(service.getEvaluation("eval-1")).rejects.toThrow("This review belongs to a previous proposal version");
+    });
+
     it("should return evaluation by id", async () => {
       evaluationRepo.findOne.mockResolvedValue(mockEvaluation);
 
       const result = await service.getEvaluation("eval-1");
 
       expect(result.id).toBe("eval-1");
+      expect(result.brief).toBeNull();
     });
 
     it("should throw NotFoundException if not found", async () => {
@@ -502,8 +530,10 @@ describe("EvaluationsService", () => {
     });
 
     it("should resume the queue", async () => {
-      await service.resumeQueue();
+      evaluationJobRepo.find.mockResolvedValue([]);
+      await service.resumeQueue({ cohortId: "cohort-1", stageId: "stage-1" });
       expect(mockQueue.resume).toHaveBeenCalled();
+      expect(evaluationJobRepo.manager.upsert).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ isActive: true, cohortId: "cohort-1", stageId: "stage-1" }), ["id"]);
     });
   });
 

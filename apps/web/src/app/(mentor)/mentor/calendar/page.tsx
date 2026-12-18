@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
 import { Textarea } from "@/components/ui/textarea";
-import { useConfirmSession, useDeclineSession, useMyScheduledSessions, type ScheduledSession } from "@/lib/api/hooks/use-mentors";
+import { useCompleteSession, useConfirmSession, useDeclineSession, useMyScheduledSessions, type ScheduledSession } from "@/lib/api/hooks/use-mentors";
 
 const statusLabels: Record<ScheduledSession["status"], string> = {
   scheduled: "Awaiting response",
@@ -33,12 +33,14 @@ function SessionStatus({ status }: { status: ScheduledSession["status"] }) {
 
 function CalendarContent() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [completing, setCompleting] = useState(false);
+  const completeSession = useCompleteSession();
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const sessions = useMyScheduledSessions();
   const confirmSession = useConfirmSession();
   const declineSession = useDeclineSession();
-  const busy = confirmSession.isPending || declineSession.isPending;
+  const busy = confirmSession.isPending || declineSession.isPending || completeSession.isPending;
   const now = new Date();
   const byTime = [...(sessions.data ?? [])].sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt));
   const pending = byTime.filter((session) => session.status === "scheduled");
@@ -58,12 +60,14 @@ function CalendarContent() {
     setSelectedId(id);
     setDeclining(showDecline);
     setReason("");
+    setCompleting(false);
   }
 
   function closeSession() {
     setSelectedId(null);
     setDeclining(false);
     setReason("");
+    setCompleting(false);
   }
 
   async function accept(id: string) {
@@ -74,6 +78,14 @@ function CalendarContent() {
     } catch {
       toast.error("Failed to confirm session. Please try again.");
     }
+  }
+
+  async function finish(id: string) {
+    try {
+      await completeSession.mutateAsync({ sessionId: id });
+      toast.success("Booked call completed. Earnings have been updated.");
+      closeSession();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not complete this call"); }
   }
 
   async function decline(id: string) {
@@ -171,9 +183,9 @@ function CalendarContent() {
           {selected && (
             <>
               <DialogHeader>
-                <DialogTitle className="break-words">{declining ? "Decline Session Request" : `Session with ${selected.team?.name || "your team"}`}</DialogTitle>
+                <DialogTitle className="break-words">{completing ? "Confirm this call took place" : declining ? "Decline Session Request" : `Session with ${selected.team?.name || "your team"}`}</DialogTitle>
                 <DialogDescription>
-                  {declining ? "The team will be notified and can book a different time." : `Session ${selected.sessionNumber} · ${selected.durationMinutes} minutes`}
+                  {completing ? "Confirm only if this booked call actually happened. This adds it to completed calls for earnings; it does not transfer payment." : declining ? "The team will be notified and can book a different time." : `Session ${selected.sessionNumber} · ${selected.durationMinutes} minutes`}
                 </DialogDescription>
               </DialogHeader>
 
@@ -195,7 +207,7 @@ function CalendarContent() {
               )}
 
               <DialogFooter className="flex-wrap gap-2">
-                {declining ? (
+                {completing ? <><Button variant="outline" disabled={busy} onClick={() => setCompleting(false)}>Back</Button><Button disabled={busy} onClick={() => void finish(selected.id)}>{busy ? "Saving…" : "Confirm completion"}</Button></> : declining ? (
                   <>
                     <Button variant="outline" disabled={busy} onClick={closeSession}>Cancel</Button>
                     <Button variant="destructive" disabled={busy} onClick={() => void decline(selected.id)}>{busy ? "Declining…" : "Decline Session"}</Button>
@@ -209,6 +221,7 @@ function CalendarContent() {
                         <Button disabled={busy} onClick={() => void accept(selected.id)}><Check aria-hidden className="size-4" /> {busy ? "Accepting…" : "Accept Session"}</Button>
                       </>
                     )}
+                    {selected.status === "confirmed" && Date.parse(selected.scheduledAt) + selected.durationMinutes * 60000 <= now.getTime() && <Button disabled={busy} onClick={() => setCompleting(true)}>Complete call</Button>}
                     {selected.googleMeetLink && selected.status === "confirmed" && new Date(selected.scheduledAt) >= now && (
                       <Button asChild><a href={selected.googleMeetLink} target="_blank" rel="noopener noreferrer"><Video aria-hidden className="size-4" /> Join Google Meet <ExternalLink aria-hidden className="size-3" /></a></Button>
                     )}

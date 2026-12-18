@@ -10,7 +10,8 @@ import { SubmissionStatus } from "@/database/entities/stage.entity";
 import { Processor, WorkerHost, OnWorkerEvent } from "@nestjs/bullmq";
 import { Logger, Optional } from "@nestjs/common";
 import { EvaluationTelemetryService } from "./evaluation-telemetry.service";
-import { Job } from "bullmq";
+import { Job, DelayedError } from "bullmq";
+import { EvaluationQueueControl, evaluationScopeIsActive } from "@/database/entities/evaluation-queue-control.entity";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import {
@@ -40,7 +41,10 @@ export interface EvaluationJobData {
   stageId: string;
   cohortId: string;
   evaluationJobId: string;
+  heldForActivation?: boolean;
 }
+
+class InactiveEvaluationStage extends Error {}
 
 @Processor(EVALUATION_QUEUE_NAME)
 export class EvaluationProcessor extends WorkerHost {
@@ -71,19 +75,21 @@ export class EvaluationProcessor extends WorkerHost {
     await this.teamRepo.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [job.data.teamId]);
     const state = await this.evaluationJobRepo.findOne({ where: { id: job.data.evaluationJobId }, lock: { mode: "pessimistic_write" } });
     if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return null;
+    // Activation changes serialize with claims. A table filter or an automatically queued proposal never activates processing.
+    const control = await this.evaluationJobRepo.manager.findOne(EvaluationQueueControl, { where: { id: "global" }, lock: { mode: "pessimistic_read" } });
+    if (!evaluationScopeIsActive(control, job.data)) throw new InactiveEvaluationStage();
     await this.updateJobStatus(state.id, { status: EvaluationJobStatus.PROCESSING, bullJobId: job.id, startedAt: new Date(), currentStep: EVALUATION_STEPS.FETCH_SUBMISSION, progress: 10 });
     return state;
   }
 
-  async process(job: Job<EvaluationJobData>): Promise<void> {
+  async process(job: Job<EvaluationJobData>, token?: string): Promise<void> {
     const { teamId, stageId, cohortId, evaluationJobId } = job.data;
     const startTime = Date.now();
-
-    this.logger.log(`Processing evaluation job ${job.id} for team ${teamId}`);
 
     try {
       const state = await this.claimJob(job);
       if (!state) return;
+      this.logger.log(`Processing evaluation job ${job.id} for team ${teamId}`);
       await this.activity(evaluationJobId, "started", `Evaluation attempt ${job.attemptsMade + 1} started. Loading submission and stage requirements.`);
 
       // Step 1: Fetch team info (submission is optional for code-only evaluation)
@@ -168,6 +174,13 @@ export class EvaluationProcessor extends WorkerHost {
         `Completed evaluation job ${job.id} in ${processingTime}ms`,
       );
     } catch (error: any) {
+      if (error instanceof InactiveEvaluationStage) {
+        await this.evaluationJobRepo.update({ id: evaluationJobId, status: EvaluationJobStatus.PROCESSING }, { status: EvaluationJobStatus.PENDING });
+        // Hold old Redis backlog without counting this as an attempt or calling an AI provider.
+        await job.updateData({ ...job.data, heldForActivation: true });
+        await job.moveToDelayed(Date.now() + 30000, token ?? job.token);
+        throw new DelayedError();
+      }
       this.logger.error(`Failed evaluation job ${job.id}: ${error.message}`);
 
       await this.updateJobStatus(evaluationJobId, {

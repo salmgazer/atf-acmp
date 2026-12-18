@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Activity, CheckCircle2, Clock3, Coins, Loader2, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+import { Activity, FileWarning, CheckCircle2, Clock3, Coins, Loader2, RefreshCw } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useEvaluationActivity, useEvaluationSpend, type EvaluationSpend } from "@/lib/api/hooks/use-evaluations";
@@ -30,13 +32,14 @@ export function EvaluationSpendSummary({ cohortId, stageId }: { cohortId: string
       <p className="text-2xl font-bold tabular-nums text-sky-700 dark:text-sky-300">{query.isLoading ? "…" : formatSpend(spend?.estimatedUsd)}{spend && spend.unpricedRequests > 0 ? " *" : ""}</p>
       <p className="mt-1 text-xs text-muted-foreground">{spend?.requests ?? 0} AI requests{spend?.unpricedRequests ? ` · ${spend.unpricedRequests} unpriced / in flight` : ""}</p>
     </div>}
+    <Button variant="outline" size="sm" asChild><Link href={`/staff/evaluations/spend?${new URLSearchParams({ cohortId, ...(stageId ? { stageId } : {}) })}`}>View spend breakdown <ArrowUpRight aria-hidden className="size-4" /></Link></Button>
   </section>;
 }
 
-export function EvaluationActivityButton({ jobId }: { jobId?: string | null }) {
+export function EvaluationActivityButton({ jobId, failure = false }: { jobId?: string | null; failure?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!jobId) return null;
-  return <><Button variant="outline" size="sm" onClick={() => setOpen(true)}><Activity className="size-4" aria-hidden /> View activity</Button>
+  return <><Button variant="outline" size="sm" onClick={() => setOpen(true)}>{failure ? <FileWarning className="size-4 text-amber-600" aria-hidden /> : <Activity className="size-4" aria-hidden />} {failure ? "View failure log" : "View activity"}</Button>
     <EvaluationActivityDialog jobId={open ? jobId : null} onClose={() => setOpen(false)} /></>;
 }
 
@@ -69,7 +72,17 @@ export function EvaluationActivityDialog({ jobId, onClose }: { jobId: string | n
               <p className="mt-1 text-xl font-bold tabular-nums">{formatSpend(data.spend?.estimatedUsd)} <span className="text-xs font-normal text-muted-foreground">estimated AI spend</span></p>
               <p className="mt-1 text-xs text-muted-foreground">{data.spend?.requests ?? 0} requests across all attempts of this job{data.spend?.unpricedRequests ? ` · ${data.spend.unpricedRequests} unpriced / in flight` : ""}</p></div>
             <Button aria-label="Refresh evaluation activity" size="icon" variant="outline" onClick={() => void query.refetch()}><RefreshCw className={cn("size-4", query.isFetching && "animate-spin")} /></Button>
-          </div>
+    </div>
+          {(data.job.status === "failed" || data.job.error) && <section aria-label="Latest recorded failure" className="mb-5 space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold"><FileWarning aria-hidden className="size-4 text-amber-600" /> Latest recorded failure</h3>
+              <span className="text-xs text-muted-foreground">Attempts: {data.job.attempts}{data.job.maxAttempts ? ` / ${data.job.maxAttempts}` : ""}</span></div>
+            <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{data.job.error || "No failure message was recorded for this job."}</p>
+            {data.job.currentStep && <p className="text-xs text-muted-foreground">Last recorded step: {data.job.currentStep}</p>}
+            {data.job.errorStack ? <details className="rounded-lg border bg-background p-3"><summary className="cursor-pointer text-xs font-semibold">Technical error log</summary>
+              <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed [overflow-wrap:anywhere]">{data.job.errorStack}</pre>
+            </details> : <p className="text-xs text-muted-foreground">No technical stack trace was recorded.</p>}
+            <p className="text-xs text-muted-foreground">This is the latest saved error. Recorded actions and provider attempts appear below. Credentials are redacted.</p>
+          </section>}
           <p className="mb-5 text-xs leading-relaxed text-muted-foreground">Activity records actual operations and provider requests. Spend uses reported tokens, including thinking tokens, and the pricing saved with each request. It is an estimate rather than an invoice. {running ? "Live updates every 2 seconds." : ""}</p>
           {!entries?.length && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{["pending", "processing"].includes(data.job.status) ? "Waiting for recorded activity. Queued jobs start when a worker is available and the queue is running." : "This job predates activity tracking. No detailed history or reliable spend is available."}</p>}
           <ol className="space-y-0" aria-label="Recorded evaluation actions">{entries?.map(entry => <li key={entry.id} className="relative flex gap-3 pb-6 last:pb-0">

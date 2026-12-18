@@ -65,6 +65,14 @@ The development API entrypoint runs migrations when `RUN_MIGRATIONS=true`. A cur
 
 Before release, review the inherited five dates per cohort, the consultation/data-score defaults and ATF's review process. Existing teams are not automatically marked proposal-approved merely because their older challenge-start flag is set. Their new proposal must be reviewed before the new build gate opens.
 
+## Staff evaluation queues — December 18, 2026
+
+At `/staff/evaluations`, select the cohort and stage, then use **Activate Stage** to process already-queued work, or **Trigger Evaluation** to queue eligible submissions and activate that stage. Only one cohort/stage processes new attempts at a time. An attempt already running can finish when staff switch or pause the stage. Automatic submission/backfill jobs remain durable and wait for explicit stage activation; they cannot start another stage as a dependency. Warmups without a submitted proposal for the current brief are skipped with an explanation in job activity.
+
+The Jobs tab can re-enqueue **failed**, **cancelled**, or both statuses for the selected cohort/stage across all pages. Each eligible latest job gets a new record with three attempts, preserving previous logs and spend. Superseded, already-queued, completed and no-longer-eligible submissions are skipped. Re-enqueueing does not activate an inactive stage. Individual actions also support exhausted failures and cancellations. Only programme managers and super admins can change queues.
+
+Migration `1797595200000-EvaluationStageActivation` adds durable stage activation controls, initially inactive. **Before the first API rollout containing this migration, pause the existing evaluation queue and let any active attempts finish.** Keep it paused until every API worker runs the new version; older workers do not enforce stage isolation. Then staff can explicitly activate the desired cohort/stage. Pending jobs, existing evaluations and spend records are retained. Activation and pause state survive API/Redis restarts.
+
 Tests cover migration/rollback preservation, private-pool access, role boundaries, partial drafts, learning gates, fresh assessment after changes, independent formation/assignment, MVP requirements and browser flows.
 
 ## Verification
@@ -75,3 +83,12 @@ Tests cover migration/rollback preservation, private-pool access, role boundarie
 - API and web production builds passed.
 - Database verification used disposable local databases, including migration/rollback and schema-drift checks; no application records were changed.
 - Staging and production have not been deployed.
+### Mentor call completion and payment records (18 December 2026)
+
+Mentor claiming, booking and manual session logging require approval of the proposal for the team's current approved brief. Existing connections remain visible with an access warning if that approval is withdrawn; cancelled bookings do not count as current team connections. Historical session records are retained.
+
+After a confirmed booked call has finished, the mentor opens it in **Mentor → Calendar → Session History**, chooses **Complete call**, and confirms it took place. Only completed booked calls count toward earnings, using the mentor's session rate override or the cohort rate. Manual session logs are notes, not payment evidence. A zero rate must be configured before staff record a payment.
+
+On **Staff → Mentor Details**, staff with management permission select completed booked calls and record a pending payment. A call can belong to only one pending or completed payment. After ATF makes the external transfer, staff select **Mark paid** and enter its reference. Recording a payment does not transfer money; completed records are retained for audit.
+
+The evaluation spend banner opens **Staff → Evaluations → AI spend breakdown**, with cohort/stage/team/request filters, model and stage totals, and a paginated provider-request ledger. Known estimates include retries and failed requests with reported usage; unpriced requests are explicitly marked. They are estimates rather than provider invoices.

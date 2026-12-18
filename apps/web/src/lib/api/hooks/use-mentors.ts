@@ -330,6 +330,28 @@ export function useMentorPayments(mentorId: string) {
   });
 }
 
+export interface MentorBookedCall {
+  id: string; teamId: string; teamName: string; scheduledAt: string; durationMinutes: number;
+  status: ScheduledSessionStatus; completedAt?: string; paymentStatus: MentorPaymentStatus | null; paymentId: string | null;
+}
+
+export function useMentorBookedCalls(mentorId: string) {
+  return useQuery({ queryKey: [...mentorKeys.all, "booked-calls", mentorId],
+    queryFn: () => api.get<MentorBookedCall[]>(`/mentor-payments/mentor/${mentorId}/sessions`), enabled: !!mentorId });
+}
+
+export function useRecordMentorPayment() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (dto: { mentorId: string; amount: number; sessionIds: string[] }) => api.post<MentorPayment>("/mentor-payments", dto),
+    onSuccess: () => client.invalidateQueries({ queryKey: mentorKeys.all }) });
+}
+
+export function useCompleteMentorPayment() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: ({ id, ...body }: { id: string; paymentReference: string; paymentMethod?: string }) => api.post<MentorPayment>(`/mentor-payments/${id}/complete`, body),
+    onSuccess: () => client.invalidateQueries({ queryKey: mentorKeys.all }) });
+}
+
 export function useMentorTeams(mentorId: string) {
   return useQuery({
     queryKey: mentorKeys.teams(mentorId),
@@ -562,7 +584,7 @@ export function useUpdateMyMentorProfile() {
 export function useMyMentorTeams() {
   return useQuery({
     queryKey: mentorKeys.myTeams(),
-    queryFn: () => api.get<Team[]>("/mentor-portal/my/teams"),
+    queryFn: () => api.get<Array<Team & { mentorAccessUnlocked?: boolean; mentorAccessReason?: string }>>("/mentor-portal/my/teams"),
   });
 }
 

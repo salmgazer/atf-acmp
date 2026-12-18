@@ -3,6 +3,7 @@ import { DataSource } from "typeorm";
 import { randomUUID } from "crypto";
 import { EvaluationJob } from "@/database/entities/evaluation.entity";
 import { EvaluationCallObserver, EvaluationRates, evaluationRates, usageCost } from "./evaluation-pricing";
+import type { EvaluationSpendBreakdownDto } from "./dto/evaluation.dto";
 
 export interface SpendSummary {
   estimatedUsd: number | null; requests: number; unpricedRequests: number;
@@ -52,6 +53,31 @@ export class EvaluationTelemetryService {
     const [row] = await this.db.query(`SELECT ${this.columns} FROM evaluation_ai_calls
       WHERE ($1::uuid IS NULL OR cohort_id=$1) AND ($2::uuid IS NULL OR stage_id=$2)`, [cohortId ?? null, stageId ?? null]);
     return this.summary(row);
+  }
+
+  async breakdown(query: EvaluationSpendBreakdownDto) {
+    const { cohortId, stageId, status, search, page = 1, limit = 25 } = query;
+    const parameters = [cohortId, stageId ?? null, status ?? null, search?.trim() ? `%${search.trim().replace(/[\\%_]/g, "\\$&")}%` : null];
+    const from = `FROM evaluation_ai_calls c LEFT JOIN teams t ON t.id=c.team_id LEFT JOIN stages s ON s.id=c.stage_id
+      WHERE c.cohort_id=$1 AND ($2::uuid IS NULL OR c.stage_id=$2) AND ($3::text IS NULL OR c.status=$3)
+      AND ($4::text IS NULL OR t.name ILIKE $4)`;
+    const [totals, stages, models, calls] = await Promise.all([
+      this.db.query(`SELECT ${this.columns} ${from}`, parameters),
+      this.db.query(`SELECT c.stage_id AS id, COALESCE(s.name,'Removed stage') AS name, s.number, ${this.columns}
+        ${from} GROUP BY c.stage_id,s.name,s.number ORDER BY s.number NULLS LAST,c.stage_id`, parameters),
+      this.db.query(`SELECT c.model, ${this.columns} ${from} GROUP BY c.model ORDER BY sum(c.estimated_usd) DESC NULLS LAST,c.model`, parameters),
+      this.db.query(`SELECT c.id,c.job_id AS "jobId",c.team_id AS "teamId",COALESCE(t.name,'Removed team') AS "teamName",
+        (t.id IS NOT NULL AND t.deleted_at IS NULL) AS "teamAvailable",c.stage_id AS "stageId",COALESCE(s.name,'Removed stage') AS "stageName",s.number AS "stageNumber",
+        c.model,c.purpose,c.attempt,c.status,c.started_at AS "startedAt",c.finished_at AS "finishedAt",
+        c.input_tokens::float8 AS "inputTokens",c.output_tokens::float8 AS "outputTokens",c.thinking_tokens::float8 AS "thinkingTokens",
+        c.cached_tokens::float8 AS "cachedTokens",c.estimated_usd::float8 AS "estimatedUsd",
+        EXISTS(SELECT 1 FROM evaluation_jobs j WHERE j.id=c.job_id AND j.deleted_at IS NULL) AS "jobAvailable"
+        ${from} ORDER BY c.started_at DESC,c.id DESC LIMIT $5 OFFSET $6`, [...parameters, limit, (page - 1) * limit]),
+    ]);
+    const summary = this.summary(totals[0]);
+    return { summary, stages: stages.map((row: any) => ({ id: row.id, name: row.name, number: row.number, ...this.summary(row) })),
+      models: models.map((row: any) => ({ model: row.model, ...this.summary(row) })),
+      data: calls, total: summary.requests, page, limit };
   }
 
   async forJobs(ids: string[]): Promise<Record<string, SpendSummary>> {
