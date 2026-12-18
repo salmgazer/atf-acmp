@@ -84,7 +84,7 @@ test('viewer reads evaluations without scoring, publishing or queue controls', a
   await expect(page.getByRole('menuitem', { name: 'Human Score' })).toHaveCount(0);
 });
 
-test('criterion bars distinguish AI and human scores and expose the original scoring scale', async ({ page, context }) => {
+test('criterion bars label AI and human scores, use green and expose the original scoring scale', async ({ page, context }) => {
   await staffSession(page, context, 'evaluator');
   await page.route('**/api/admin/evaluations/evaluation-one', route => route.fulfill({ json: {
     ...evaluation,
@@ -96,12 +96,12 @@ test('criterion bars distinguish AI and human scores and expose the original sco
   const aiScore = page.getByRole('progressbar', { name: 'AI score for Quality' });
   await expect(aiScore).toHaveAttribute('aria-valuenow', '100');
   await expect(aiScore).toHaveAttribute('aria-valuetext', '10 out of 10');
-  await expect(aiScore.locator('[data-state]')).toHaveClass(/bg-violet-600/);
+  await expect(aiScore.locator('[data-state]')).toHaveClass(/bg-emerald-600/);
 
   const humanScore = page.getByRole('progressbar', { name: 'Human score for Quality' });
   await expect(humanScore).toHaveAttribute('aria-valuenow', '40');
   await expect(humanScore).toHaveAttribute('aria-valuetext', '4 out of 10');
-  await expect(humanScore.locator('[data-state]')).toHaveClass(/bg-blue-600/);
+  await expect(humanScore.locator('[data-state]')).toHaveClass(/bg-emerald-600/);
 });
 
 test('evaluation jobs only show running for an active attempt', async ({ page, context }) => {
@@ -149,7 +149,7 @@ test('an empty proposal queue explains how to start the evaluation and shows the
   await page.getByRole('combobox').filter({ hasText: 'All Stages' }).click();
   await page.getByRole('option', { name: 'Stage 3: Submit a proposal' }).click();
   await page.getByRole('tab', { name: 'Jobs (0)' }).click();
-  await expect(page.getByText('Jobs appear here after staff queue submissions for evaluation.')).toBeVisible();
+  await expect(page.getByText('Try another stage, job status or team search. New jobs appear after eligible submissions are queued.')).toBeVisible();
   await page.getByRole('button', { name: 'Queue eligible submissions' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Evaluate outstanding proposals' }).click();
   await expect(page.getByRole('tab', { name: 'Jobs (1)' })).toHaveAttribute('aria-selected', 'true');
