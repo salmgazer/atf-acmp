@@ -15,6 +15,7 @@ import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
 import { RequeueEvaluationJobsDto } from "@/modules/evaluations/dto/evaluation.dto";
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
+import { EvaluationJobSubmissionContext1797616800000 } from "@/database/migrations/1797616800000-EvaluationJobSubmissionContext";
 
 const url = process.env.ACMP_TEST_DATABASE_URL;
 (url ? describe : describe.skip)("Evaluation job re-enqueueing", () => {
@@ -43,6 +44,20 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
       error: "Synthetic original error", errorStack: "Synthetic original trace", createdAt: new Date("2026-12-18T10:00Z") });
     return { team, submission, job };
   }
+  it("adds nullable version tracking without changing existing job history or inferring old versions", async () => {
+    const { job } = await fixture(Status.FAILED);
+    const runner = db.createQueryRunner();
+    await runner.connect(); await runner.startTransaction();
+    try {
+      const migration = new EvaluationJobSubmissionContext1797616800000();
+      await migration.down(runner);
+      await migration.up(runner);
+      const [legacy] = await runner.query("SELECT submission_context, status, attempts, error FROM evaluation_jobs WHERE id = $1", [job.id]);
+      expect(legacy).toEqual({ submission_context: null, status: Status.FAILED, attempts: 3, error: "Synthetic original error" });
+    } finally {
+      await runner.rollbackTransaction(); await runner.release();
+    }
+  });
   it("re-enqueues every failed/cancelled team across more than one UI page, retaining old history and stage scope", async () => {
     const records = [];
     for (let i = 0; i < 28; i++) records.push(await fixture(i % 2 ? Status.FAILED : Status.CANCELLED));
@@ -50,7 +65,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     const anotherCohort = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
     const anotherStage = await db.getRepository(Stage).save({ ...warmup, id: randomUUID(), cohortId: anotherCohort.id });
     const otherCohortJob = await fixture(Status.FAILED, anotherStage);
-    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 28, skipped: 0, failed: 0 });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 28, skipped: 0, failed: 0, skipReasons: {} });
     expect(queue.add).toHaveBeenCalledTimes(28);
     expect(queue.add.mock.calls.every(call => call[1].stageId === warmup.id && call[1].cohortId === cohort.id)).toBe(true);
     for (const record of records) {
@@ -61,7 +76,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     }
     expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: otherStage.job.id })).status).toBe(Status.FAILED);
     expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: otherCohortJob.job.id })).status).toBe(Status.FAILED);
-    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 0, skipped: 0, failed: 0 });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 0, skipped: 0, failed: 0, skipReasons: {} });
   });
   it("skips superseded work, drafts, already assessed work and repeated historical failures", async () => {
     const newer = await fixture(Status.FAILED);
@@ -72,8 +87,67 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     await db.getRepository(Evaluation).save({ teamId: scored.team.id, stageId: warmup.id, cohortId: cohort.id, aiEvaluatedAt: new Date("2026-12-18T11:00Z") });
     const multiple = await fixture(Status.FAILED);
     await db.getRepository(EvaluationJob).save({ ...multiple.job, id: randomUUID(), status: Status.CANCELLED, createdAt: new Date("2026-12-18T11:00Z") });
-    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 1, skipped: 2, failed: 0 });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 1, skipped: 2, failed: 0, skipReasons: { "Submission is not awaiting evaluation": 1, "Current submission is already evaluated": 1 } });
     expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+  it("retries legacy failures whose submission time follows PostgreSQL transaction start", async () => {
+    const team = await db.getRepository(Team).save({ cohortId: cohort.id, name: randomUUID(), inviteCode: randomUUID().slice(0, 8) });
+    const { job, submission } = await db.transaction(async manager => {
+      // PostgreSQL now()/created_at is fixed at transaction start, unlike JavaScript Date.
+      await manager.query("SELECT pg_sleep(0.04)");
+      const submission = await manager.save(Submission, manager.create(Submission, { teamId: team.id, stageId: warmup.id,
+        status: SubmissionStatus.SUBMITTED, content: {}, submittedAt: new Date(), version: 6 }));
+      const job = await manager.save(EvaluationJob, manager.create(EvaluationJob, { teamId: team.id, stageId: warmup.id,
+        cohortId: cohort.id, status: Status.FAILED, attempts: 3, maxAttempts: 3, error: "GitHub API rate limit exceeded",
+        startedAt: new Date(submission.submittedAt!.getTime() + 60_000) }));
+      return { submission, job };
+    });
+    expect(submission.submittedAt!.getTime()).toBeGreaterThan(job.createdAt.getTime());
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 1, skipped: 0, failed: 0, skipReasons: {} });
+    const replacement = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, status: Status.PENDING });
+    expect(replacement.submissionContext).toEqual({ submissionId: submission.id, submissionVersion: 6 });
+    const original = await db.getRepository(EvaluationJob).findOneByOrFail({ id: job.id });
+    expect(original.status).toBe(Status.FAILED); expect(original.attempts).toBe(3);
+    expect(original.error).toBe("GitHub API rate limit exceeded");
+  });
+  it("uses explicit identity and version rather than timestamps for new jobs", async () => {
+    const current = await fixture(Status.FAILED), revised = await fixture(Status.FAILED), replaced = await fixture(Status.CANCELLED);
+    for (const record of [current, revised, replaced]) {
+      await db.getRepository(EvaluationJob).update(record.job.id, { submissionContext: { submissionId: record.submission.id, submissionVersion: record.submission.version } });
+    }
+    // Same version is valid even with an artificially large creation timestamp difference.
+    await db.getRepository(Submission).update(current.submission.id, { submittedAt: new Date("2026-12-18T10:30Z") });
+    // A backdated/unchanged timestamp must not let a different version pass.
+    await db.getRepository(Submission).increment({ id: revised.submission.id }, "version", 1);
+    await db.getRepository(EvaluationJob).update(replaced.job.id, { submissionContext: { submissionId: randomUUID(), submissionVersion: replaced.submission.version } });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 1, skipped: 2, failed: 0,
+      skipReasons: { "Submission has changed since this evaluation": 2 } });
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+  it("does not revive legacy work cancelled by a revision or submitted after it started", async () => {
+    const edited = await fixture(Status.CANCELLED), lateRevision = await fixture(Status.FAILED), waiting = await fixture(Status.CANCELLED);
+    await db.getRepository(EvaluationJob).update(edited.job.id, { error: "Warmup revised; the previous evaluation no longer applies" });
+    await db.getRepository(EvaluationJob).update(lateRevision.job.id, { startedAt: new Date("2026-12-16T10:00Z") });
+    // An operator-cancelled job that never started still belongs to the current submitted version.
+    await db.manager.update(EvaluationQueueControl, { id: "global" }, { isActive: false });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 1, skipped: 2, failed: 0,
+      skipReasons: { "Submission has changed since this evaluation": 2 } });
+    const replacement = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: waiting.team.id, status: Status.PENDING });
+    expect(replacement.submissionContext?.submissionId).toBe(waiting.submission.id);
+    expect(queue.add).not.toHaveBeenCalled();
+    expect((await db.manager.findOneByOrFail(EvaluationQueueControl, { id: "global" })).isActive).toBe(false);
+  });
+  it("cancels a version-mismatched queued job before running AI", async () => {
+    const { job, submission } = await fixture(Status.PENDING);
+    await db.getRepository(EvaluationJob).update(job.id, { submissionContext: { submissionId: submission.id, submissionVersion: submission.version - 1 } });
+    const ai = { isAvailable: () => true, evaluateSubmission: jest.fn() };
+    const processor = new EvaluationProcessor(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(Stage), ai as any, {} as any, {} as any, {} as any);
+    await processor.process({ id: job.id, data: { evaluationJobId: job.id, teamId: job.teamId, stageId: job.stageId, cohortId: job.cohortId }, attemptsMade: 0, opts: { attempts: 3 }, updateData: jest.fn() } as any);
+    const cancelled = await db.getRepository(EvaluationJob).findOneByOrFail({ id: job.id });
+    expect(cancelled.status).toBe(Status.CANCELLED);
+    expect(cancelled.error).toBe("Submission has changed since this evaluation");
+    expect(ai.evaluateSubmission).not.toHaveBeenCalled();
+    expect(await db.getRepository(Evaluation).countBy({ teamId: job.teamId })).toBe(0);
   });
   it("serializes simultaneous staff retries so only one replacement job is created", async () => {
     const { job, team } = await fixture(Status.FAILED);
@@ -105,8 +179,8 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     }
     await db.getRepository(Submission).increment({ id: stale.submission.id }, "version", 1);
     await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: cohort.id, stageId: proposal.id }, ["id"]);
-    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: proposal.id, statuses: [Status.FAILED] })).toEqual({ queued: 1, skipped: 0, failed: 0 });
-    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: proposal.id, statuses: [Status.CANCELLED] })).toEqual({ queued: 0, skipped: 1, failed: 0 });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: proposal.id, statuses: [Status.FAILED] })).toEqual({ queued: 1, skipped: 0, failed: 0, skipReasons: {} });
+    expect(await service.requeueJobs({ cohortId: cohort.id, stageId: proposal.id, statuses: [Status.CANCELLED] })).toEqual({ queued: 0, skipped: 1, failed: 0, skipReasons: { "Proposal is already approved or its submission, brief or rubric has changed": 1 } });
     const replacement = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: ready.team.id, status: Status.PENDING });
     expect(replacement.proposalContext?.submissionId).toBe(ready.submission.id);
   });

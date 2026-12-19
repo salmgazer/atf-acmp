@@ -123,7 +123,8 @@ export class EvaluationsService {
     const existing = await this.evaluationJobRepo.findOne({ where: { teamId, stageId, status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) } });
     if (existing) throw new BadRequestException("Evaluation already in progress for this team");
     const id = randomUUID();
-    const record = this.evaluationJobRepo.create({ id, bullJobId: id, teamId, stageId, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING });
+    const record = this.evaluationJobRepo.create({ id, bullJobId: id, teamId, stageId, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING,
+      submissionContext: { submissionId: submission.id, submissionVersion: submission.version } });
     await this.evaluationJobRepo.save(record);
     const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: "global" });
     return evaluationScopeIsActive(control, record) ? this.enqueue(record) : record;
@@ -154,7 +155,8 @@ export class EvaluationsService {
     if (pending) await manager.update(EvaluationJob, pending.id, { status: EvaluationJobStatus.CANCELLED, error: "A newer proposal replaced this review" });
     const id = randomUUID();
     return manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id,
-      stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING, proposalContext: context }));
+      stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING, proposalContext: context,
+      submissionContext: { submissionId: submission.id, submissionVersion: submission.version } }));
   }
 
   async getProposalReview(submissionId: string) {
@@ -249,8 +251,9 @@ export class EvaluationsService {
   async retryFailedJob(jobId: string): Promise<EvaluationJob> {
     const job = await this.evaluationJobRepo.findOne({ where: { id: jobId } });
     if (!job) throw new NotFoundException("Job not found");
-    const replacement = await this.createReplacementJob(job);
-    if (!replacement) throw new BadRequestException("This job is superseded, already evaluated, already queued, or its submission is no longer eligible");
+    let skipReason = "This job is no longer eligible";
+    const replacement = await this.createReplacementJob(job, reason => { skipReason = reason; });
+    if (!replacement) throw new BadRequestException(skipReason);
     await this.deliverReplacementJob(replacement);
     return replacement;
   }
@@ -268,9 +271,10 @@ export class EvaluationsService {
         AND (newer.created_at > job.created_at OR (newer.created_at = job.created_at AND newer.id > job.id)))`)
       .orderBy("job.id", "ASC").getMany();
     let queued = 0, skipped = 0, failed = 0;
+    const skipReasons: Record<string, number> = {};
     for (const candidate of candidates) {
       try {
-        const replacement = await this.createReplacementJob(candidate);
+        const replacement = await this.createReplacementJob(candidate, reason => { skipReasons[reason] = (skipReasons[reason] ?? 0) + 1; });
         if (!replacement) { skipped++; continue; }
         queued++;
         await this.deliverReplacementJob(replacement);
@@ -279,38 +283,58 @@ export class EvaluationsService {
         this.logger.warn(`Could not re-enqueue evaluation job ${candidate.id}: ${(error as Error).message}`);
       }
     }
-    return { queued, skipped, failed };
+    return { queued, skipped, failed, skipReasons };
   }
 
   /** Lock the team just as submission and worker paths do. Never erase failed attempts or revive obsolete work. */
-  private async createReplacementJob(candidate: Pick<EvaluationJob, "id" | "teamId" | "stageId" | "cohortId">) {
+  private async createReplacementJob(candidate: Pick<EvaluationJob, "id" | "teamId" | "stageId" | "cohortId">, onSkip?: (reason: string) => void) {
+    const skip = (reason: string) => { onSkip?.(reason); return null; };
     return this.evaluationJobRepo.manager.transaction(async manager => {
       await manager.query("SELECT id FROM teams WHERE id = $1 FOR UPDATE", [candidate.teamId]);
       const previous = await manager.findOneBy(EvaluationJob, { id: candidate.id });
-      if (!previous || ![EvaluationJobStatus.FAILED, EvaluationJobStatus.CANCELLED].includes(previous.status)) return null;
+      if (!previous || ![EvaluationJobStatus.FAILED, EvaluationJobStatus.CANCELLED].includes(previous.status)) return skip("Job is no longer failed or cancelled");
       const latest = await manager.findOne(EvaluationJob, { where: { teamId: previous.teamId, stageId: previous.stageId }, order: { createdAt: "DESC", id: "DESC" } });
-      if (latest?.id !== previous.id) return null;
+      if (latest?.id !== previous.id) return skip("A newer evaluation job already exists");
       const team = await manager.findOneBy(Team, { id: previous.teamId });
       const stage = await manager.findOneBy(Stage, { id: previous.stageId, cohortId: previous.cohortId });
       const submission = await manager.findOneBy(Submission, { teamId: previous.teamId, stageId: previous.stageId });
       if (!team || team.cohortId !== previous.cohortId || team.status === "disqualified" || !stage?.isActive || !stage.requiresAiEvaluation || !submission ||
-        !await manager.existsBy(Cohort, { id: previous.cohortId, status: In([CohortStatus.ACTIVE, CohortStatus.EVALUATION]) })) return null;
+        !await manager.existsBy(Cohort, { id: previous.cohortId, status: In([CohortStatus.ACTIVE, CohortStatus.EVALUATION]) })) return skip("Team, stage, cohort or submission is no longer eligible");
+      if (previous.submissionContext && (previous.submissionContext.submissionId !== submission.id || previous.submissionContext.submissionVersion !== submission.version)) {
+        return skip("Submission has changed since this evaluation");
+      }
       let proposalContext = undefined;
       if (stage.workflowKey === "proposal") {
         proposalContext = proposalEvaluationContext(stage, team, submission);
         if (!proposalContext || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status) ||
           !sameProposalEvaluation(proposalContext, previous.proposalContext) ||
-          !await manager.existsBy(Brief, { id: proposalContext.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED })) return null;
+          !await manager.existsBy(Brief, { id: proposalContext.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED })) return skip("Proposal is already approved or its submission, brief or rubric has changed");
       } else {
         const allowed = stage.workflowKey === "warmup" ? [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE] : stage.requiresManualApproval
           ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
-        if (!allowed.includes(submission.status) || (submission.submittedAt && submission.submittedAt > previous.createdAt)) return null;
+        if (!allowed.includes(submission.status)) return skip("Submission is not awaiting evaluation");
+        if (!previous.submissionContext) {
+          if (stage.workflowKey === "warmup") {
+            // Legacy warmup jobs were created in the submission transaction. PostgreSQL now()
+            // is its start time, so createdAt can PRECEDE submittedAt by milliseconds.
+            // Revisions cancel old jobs and final resubmission creates a newer job; retain both
+            // safeguards above and below. startedAt is recorded after the worker takes the team lock.
+            if (previous.error === "Warmup revised; the previous evaluation no longer applies" ||
+                previous.error === "A newer submission replaced this review" ||
+                (previous.startedAt && submission.submittedAt && submission.submittedAt > previous.startedAt)) {
+              return skip("Submission has changed since this evaluation");
+            }
+          } else if (submission.submittedAt && submission.submittedAt > previous.createdAt) {
+            return skip("Submission has changed since this evaluation");
+          }
+        }
         const result = await manager.findOneBy(Evaluation, { teamId: team.id, stageId: stage.id });
-        if (result?.aiEvaluatedAt && (!submission.submittedAt || result.aiEvaluatedAt >= submission.submittedAt)) return null;
+        if (result?.aiEvaluatedAt && (!submission.submittedAt || result.aiEvaluatedAt >= submission.submittedAt)) return skip("Current submission is already evaluated");
       }
       const id = randomUUID();
       return manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id,
-        cohortId: team.cohortId, status: EvaluationJobStatus.PENDING, attempts: 0, maxAttempts: DEFAULT_JOB_OPTIONS.attempts, proposalContext }));
+        cohortId: team.cohortId, status: EvaluationJobStatus.PENDING, attempts: 0, maxAttempts: DEFAULT_JOB_OPTIONS.attempts, proposalContext,
+        submissionContext: { submissionId: submission.id, submissionVersion: submission.version } }));
     });
   }
 

@@ -468,7 +468,8 @@ export class SubmissionsService {
     if (stage.workflowKey === "warmup") {
       const manager = this.submissionRepository.manager;
       const id = randomUUID();
-      await manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING }));
+      await manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING,
+        submissionContext: { submissionId: savedSubmission.id, submissionVersion: savedSubmission.version } }));
       if (this.evaluations) afterCommit(this, () => this.evaluations!.dispatchPendingJob(id));
     }
 

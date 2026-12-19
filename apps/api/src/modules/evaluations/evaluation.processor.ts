@@ -105,6 +105,10 @@ export class EvaluationProcessor extends WorkerHost {
 
       // Step 2: Fetch the submitted work
       const submission = await this.fetchSubmission(teamId, stageId);
+      if (state.submissionContext && (!submission || state.submissionContext.submissionId !== submission.id || state.submissionContext.submissionVersion !== submission.version)) {
+        await this.updateJobStatus(evaluationJobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission has changed since this evaluation" });
+        return;
+      }
       if (stage.workflowKey === "proposal") {
         await this.evaluateProposal(state, team, stage, submission, startTime);
         return;

@@ -304,11 +304,11 @@ export function useRequeueEvaluationJobs() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: { cohortId: string; stageId: string; statuses: Array<"failed" | "cancelled"> }) =>
-      api.post<{ queued: number; skipped: number; failed: number }>("/admin/evaluations/jobs/requeue", data),
+      api.post<{ queued: number; skipped: number; failed: number; skipReasons?: Record<string, number> }>("/admin/evaluations/jobs/requeue", data),
     onSuccess: result => {
       queryClient.invalidateQueries({ queryKey: evaluationKeys.all });
       const message = `${result.queued} re-enqueued · ${result.skipped} skipped · ${result.failed} could not be re-enqueued`;
-      if (result.failed) toast.warning(message); else toast.success(message);
+      if (result.failed || !result.queued) toast.warning(message); else toast.success(message);
     },
     onError: (error: Error) => toast.error(error.message || "Could not re-enqueue jobs"),
   });

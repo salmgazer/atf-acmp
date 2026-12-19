@@ -4,7 +4,7 @@ const cohortId = "599653e3-5625-4d6b-b700-018259e3bb11";
 const stageId = "904492e7-cdbf-4d4c-aebb-425edc4a2610";
 const jobId = "dab1945b-921f-4514-859d-40834ee5a85a";
 
-async function setup(page: Page, context: BrowserContext, role = "program_manager", status = "failed") {
+async function setup(page: Page, context: BrowserContext, role = "program_manager", status = "failed", requeueResult: { queued: number; skipped: number; failed: number; skipReasons?: Record<string, number> } = { queued: 32, skipped: 1, failed: 0 }) {
   const user = { id: "staff", email: "staff@example.test", role, firstName: "Test" };
   await context.addCookies([{ name: "auth_token", value: "present", url: "http://localhost:63781" }, { name: "auth_portal", value: "staff", url: "http://localhost:63781" }]);
   await page.addInitScript(({ user, cohortId }) => {
@@ -22,7 +22,7 @@ async function setup(page: Page, context: BrowserContext, role = "program_manage
     if (route.request().method() !== "GET") {
       writes.push({ path, data: route.request().postData() ? route.request().postDataJSON() : undefined });
       if (path.endsWith("/resume") || path.endsWith("/trigger")) activated = true;
-      data = path.endsWith("/requeue") ? { queued: 32, skipped: 1, failed: 0 } : path.endsWith("/trigger") ? { queued: 1, skipped: 0 } : { id: "new-job" };
+      data = path.endsWith("/requeue") ? requeueResult : path.endsWith("/trigger") ? { queued: 1, skipped: 0 } : { id: "new-job" };
     } else if (path.endsWith("/auth/me")) data = user;
     else if (path.endsWith("/cohorts")) data = { data: [{ id: cohortId, name: "Synthetic QA cohort", status: "active" }], total: 1 };
     else if (path.endsWith("/stages")) data = [{ id: stageId, cohortId, number: 4, name: "Team warmup", isActive: true, requiresAiEvaluation: true, workflowKey: "warmup", requirements: {} }];
@@ -101,5 +101,26 @@ test("starting a warmup evaluation explicitly activates only warmup", async ({ p
   await dialog.getByRole("button", { name: "Start AI evaluation", exact: true }).click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0]).toEqual({ path: "/api/admin/evaluations/trigger", data: { cohortId, stageId, activate: true } });
+  expect(state.errors).toEqual([]);
+});
+
+test("zero queued shows a warning and persistent skip reasons without activating the queue", async ({ page, context }) => {
+  const state = await setup(page, context, "program_manager", "failed", { queued: 0, skipped: 48, failed: 0,
+    skipReasons: { "Submission has changed since this evaluation": 30, "Current submission is already evaluated": 18 } });
+  await page.getByLabel("Stage", { exact: true }).click();
+  await page.getByRole("option", { name: "Stage 4: Team warmup", exact: true }).click();
+  await page.getByRole("button", { name: "Re-enqueue jobs", exact: true }).click();
+  await page.getByRole("dialog", { name: "Re-enqueue evaluation jobs" }).getByRole("button", { name: "Re-enqueue matching jobs", exact: true }).click();
+  await expect(page.locator('[data-sonner-toast][data-type="warning"]')).toContainText("0 re-enqueued · 48 skipped");
+  const results = page.getByRole("status", { name: "Re-enqueue results", exact: true });
+  await expect(results).toContainText("No jobs were re-enqueued");
+  await expect(results).toContainText("Submission has changed since this evaluation: 30");
+  await expect(results).toContainText("Current submission is already evaluated: 18");
+  expect(state.writes).toEqual([{ path: "/api/admin/evaluations/jobs/requeue", data: { cohortId, stageId, statuses: ["failed", "cancelled"] } }]);
+  await expect(page.getByRole("button", { name: "Activate Stage 4", exact: true })).toBeVisible();
+  // Scope-specific results must not be shown for a different selected stage.
+  await page.getByLabel("Stage", { exact: true }).click();
+  await page.getByRole("option", { name: "All Stages", exact: true }).click();
+  await expect(results).toHaveCount(0);
   expect(state.errors).toEqual([]);
 });

@@ -361,6 +361,15 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
               <p className="text-xs text-muted-foreground">{selectedStage ? "Re-enqueue failed or cancelled work for this cohort and stage." : "Select a stage to re-enqueue failed or cancelled jobs."}</p>
               <Button variant="outline" size="sm" disabled={!selectedStageId || requeueMutation.isPending} onClick={() => setShowRequeueDialog(true)}><RefreshCw aria-hidden className="size-4" /> Re-enqueue jobs</Button>
             </div>}
+            {canManage && requeueMutation.data && requeueMutation.variables?.cohortId === cohortId && requeueMutation.variables.stageId === selectedStageId && (
+              <div role="status" aria-label="Re-enqueue results" className="space-y-2 border-b bg-muted/30 px-4 py-3 text-sm sm:px-5">
+                <p className="font-medium">{requeueMutation.data.queued ? `${requeueMutation.data.queued} jobs re-enqueued` : "No jobs were re-enqueued"}</p>
+                <p className="text-muted-foreground">{requeueMutation.data.skipped} skipped · {requeueMutation.data.failed} could not be re-enqueued. The stage queue activation has not changed.</p>
+                {Object.entries(requeueMutation.data.skipReasons ?? {}).length > 0 && <ul className="list-inside list-disc text-muted-foreground">
+                  {Object.entries(requeueMutation.data.skipReasons ?? {}).map(([reason, count]) => <li key={reason}>{reason}: {count}</li>)}
+                </ul>}
+              </div>
+            )}
             {jobsQuery.isError ? (
               <div className="p-4"><PortalPageState title="Could not load evaluation jobs" retry={() => void jobsQuery.refetch()} /></div>
             ) : (
