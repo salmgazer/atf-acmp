@@ -145,7 +145,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     clocks = await resolveTeamStageTiming(db.manager, team);
     expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: true, startedAt: approvedAt.toISOString(), dueAt: new Date(approvedAt.getTime() + 7 * days).toISOString() });
   });
-  it('opens warmup when certificate evidence fails the personal proposal deadline and keeps build locked', async () => {
+  it('does not use the personal proposal deadline as the learning-certification deadline', async () => {
     await enable(); await assign();
     await resolveTeamStageTiming(db.manager, team);
     const submittedAt = new Date();
@@ -158,7 +158,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     });
     expect(clocks.get(stages[5].id)).toMatchObject({ unlocked: false, dueAt: null });
     const progress = await workflow.progress(team.id);
-    expect(progress.learningComplete).toBe(false);
+    expect(progress.learningComplete).toBe(true);
     expect(progress.steps[3].status).toBe('available');
   });
   it('sends reminders with the individual deadline and never the obsolete cohort deadline', async () => {
