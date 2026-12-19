@@ -75,6 +75,9 @@ describe("EvaluationsService", () => {
     delete (mockEvaluation as any).scoringRubric;
     mockEvaluation.stage = { evaluationCriteria: [{ id: "c1", name: "Criterion 1", maxScore: 10, weight: 100 }] };
     evaluationRepo = createMockRepository();
+    const defaultQb = createMockQueryBuilder();
+    defaultQb.getExists = jest.fn().mockResolvedValue(true);
+    evaluationRepo.createQueryBuilder.mockReturnValue(defaultQb);
     stageRepo = createMockRepository();
     stageRepo.findOne.mockResolvedValue({ id: "stage-1", cohortId: "cohort-1", isActive: true, requiresAiEvaluation: true, approvalMode: "auto", evaluationCriteria: [{ id: "c1", maxScore: 10, weight: 100 }] });
     evaluationJobRepo = createMockRepository();
@@ -360,12 +363,13 @@ describe("EvaluationsService", () => {
       expect(submissionRepo.find).toHaveBeenCalledWith(expect.objectContaining({ select: { id: true, status: true } }));
     });
 
-    it.each([true, false])("excludes proposals when filtering score publication=%s", async isPublished => {
+    it.each([true, false])("includes proposals when filtering score publication=%s", async isPublished => {
       const qb = createMockQueryBuilder();
       qb.getManyAndCount.mockResolvedValue([[], 0]);
       evaluationRepo.createQueryBuilder.mockReturnValue(qb);
       await service.getEvaluations({ isPublished });
-      expect(qb.andWhere).toHaveBeenCalledWith("stage.workflow_key IS DISTINCT FROM 'proposal'");
+      expect(qb.andWhere).not.toHaveBeenCalledWith("stage.workflow_key IS DISTINCT FROM 'proposal'");
+      expect(qb.andWhere).toHaveBeenCalledWith("evaluation.isPublished = :isPublished", { isPublished });
       expect(submissionRepo.find).not.toHaveBeenCalled();
     });
 
@@ -470,7 +474,7 @@ describe("EvaluationsService", () => {
 
   describe("getEvaluationForTeam", () => {
     it("should return evaluation for team and stage", async () => {
-      evaluationRepo.findOne.mockResolvedValue(mockEvaluation);
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, isPublished: true });
 
       const result = await service.getEvaluationForTeam("team-1", "stage-1");
 
@@ -692,7 +696,9 @@ describe("EvaluationsService", () => {
     it("publishes human overrides with AI fallback and retains untouched AI totals", async () => {
       const aiOnly = { ...mockEvaluation, id: "e1" };
       const reviewed = { ...mockEvaluation, id: "e2", humanScores: [{ criterionId: "c1", criterionName: "Criterion 1", score: 0, maxScore: 10 }] };
-      evaluationRepo.find.mockResolvedValue([aiOnly, reviewed]);
+      const qb = createMockQueryBuilder();
+      qb.getMany.mockResolvedValue([aiOnly, reviewed]);
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
       evaluationRepo.save.mockImplementation(async e => e);
       teamMemberRepo.find.mockResolvedValue([]);
       expect(await service.publishEvaluations(["e1", "e2"])).toBe(2);

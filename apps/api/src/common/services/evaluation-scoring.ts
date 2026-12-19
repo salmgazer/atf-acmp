@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { PROPOSAL_REVIEW_CRITERIA } from "@acmp/shared";
 import { DEFAULT_EVALUATION_CRITERIA, RubricCriterion, scoreAgainstRubric } from "./rubric-scoring";
 
 type Score = { criterionId: string; criterionName?: string; score: number; maxScore: number; comment?: string; explanation?: string };
@@ -29,6 +30,7 @@ export function evaluationRubric(e: ScoredEvaluation): RubricCriterion[] {
   const scores = e.aiScores?.length ? e.aiScores : e.humanScores || [];
   const configured = e.stage?.evaluationCriteria;
   const candidates = [
+    ...(e.stage?.workflowKey === "proposal" ? [PROPOSAL_REVIEW_CRITERIA.map(c => ({ ...c, maxScore: 5, weight: 100 / PROPOSAL_REVIEW_CRITERIA.length }))] : []),
     ...(e.stage?.workflowKey === "warmup" ? warmupRubrics : []),
     ...(configured?.length ? [configured] : []), DEFAULT_EVALUATION_CRITERIA,
   ];

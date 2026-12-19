@@ -80,6 +80,8 @@ import {
   useCancelJob,
   useQueueStatus,
   usePublishEvaluations,
+  usePublicationReadiness,
+  usePublishStageEvaluations,
   type Evaluation,
   type EvaluationJob,
   type EvaluationJobStatus,
@@ -124,6 +126,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
   const [pageSize, setPageSize] = useState<PageSize>(25);
   const [showTriggerDialog, setShowTriggerDialog] = useState(false);
   const [showRequeueDialog, setShowRequeueDialog] = useState(false);
+  const [showPublishStageDialog, setShowPublishStageDialog] = useState(false);
   const [requeueStatus, setRequeueStatus] = useState("both");
   const [selectedEvaluations, setSelectedEvaluations] = useState<string[]>([]);
   const selectedStage = stages?.find(stage => stage.id === selectedStageId);
@@ -133,7 +136,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
     cohortId,
     stageId: selectedStageId || undefined,
     search: debouncedSearch || undefined,
-    isPublished: proposalSelected || publication === "all" ? undefined : publication === "published",
+    isPublished: publication === "all" ? undefined : publication === "published",
     page: evaluationPage, limit: pageSize,
   });
   const jobsQuery = useEvaluationJobs({
@@ -150,6 +153,8 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
   const requeueMutation = useRequeueEvaluationJobs();
   const cancelJobMutation = useCancelJob();
   const publishMutation = usePublishEvaluations();
+  const publicationReadiness = usePublicationReadiness(cohortId, selectedStageId);
+  const publishStageMutation = usePublishStageEvaluations();
 
   const evaluations = evaluationsQuery.data?.data || [];
   const jobs = jobsQuery.data?.data || [];
@@ -300,11 +305,11 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                 <Select value={jobStatus} onValueChange={value => { setJobStatus(value as EvaluationJobStatus | "all"); setJobsPage(1); }}>
                   <SelectTrigger id="evaluation-job-status" className="h-9 bg-background"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">All job statuses</SelectItem>{Object.entries(jobStatusConfig).map(([value, config]) => <SelectItem key={value} value={value}>{config.label}</SelectItem>)}</SelectContent>
-                </Select></> : !proposalSelected ? <><Label htmlFor="evaluation-publication" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Publication</Label>
+                </Select></> : <><Label htmlFor="evaluation-publication" className="mb-1.5 block text-xs font-semibold text-muted-foreground">Publication</Label>
                 <Select value={publication} onValueChange={value => { setPublication(value); setEvaluationPage(1); setSelectedEvaluations([]); }}>
                   <SelectTrigger id="evaluation-publication" className="h-9 bg-background"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">All results</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="unpublished">Unpublished</SelectItem></SelectContent>
-                </Select><p className="mt-1 text-xs text-muted-foreground">Warmup and build results only.</p></> : <p className="text-sm text-muted-foreground">Proposals use approval decisions.</p>}
+                </Select></>}
             </div>
           </div>
 
@@ -327,7 +332,11 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
           <TabsContent value="evaluations" className="mt-0 border-t focus-visible:ring-inset">
             {(proposalSelected || evaluations.some(isProposalEvaluation)) && <div role="note" className="space-y-1 border-b bg-muted/30 px-4 py-3 text-sm sm:px-5">
               <p className="font-semibold">Proposal decisions</p>
-              <p className="text-muted-foreground">Proposals have no separate Publish step. Their approval or request-for-changes decision shares the outcome with the team. <Link className="font-medium text-primary underline underline-offset-4" href="/staff/submissions/review">Open submissions review</Link></p>
+              <p className="text-muted-foreground">Publish completed proposal assessments with AI scores alone, or add staff overrides. Publishing shares scores; approval decisions remain separate. <Link className="font-medium text-primary underline underline-offset-4" href="/staff/submissions/review">Open submissions review</Link></p>
+            </div>}
+            {canManage && <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 px-4 py-3 sm:px-5">
+              <div><p className="text-sm font-semibold">Publish a stage</p><p className="text-xs text-muted-foreground">{selectedStageId ? `${publicationReadiness.data?.ready ?? "…"} assessments ready across all pages. Search and table filters do not limit this action.` : "Select a stage to publish all its ready assessments."}</p></div>
+              <Button variant="outline" size="sm" disabled={!selectedStageId || publicationReadiness.isError || !publicationReadiness.data?.ready || publishStageMutation.isPending} onClick={() => setShowPublishStageDialog(true)}><Send aria-hidden className="size-4" /> Publish all ready</Button>
             </div>}
             {canManage && selectedEvaluations.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-primary/5 px-4 py-2 sm:px-5">
@@ -361,6 +370,15 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
               <p className="text-xs text-muted-foreground">{selectedStage ? "Re-enqueue failed or cancelled work for this cohort and stage." : "Select a stage to re-enqueue failed or cancelled jobs."}</p>
               <Button variant="outline" size="sm" disabled={!selectedStageId || requeueMutation.isPending} onClick={() => setShowRequeueDialog(true)}><RefreshCw aria-hidden className="size-4" /> Re-enqueue jobs</Button>
             </div>}
+            {canManage && requeueMutation.data && requeueMutation.variables?.cohortId === cohortId && requeueMutation.variables.stageId === selectedStageId && (
+              <div role="status" aria-label="Re-enqueue results" className="space-y-2 border-b bg-muted/30 px-4 py-3 text-sm sm:px-5">
+                <p className="font-medium">{requeueMutation.data.queued ? `${requeueMutation.data.queued} jobs re-enqueued` : "No jobs were re-enqueued"}</p>
+                <p className="text-muted-foreground">{requeueMutation.data.skipped} skipped · {requeueMutation.data.failed} could not be re-enqueued. The stage queue activation has not changed.</p>
+                {Object.entries(requeueMutation.data.skipReasons ?? {}).length > 0 && <ul className="list-inside list-disc text-muted-foreground">
+                  {Object.entries(requeueMutation.data.skipReasons ?? {}).map(([reason, count]) => <li key={reason}>{reason}: {count}</li>)}
+                </ul>}
+              </div>
+            )}
             {jobsQuery.isError ? (
               <div className="p-4"><PortalPageState title="Could not load evaluation jobs" retry={() => void jobsQuery.refetch()} /></div>
             ) : (
@@ -379,6 +397,16 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
           </TabsContent>
         </div>
       </Tabs>
+
+      <StaffOnly permission="manage"><Dialog open={showPublishStageDialog} onOpenChange={open => { if (!publishStageMutation.isPending) setShowPublishStageDialog(open); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Publish all ready evaluations</DialogTitle><DialogDescription>Stage {selectedStage?.number}: {selectedStage?.name}. This publishes every current, completed assessment for this cohort and stage, across all pages.</DialogDescription></DialogHeader>
+          <p className="text-sm text-muted-foreground">No human score is required. Staff overrides take precedence where provided. Drafts, outdated results, unfinished jobs and already published assessments are skipped. Staff can update scores after publication.</p>
+          <DialogFooter><Button variant="outline" disabled={publishStageMutation.isPending} onClick={() => setShowPublishStageDialog(false)}>Cancel</Button><Button disabled={publishStageMutation.isPending || !selectedStageId} onClick={async () => {
+            try { await publishStageMutation.mutateAsync({ cohortId, stageId: selectedStageId }); setShowPublishStageDialog(false); setSelectedEvaluations([]); } catch { /* Mutation reports errors. */ }
+          }}>{publishStageMutation.isPending && <Loader2 aria-hidden className="size-4 animate-spin" />} Publish entire stage</Button></DialogFooter>
+        </DialogContent>
+      </Dialog></StaffOnly>
 
       <StaffOnly permission="manage"><Dialog open={showRequeueDialog} onOpenChange={open => { if (!requeueMutation.isPending) setShowRequeueDialog(open); }}>
         <DialogContent>
@@ -498,7 +526,7 @@ function EvaluationsTable({
     }
   };
 
-  const publishable = evaluations.filter(evaluation => !isProposalEvaluation(evaluation));
+  const publishable = evaluations.filter(evaluation => !evaluation.isPublished && evaluation.aiEvaluatedAt && evaluation.aiOverallScore != null);
   const allSelected = publishable.length > 0 && publishable.every(evaluation => selectedIds.includes(evaluation.id));
   const toggleAll = () => {
     if (allSelected) {
@@ -544,11 +572,12 @@ function EvaluationsTable({
 
           return <TableRow key={evaluation.id} data-state={isSelected ? "selected" : undefined}>
             <StaffOnly permission="manage"><TableCell>
-              {isProposal ? <span className="text-muted-foreground" title="Proposals use approval decisions, not publication">—</span> : <Checkbox
+              <Checkbox
                 aria-label={`Select evaluation for ${teamName}`}
                 checked={isSelected}
+                disabled={!publishable.some(item => item.id === evaluation.id)}
                 onCheckedChange={() => toggleSelection(evaluation.id)}
-              />}
+              />
             </TableCell></StaffOnly>
             <TableCell className="min-w-40 font-semibold [overflow-wrap:anywhere]">
               {teamName}
@@ -572,17 +601,17 @@ function EvaluationsTable({
               )}
             </TableCell>
             <TableCell>
-              {isProposal ? <span className="text-muted-foreground">—</span> : evaluation.humanOverallScore != null ? (
+              {evaluation.humanOverallScore != null ? (
                 <Badge variant="outline" className="border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300">
                   <User className="mr-1 h-3 w-3" />
                   {Math.round(evaluation.humanOverallScore)}%
                 </Badge>
               ) : (
-                <Badge variant="secondary">Pending</Badge>
+                <Badge variant="outline">AI retained</Badge>
               )}
             </TableCell>
             <TableCell>
-              {!legacyWarmup && !isProposal && evaluation.finalScore != null ? (
+              {!legacyWarmup && evaluation.finalScore != null ? (
                 <span className="font-bold tabular-nums">{Math.round(evaluation.finalScore)}%</span>
               ) : (
                 "-"
@@ -598,9 +627,8 @@ function EvaluationsTable({
               )}
             </TableCell>
             <TableCell>
-              {isProposal ? (
-                <ProposalDecisionBadge evaluation={evaluation} />
-              ) : evaluation.isPublished ? (
+              {isProposal && <div className="mb-1"><ProposalDecisionBadge evaluation={evaluation} /></div>}
+              {evaluation.isPublished ? (
                 <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Published</Badge>
               ) : (
                 <Badge variant="secondary">Draft</Badge>
@@ -623,7 +651,7 @@ function EvaluationsTable({
                   {isProposal && evaluation.proposalContext?.submissionId && <DropdownMenuItem asChild>
                     <Link href={`/staff/submissions/proposals/${evaluation.proposalContext.submissionId}`}><ClipboardList className="mr-2 h-4 w-4" />Review proposal</Link>
                   </DropdownMenuItem>}
-                  {!isProposal && <StaffOnly permission="review"><DropdownMenuItem asChild>
+                  {<StaffOnly permission="review"><DropdownMenuItem asChild>
                     <Link href={`/staff/evaluations/${evaluation.id}/score`}>
                       <Edit className="mr-2 h-4 w-4" />
                       Human Score

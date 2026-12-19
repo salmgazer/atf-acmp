@@ -20,7 +20,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { Evaluation } from "@/lib/api/hooks/use-evaluations";
+import { Evaluation, usePublishEvaluations } from "@/lib/api/hooks/use-evaluations";
+import { StaffOnly } from "@/components/auth/staff-only";
 import { isProposalEvaluation, ProposalDecisionBadge } from "./proposal-decision";
 
 interface EvaluationDetailProps {
@@ -28,6 +29,7 @@ interface EvaluationDetailProps {
 }
 
 export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
+  const publish = usePublishEvaluations();
   const isWarmup = evaluation.stage?.workflowKey === "warmup";
   const isProposal = isProposalEvaluation(evaluation);
   const proposalId = evaluation.proposalContext?.submissionId || evaluation.submission?.id;
@@ -53,7 +55,8 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
         <CardContent className="flex flex-wrap items-center gap-3">
           <span className="text-sm font-medium">Proposal decision</span>
           <ProposalDecisionBadge evaluation={evaluation} />
-          <p className="w-full text-sm text-muted-foreground">Proposals have no separate Publish step. Scores inform the approval decision; the outcome is shared through approval or a request for changes. Open the proposal submission to review its decision.</p>
+          <Badge variant="outline">{adequateCriteria}/{PROPOSAL_REVIEW_CRITERIA.length} AI criteria meet the pass mark</Badge>
+          <p className="w-full text-sm text-muted-foreground">Publish this assessment with AI scores alone or staff overrides. Publishing shares scores with the team and does not change the approval decision. Use the proposal submission to review that decision.</p>
         </CardContent>
       </Card>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
@@ -62,7 +65,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
         <EvaluationActivityButton jobId={evaluation.latestJobId} />
       </div>
       {/* Score Summary */}
-      <div className={`grid gap-4 ${isProposal ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
+      <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardContent className="pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -86,7 +89,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
           </CardContent>
         </Card>
 
-        {!isProposal && <Card>
+        <Card>
           <CardContent className="pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -105,17 +108,9 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               </p>
             )}
           </CardContent>
-        </Card>}
+        </Card>
 
-        {isProposal ? <Card>
-          <CardContent className="pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">Criteria meeting approval threshold</span>
-              <span className="text-3xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{adequateCriteria}/{PROPOSAL_REVIEW_CRITERIA.length}</span>
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">Based on the AI assessment. The proposal decision is shown above.</p>
-          </CardContent>
-        </Card> : <Card>
+        <Card>
           <CardContent className="pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -134,11 +129,11 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               Human scores take precedence per criterion. Remaining criteria use AI.
             </p>
           </CardContent>
-        </Card>}
+        </Card>
       </div>
 
       {/* Publication Status */}
-      {!isProposal && <Card>
+      <Card>
         <CardContent className="pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium">Publication Status</span>
@@ -153,6 +148,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                 Not Published
               </Badge>
             )}
+            <StaffOnly permission="manage">{!evaluation.isPublished && <Button size="sm" disabled={!evaluation.aiEvaluatedAt || publish.isPending} onClick={() => publish.mutate([evaluation.id])}>Publish evaluation</Button>}</StaffOnly>
           </div>
           {evaluation.publishedAt && (
             <p className="text-sm text-muted-foreground mt-2">
@@ -160,7 +156,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
             </p>
           )}
         </CardContent>
-      </Card>}
+      </Card>
 
       {!!evaluation.evidenceLimitations?.length && <Card>
         <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Info aria-hidden className="size-4 text-amber-600" /> Evidence limitations</CardTitle></CardHeader>
@@ -202,7 +198,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
         </Card>
       )}
 
-      {!isProposal && !!evaluation.effectiveScores?.length && <Card>
+      {!!evaluation.effectiveScores?.length && <Card>
         <CardHeader><CardTitle>{evaluation.isPublished ? "Published scores" : "Scores to publish"}</CardTitle></CardHeader>
         <CardContent className="space-y-4">{evaluation.effectiveScores.map(score => <div key={score.criterionId} className="space-y-2">
           <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{score.criterionName}</span>

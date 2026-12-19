@@ -128,6 +128,10 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(revised).toMatchObject({ id: original.id, status: SubmissionStatus.SUBMITTED, version: original.version + 1, feedback: null, githubUrl: revisedPayload().content.repositoryUrl });
     const jobs = await db.getRepository(EvaluationJob).find({ where: { teamId: team.id }, order: { createdAt: "ASC" } });
     expect(jobs.map(job => job.status)).toEqual(["cancelled", "pending"]);
+    expect(jobs.map(job => job.submissionContext)).toEqual([
+      { submissionId: original.id, submissionVersion: original.version },
+      { submissionId: revised.id, submissionVersion: revised.version },
+    ]);
     expect(await db.getRepository(SubmissionHistory).countBy({ submissionId: original.id })).toBe(1);
   });
   it("requires an open window and confirmed lead permissions, then accepts revised links after a real extension approval", async () => {
