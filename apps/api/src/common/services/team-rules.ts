@@ -24,8 +24,8 @@ export async function teamRuleContext(manager: EntityManager, teamId: string) {
   if (team.cohort.stageTimingMode === "rolling") {
     stageTimings = await resolveTeamStageTiming(manager, team);
     const stages = await manager.find(Stage, { where: { cohortId: team.cohortId } });
-    const proposal = stages.find(stage => stage.workflowKey === "proposal");
-    team.cohort.teamRuleDeadlines = { joining: null, certification: proposal ? stageTimings.get(proposal.id)?.dueAt || null : null };
+    const build = stages.find(stage => stage.workflowKey === "build");
+    team.cohort.teamRuleDeadlines = { joining: null, certification: build ? stageTimings.get(build.id)?.dueAt || null : null };
   }
   if (team.cohort.stageTimingMode !== "rolling" && team.cohort.learningCertificationStageId) {
     const stage = await manager.findOneBy(Stage, { id: team.cohort.learningCertificationStageId });

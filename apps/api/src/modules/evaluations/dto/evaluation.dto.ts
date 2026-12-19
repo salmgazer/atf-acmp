@@ -142,6 +142,11 @@ export class EvaluationQueryDto {
 
 export class JobQueryDto {
   @IsOptional()
+  @IsBoolean()
+  @StrictBoolean()
+  latestOnly?: boolean;
+
+  @IsOptional()
   @IsString()
   @MaxLength(200)
   search?: string;

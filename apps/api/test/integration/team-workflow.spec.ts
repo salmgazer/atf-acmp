@@ -229,6 +229,26 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await evaluations.getProposalReview(proposal.id)).job?.status).toBe("pending");
   });
 
+  it("approves an AI-passing proposal before certification and keeps the final build blocked", async () => {
+    await approveBrief();
+    await db.getRepository(Participant).update(members[1].id, { learningCertificateIssued: false });
+    const { submit, run, result } = proposalEvaluator();
+    await submit.updateStage(stages[2].id, { requiresAiEvaluation: true, requirements: { proposalAiAutoApproval: true } });
+    for (const criterion of result.scores) criterion.score = 3;
+    result.overallScore = 60;
+    const proposal = await submit.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() });
+    await run(await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id }));
+    expect(await submit.getSubmission(proposal.id)).toMatchObject({ status: "approved", rejectionReason: null });
+    const progress = await workflow.progress(team.id);
+    expect(progress.learningComplete).toBe(false);
+    expect(progress.steps[2]).toMatchObject({ completed: true, status: "completed" });
+    expect(progress.steps[5]).toMatchObject({ completed: false, status: "locked" });
+    expect(progress.buildActivation.ready).toBe(false);
+    await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: true });
+    await expect(submit.saveDraft(members[0].id, { stageId: stages[4].id, content: {} })).rejects.toThrow("certificate");
+    expect(triggers.onSubmissionApproved).toHaveBeenCalledTimes(1);
+  });
+
   it("queues AI before manual approval, records evidence gaps, and still requires an explicit staff decision", async () => {
     await approveBrief();
     const { evaluations, submit, run, queue, ai, github } = proposalEvaluator();
@@ -395,12 +415,13 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const proposal = await submissions.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() });
     expect(proposal).toMatchObject({ status: "pending_approval", content: { briefId: expect.any(String) } });
     expect((await workflow.progress(team.id)).steps[2].completed).toBe(false);
-    await expect(submissions.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("certificate");
-    await db.getRepository(Participant).update(members[1].id, { learningCertificateIssued: true });
     await expect(submissions.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("six proposal criteria");
     await submissions.evaluateSubmission(proposal.id, randomUUID(), { criterionScores: scores });
     await submissions.approveSubmission(proposal.id, randomUUID(), { approvalNotes: "Approved for building" });
     expect((await workflow.progress(team.id)).steps.map(step => step.completed)).toEqual([true, true, true, true, true, false]);
+    expect((await workflow.progress(team.id)).steps[5].status).toBe("locked");
+    await expect(submissions.saveDraft(members[0].id, { stageId: stages[4].id, content: {} })).rejects.toThrow("certificate");
+    await db.getRepository(Participant).update(members[1].id, { learningCertificateIssued: true });
     const files = [{ name: "Slides.pptx", url: `https://storage.example.test/submissions/${team.id}/documents/slides.pptx`, type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", size: 1000 }];
     await expect(submissions.submit(members[0].id, { stageId: stages[4].id, fileUrls: [], videoUrl: "https://storage.example.test/video.mp4", content: { acceptApacheLicense: true } })).rejects.toThrow("PowerPoint");
     const final = await submissions.submit(members[0].id, { stageId: stages[4].id, fileUrls: files, videoUrl: "https://storage.example.test/video.mp4", content: { acceptApacheLicense: true } });

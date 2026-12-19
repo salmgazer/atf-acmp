@@ -39,7 +39,7 @@ export function QueueStatus({ cohortId, stageId, stageNumber }: { cohortId: stri
             </span>
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">{status.activeScope ? `${status.paused ? "Last active" : "Running"}: Stage ${status.activeScope.stageNumber} · ${status.activeScope.stageName}${status.activeScope.cohortId !== cohortId ? " (another cohort)" : ""}` : "No stage activated. Select a stage to start processing."}</p>
-          <p className="mt-1 text-[0.6875rem] text-muted-foreground">Counts include all queue history. Other stages wait for manual activation.</p>
+          <p className="mt-1 text-[0.6875rem] text-muted-foreground">Across all stages: failed counts unresolved latest jobs; completed includes queue history. Other stages wait for manual activation.</p>
         </div>
         <div className="flex items-center gap-1.5">
           <Button type="button" variant="ghost" size="icon" aria-label="Refresh queue status" disabled={isFetching} onClick={() => void refetch()} className="size-8">

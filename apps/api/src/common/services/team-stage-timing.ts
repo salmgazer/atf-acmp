@@ -44,7 +44,6 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const learningComplete = members.length > 0 && members.every(member => member.learningFinishedAllLessons && member.learningCertificateIssued && member.learningCertificateId?.trim());
     const proposal = submission("proposal"), warmup = submission("warmup"), final = submission("build");
     const problemChosen = !!current.registeredAt && !!current.briefId && current.brief?.status === "approved";
-    const proposalStage = byKey("proposal")!;
     const submittedAt = proposalSubmittedAt(proposal, current);
     const approvedAt = proposalApprovedAt(proposal, current);
     const warmupPassedAt = warmupIsPassed(warmup, byKey("warmup"), current) ? warmup!.evaluatedAt! : null;
@@ -60,11 +59,10 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const evaluateAt = warmupReadyAt && warmupPassedAt ? later(warmupReadyAt, warmupPassedAt) : null;
     const schedule = (learningEligible: boolean) => {
       const learningAndProposalReadyAt = warmupReadyAt && learningEligible ? later(warmupReadyAt, learningReadyAt) : null;
-      const proposalCompletedAt = learningAndProposalReadyAt && approvedAt && later(learningAndProposalReadyAt, approvedAt);
       const times: Record<string, Date | null | undefined> = {
         team: current.createdAt,
         problem: problemChosen ? later(current.problemChosenAt, current.registeredAt, current.createdAt) : null,
-        proposal: proposalCompletedAt,
+        proposal: approvedAt,
         warmup: warmupReadyAt && warmupPassedAt,
         evaluation: evaluateAt,
         build: final?.submittedAt && final.content.briefId === current.briefId && !["draft", "rejected"].includes(final.status) ? final.submittedAt : null,
@@ -83,7 +81,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
       return { prerequisites, records: rollingSchedule(stages, events, old, baseline, current.briefId || null, prerequisites) };
     };
     let { records, prerequisites } = schedule(learningComplete);
-    const certification = records.find(record => record.stageId === proposalStage.id)?.dueAt?.toISOString() || null;
+    const certification = records.find(record => record.stageId === byKey("build")!.id)?.dueAt?.toISOString() || null;
     const learningIssues = evaluateTeamRules({ ...current.cohort, teamRuleDeadlines: { joining: null, certification } }, members,
       { registeredAt: current.registeredAt, challengeStartedAt: current.challengeStartedAt }).challengeIssues;
     if (learningComplete && learningIssues.some(isLearningCertificationIssue)) {

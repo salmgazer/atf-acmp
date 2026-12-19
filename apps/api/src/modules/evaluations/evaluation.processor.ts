@@ -23,7 +23,7 @@ import { Submission } from "@/database/entities/stage.entity";
 import { Team, TeamMember, TeamMemberStatus } from "@/database/entities/team.entity";
 import { Stage } from "@/database/entities/stage.entity";
 import { Brief, BriefStatus } from "@/database/entities/brief.entity";
-import { PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, type ProposalEvaluationContext } from "@acmp/shared";
+import { isLearningCertificationIssue, PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, type ProposalEvaluationContext } from "@acmp/shared";
 import { PROPOSAL_EVALUATION_RUBRIC, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
 import { WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
 import { GeminiService, SubmissionData, CodeAnalysisData, GeminiEvaluationResult } from "./gemini.service";
@@ -282,12 +282,14 @@ export class EvaluationProcessor extends WorkerHost {
     const scores = Object.fromEntries(result.scores.map(item => [item.criterionId, item]));
     const gaps = PROPOSAL_REVIEW_CRITERIA.filter(item => scores[item.id].score < 3);
     const { report } = await teamRuleContext(manager, team.id);
-    const approved = !gaps.length && report.canStartChallenge;
+    // Learning eligibility belongs to the final Build gate, not proposal quality.
+    const eligibilityIssues = report.challengeIssues.filter(issue => !isLearningCertificationIssue(issue));
+    const approved = !gaps.length && !eligibilityIssues.length;
     const now = new Date();
     const before = { status: submission.status };
     const changes = [
       ...gaps.map(item => `${item.name} (${scores[item.id].score}/5): ${scores[item.id].explanation}`),
-      ...report.challengeIssues.map(issue => issue.message),
+      ...eligibilityIssues.map(issue => issue.message),
       ...evidenceLimitations,
     ];
     const rejectionReason = approved ? undefined : changes.join("\n").slice(0, 5000);
