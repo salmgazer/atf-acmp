@@ -414,15 +414,38 @@ export function usePublishEvaluations() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (evaluationIds: string[]) => {
-      return api.post("/admin/evaluations/publish", { evaluationIds });
+      return api.post<{ published: number }>("/admin/evaluations/publish", { evaluationIds });
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: evaluationKeys.lists() });
-      toast.success("Evaluations published");
+    onSuccess: result => {
+      queryClient.invalidateQueries({ queryKey: evaluationKeys.all });
+      if (result.published) toast.success(`${result.published} evaluations published`);
+      else toast.warning("No new evaluations were ready to publish");
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to publish evaluations");
     },
+  });
+}
+
+export function usePublicationReadiness(cohortId: string, stageId: string) {
+  return useQuery({
+    queryKey: [...evaluationKeys.all, "publication-readiness", cohortId, stageId],
+    queryFn: () => api.get<{ ready: number }>(`/admin/evaluations/publication/readiness?cohortId=${cohortId}&stageId=${stageId}`),
+    enabled: !!cohortId && !!stageId,
+    refetchInterval: 15000,
+  });
+}
+
+export function usePublishStageEvaluations() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (scope: { cohortId: string; stageId: string }) => api.post<{ published: number }>("/admin/evaluations/publish/stage", scope),
+    onSuccess: result => {
+      queryClient.invalidateQueries({ queryKey: evaluationKeys.all });
+      if (result.published) toast.success(`${result.published} evaluations published`);
+      else toast.warning("No new evaluations were ready to publish");
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not publish this stage"),
   });
 }
 

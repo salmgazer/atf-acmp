@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
+import { PublishedEvaluation } from "./published-evaluation";
 
 export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" | "proposal" | "build"; stageId?: string }) {
   const view = useAuthStore(state => state.user?.impersonation);
@@ -91,6 +92,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
     </div>
     {forNewBrief && <p className="rounded-lg border p-4 text-sm">Your assigned brief has changed. Review and revise these materials for the new brief; previous versions will be preserved.</p>}
     {current?.status && <p className="rounded-lg bg-muted p-3 text-sm">Status: {current.status.replace(/_/g, " ")}</p>}
+    {kind !== "brief" && <PublishedEvaluation stageId={stageId} />}
     {kind === "brief" && own.data?.reviewFeedback && <p className="rounded-lg border p-4">ATF feedback: {own.data.reviewFeedback}</p>}
     {reviewDecision?.status === "approved" && reviewDecision.approvalNotes && <p className="rounded-lg border p-4">{reviewDecision.approvalNotes}</p>}
     {reviewDecision?.status === "rejected" && reviewDecision.rejectionReason && <div className="space-y-2 rounded-lg border p-4">

@@ -6,7 +6,7 @@ export class EvaluationJobSubmissionContext1797616800000 implements MigrationInt
     await q.query("ALTER TABLE evaluation_jobs ADD COLUMN submission_context jsonb");
   }
 
-  async down(q: QueryRunner): Promise<void> {
-    await q.query("ALTER TABLE evaluation_jobs DROP COLUMN submission_context");
+  async down(): Promise<void> {
+    throw new Error("Evaluation submission versions must be preserved");
   }
 }

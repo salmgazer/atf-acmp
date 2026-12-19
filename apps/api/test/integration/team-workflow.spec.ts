@@ -252,7 +252,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await workflow.progress(team.id)).proposal).toMatchObject({ status: "pending_approval", aiReviewStatus: "completed" });
     expect((await evaluations.getEvaluations({ cohortId: cohort.id })).total).toBe(1);
     expect((await evaluations.getStageStats(cohort.id, stages[2].id)).evaluated).toBe(1);
-    await expect(evaluations.publishEvaluations([review.evaluation!.id])).rejects.toThrow("proposal review decision");
+    await expect(evaluations.publishEvaluations([review.evaluation!.id])).resolves.toBe(1);
     await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: false });
     expect((await submit.getSubmission(proposal.id)).status).toBe("pending_approval");
     await expect(submit.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("six proposal criteria");

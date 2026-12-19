@@ -28,7 +28,7 @@ import {
   EvaluationJobStatus,
 } from "@/database/entities/evaluation.entity";
 import { Submission, SubmissionStatus } from "@/database/entities/stage.entity";
-import { Team, TeamMember } from "@/database/entities/team.entity";
+import { Team, TeamMember, TeamMemberStatus } from "@/database/entities/team.entity";
 import {
   TriggerEvaluationDto,
   TriggerSingleEvaluationDto,
@@ -396,8 +396,6 @@ export class EvaluationsService {
     }
 
     if (isPublished !== undefined) {
-      // Proposal outcomes are released by an approval decision, never publication.
-      qb.andWhere("stage.workflow_key IS DISTINCT FROM 'proposal'");
       qb.andWhere("evaluation.isPublished = :isPublished", { isPublished });
     }
 
@@ -470,7 +468,8 @@ export class EvaluationsService {
       where: { teamId, stageId },
       relations: ["stage"],
     });
-    if (!evaluation || evaluation.stage?.workflowKey === "proposal") return null;
+    if (!evaluation || !evaluation.isPublished) return null;
+    if (evaluation.stage?.workflowKey === "proposal" && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id: evaluation.id }).getExists()) return null;
     return Object.assign(evaluation, evaluationScoreView(evaluation));
   }
 
@@ -652,6 +651,7 @@ export class EvaluationsService {
     dto: SubmitHumanScoreDto,
     evaluatorId: string,
   ): Promise<Evaluation> {
+    await this.lockEvaluationTeams([evaluationId]);
     await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE id=$1 FOR UPDATE", [evaluationId]);
     const evaluation = await this.evaluationRepo.findOne({
       where: { id: evaluationId },
@@ -663,7 +663,11 @@ export class EvaluationsService {
     }
 
     if (!evaluation.stage) throw new BadRequestException("Evaluation stage is missing");
-    if (evaluation.stage.workflowKey === "proposal") throw new BadRequestException("Record the decision in the proposal review screen");
+    if (!await this.currentEvaluations().andWhere("evaluation.id = :id", { id: evaluationId })
+      .andWhere(`NOT EXISTS (SELECT 1 FROM evaluation_jobs j WHERE j.team_id = evaluation.team_id AND j.stage_id = evaluation.stage_id
+        AND j.deleted_at IS NULL AND j.status IN ('pending', 'processing'))`).getExists()) {
+      throw new BadRequestException("Only a completed evaluation for the current submission can be edited");
+    }
     evaluation.scoringRubric = evaluationRubric(evaluation);
     // Merge only after validating the submitted subset, including a deliberate zero.
     const effectiveScores = resolvedEvaluationScores({ ...evaluation, humanScores: dto.scores });
@@ -685,22 +689,80 @@ export class EvaluationsService {
 
   @Transactional("publish-evaluations")
   async publishEvaluations(evaluationIds: string[]): Promise<number> {
-    await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [evaluationIds]);
-    const selected = await this.evaluationRepo.find({ where: { id: In(evaluationIds) }, relations: ["stage"] });
-    if (selected?.some(evaluation => evaluation.stage?.workflowKey === "proposal")) {
-      throw new BadRequestException("Share proposal feedback through the proposal review decision");
-    }
-    // Recalculate with the same rule used by the scoring editor before publishing.
-    for (const evaluation of selected) {
+    return this.publishCurrentEvaluations(evaluationIds);
+  }
+
+  private async assertPublicationStage(scope: EvaluationStageScopeDto) {
+    const stage = await this.stageRepo.findOneBy({ id: scope.stageId, cohortId: scope.cohortId });
+    if (!stage?.isActive || !stage.requiresAiEvaluation) throw new BadRequestException("Select an active AI-evaluated stage in this cohort");
+  }
+
+  private completedAssessments() {
+    return this.currentEvaluations()
+      .andWhere("evaluation.aiEvaluatedAt IS NOT NULL AND evaluation.aiOverallScore IS NOT NULL")
+      .andWhere("stage.isActive = true AND stage.requiresAiEvaluation = true AND team.cohortId = evaluation.cohortId AND team.status <> 'disqualified'")
+      .andWhere(`EXISTS (SELECT 1 FROM submissions s WHERE s.team_id = evaluation.team_id AND s.stage_id = evaluation.stage_id
+        AND s.deleted_at IS NULL AND s.status <> 'draft' AND s.submitted_at IS NOT NULL AND s.submitted_at <= evaluation.ai_evaluated_at)`)
+      .andWhere(`NOT EXISTS (SELECT 1 FROM evaluation_jobs j WHERE j.team_id = evaluation.team_id AND j.stage_id = evaluation.stage_id AND j.deleted_at IS NULL
+        AND (j.status IN ('pending', 'processing') OR (j.created_at > evaluation.ai_evaluated_at AND j.status <> 'completed')))`);
+  }
+
+  private publicationCandidates() {
+    return this.completedAssessments().andWhere("evaluation.isPublished = false");
+  }
+
+  private publicationScore(evaluation: Evaluation): number | null {
+    try {
+      // A saved total alone does not prove that every criterion has a valid score.
       evaluation.scoringRubric = evaluationRubric(evaluation);
-      evaluation.finalScore = finalEvaluationScore(evaluation) ?? undefined;
+      resolvedEvaluationScores(evaluation);
+      const score = finalEvaluationScore(evaluation);
+      return score != null && Number.isFinite(score) && score >= 0 && score <= 100 ? score : null;
+    } catch { return null; }
+  }
+
+  async getPublicationReadiness(scope: EvaluationStageScopeDto) {
+    await this.assertPublicationStage(scope);
+    const candidates = await this.publicationCandidates().andWhere("evaluation.cohortId = :cohortId AND evaluation.stageId = :stageId", scope).getMany();
+    return { ready: candidates.filter(evaluation => this.publicationScore(evaluation) !== null).length };
+  }
+
+  @Transactional("publish-stage")
+  async publishStageEvaluations(scope: EvaluationStageScopeDto) {
+    await this.assertPublicationStage(scope);
+    const candidates = await this.publicationCandidates().select("evaluation.id")
+      .andWhere("evaluation.cohortId = :cohortId AND evaluation.stageId = :stageId", scope).getMany();
+    const published = candidates.length ? await this.publishCurrentEvaluations(candidates.map(evaluation => evaluation.id)) : 0;
+    return { published };
+  }
+
+  private async lockEvaluationTeams(ids: string[]) {
+    // Workers, revisions and score edits all lock the team before the evaluation.
+    await this.evaluationRepo.manager.query(`SELECT id FROM teams WHERE id IN
+      (SELECT team_id FROM evaluations WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL) ORDER BY id FOR UPDATE`, [ids]);
+  }
+
+  private async publishCurrentEvaluations(evaluationIds: string[]): Promise<number> {
+    if (!evaluationIds.length) return 0;
+    await this.lockEvaluationTeams(evaluationIds);
+    await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [evaluationIds]);
+    // Re-read after taking locks; a revision or another publisher may have won the race.
+    const candidates = await this.publicationCandidates().andWhere("evaluation.id IN (:...evaluationIds)", { evaluationIds }).getMany();
+    const selected: Evaluation[] = [];
+    const now = new Date();
+    for (const evaluation of candidates) {
+      const score = this.publicationScore(evaluation);
+      if (score === null) continue;
+      evaluation.finalScore = score;
       evaluation.isPublished = true;
-      evaluation.publishedAt = new Date();
+      evaluation.publishedAt = now;
+      selected.push(evaluation);
     }
+    if (!selected.length) return 0;
     await this.evaluationRepo.save(selected);
 
     // Send push notifications to team members
-    afterCommit(this, () => this.notifyTeamsOfPublishedEvaluations(evaluationIds));
+    afterCommit(this, () => this.notifyTeamsOfPublishedEvaluations(selected.map(evaluation => evaluation.id)));
 
     return selected.length;
   }
@@ -724,7 +786,7 @@ export class EvaluationsService {
 
       // Get team members for all teams
       const teamMembers = await teamMemberRepo.find({
-        where: { teamId: In(teamIds) },
+        where: { teamId: In(teamIds), status: TeamMemberStatus.CONFIRMED },
       });
 
       // Group members by team

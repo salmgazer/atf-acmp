@@ -265,7 +265,8 @@ export class EvaluationProcessor extends WorkerHost {
     const evaluation = await this.evaluationRepo.findOneBy({ teamId, stageId }) || this.evaluationRepo.create({ teamId, stageId, cohortId: team.cohortId });
     Object.assign(evaluation, { proposalContext: context, evidenceLimitations, aiScores: result.scores, aiOverallScore: result.overallScore,
       aiFeedback: result.feedback, aiStrengths: result.strengths, aiImprovements: result.improvements,
-      scoringRubric: PROPOSAL_EVALUATION_RUBRIC.criteria, aiEvaluatedAt: new Date(), finalScore: result.overallScore, isPublished: false });
+      scoringRubric: PROPOSAL_EVALUATION_RUBRIC.criteria, aiEvaluatedAt: new Date(), finalScore: result.overallScore, isPublished: false,
+      publishedAt: null, humanScores: null, humanOverallScore: null, humanFeedback: null, humanEvaluatedAt: null, humanEvaluatorId: null });
     await this.evaluationRepo.save(evaluation);
     if (stage.requirements?.proposalAiAutoApproval) {
       await this.decideProposal(jobId, team, submission, result, evidenceLimitations);

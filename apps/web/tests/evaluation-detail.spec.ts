@@ -27,7 +27,7 @@ async function setup(page: Page, context: BrowserContext, proposal: boolean) {
   const evaluation = {
     id: evaluationId, teamId, stageId: stage.id, cohortId, team: { id: teamId, name: "Synthetic Cedar Team" }, stage,
     brief: { id: briefId, title: "Community health support" },
-    aiScores, aiOverallScore: proposal ? 90 : 67, finalScore: proposal ? null : 67, aiWeight: 0.4,
+    aiScores, aiOverallScore: proposal ? 90 : 67, finalScore: proposal ? 90 : 67, aiWeight: 0.4,
     scoringRubric: aiScores.map(score => ({ id: score.criterionId, name: score.criterionName, maxScore: score.maxScore, weight: 100 / aiScores.length })),
     effectiveScores: aiScores.map(score => ({ ...score, source: "ai", weight: 100 / aiScores.length })),
     humanScores: proposal ? [] : [{ ...aiScores[0], score: 1, comment: "Reviewer checked deployment." }],
@@ -74,17 +74,17 @@ for (const proposal of [true, false]) for (const mobile of [false, true]) {
     await expect(page.getByText("$0.0123", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "AI Evaluation Breakdown", exact: true })).toBeVisible();
     const bars = page.getByRole("progressbar");
-    await expect(bars).toHaveCount(proposal ? 6 : 5);
+    await expect(bars).toHaveCount(proposal ? 12 : 5);
     for (const bar of await bars.all()) await expect(bar.locator("div")).toHaveClass(/bg-emerald-600/);
     if (proposal) {
       await expect(page.getByText("Proposal version 2", { exact: false })).toBeVisible();
       await expect(page.getByText("Changes requested", { exact: true })).toBeVisible();
-      await expect(page.getByText("5/6", { exact: true })).toBeVisible();
-      await expect(page.getByText("90%", { exact: true })).toBeVisible();
+      await expect(page.getByText("5/6 AI criteria meet the pass mark", { exact: true })).toBeVisible();
+      await expect(page.getByText("90%", { exact: true })).toHaveCount(2);
       await expect(page.getByRole("link", { name: "View proposal submission" })).toHaveAttribute("href", `/staff/submissions/proposals/${submissionId}`);
-      await expect(page.getByRole("link", { name: "Human Score", exact: true })).toHaveCount(0);
-      await expect(page.getByText("Publication Status", { exact: true })).toHaveCount(0);
-      await expect(page.getByText("Final Score", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Human Score", exact: true })).toHaveAttribute("href", `/staff/evaluations/${evaluationId}/score`);
+      await expect(page.getByText("Publication Status", { exact: true })).toBeVisible();
+      await expect(page.getByText("Final Score", { exact: true })).toBeVisible();
     } else {
       await expect(page.getByRole("link", { name: "Human Score", exact: true })).toHaveAttribute("href", `/staff/evaluations/${evaluationId}/score`);
       await expect(page.getByText("Publication Status", { exact: true })).toBeVisible();
@@ -112,24 +112,24 @@ test("proposal table action opens evaluation details rather than the submission 
 });
 
 for (const [status, label] of [["approved", "Approved"], ["rejected", "Changes requested"], ["pending_approval", "Awaiting decision"]]) {
-  test(`proposal table and detail show ${label} without publication controls`, async ({ page, context }) => {
+  test(`proposal table and detail show ${label} with independent publication controls`, async ({ page, context }) => {
     const state = await setup(page, context, true);
     state.state.evaluation.submission.status = status;
     await page.goto("/staff/evaluations");
     const row = page.getByRole("row").filter({ hasText: "Synthetic Cedar Team" });
     await expect(row.getByText(label, { exact: true })).toBeVisible();
-    await expect(row.getByRole("checkbox")).toHaveCount(0);
+    await expect(row.getByRole("checkbox")).toBeEnabled();
     await expect(row.getByText("Pending", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("note")).toContainText("Proposals have no separate Publish step.");
+    await expect(page.getByRole("note")).toContainText("Publishing shares scores; approval decisions remain separate.");
     await page.getByLabel("Stage", { exact: true }).click();
     await page.getByRole("option", { name: "Stage 3: Submit a proposal", exact: true }).click();
-    await expect(page.getByLabel("Publication", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Publication", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Actions for Synthetic Cedar Team" }).click();
     await expect(page.getByRole("menuitem", { name: "Review proposal", exact: true })).toHaveAttribute("href", `/staff/submissions/proposals/${submissionId}`);
     await page.getByRole("menuitem", { name: "View Details", exact: true }).click();
     await expect(page.getByText(label, { exact: true })).toBeVisible();
-    await expect(page.getByText("Publication Status", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Proposals have no separate Publish step.", { exact: false })).toBeVisible();
+    await expect(page.getByText("Publication Status", { exact: true })).toBeVisible();
+    await expect(page.getByText("Publishing shares scores with the team and does not change the approval decision.", { exact: false })).toBeVisible();
     expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
   });
 }
@@ -141,7 +141,7 @@ test("a legacy proposal row is identified by its stage even without proposal con
   await page.goto("/staff/evaluations");
   const row = page.getByRole("row").filter({ hasText: "Synthetic Cedar Team" });
   await expect(row.getByText("Approved", { exact: true })).toBeVisible();
-  await expect(row.getByRole("checkbox")).toHaveCount(0);
+  await expect(row.getByRole("checkbox")).toBeEnabled();
   expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
 });
 

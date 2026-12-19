@@ -50,10 +50,12 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     await runner.connect(); await runner.startTransaction();
     try {
       const migration = new EvaluationJobSubmissionContext1797616800000();
-      await migration.down(runner);
+      // Reconstruct the deployed pre-migration shape inside this rolled-back test transaction.
+      await runner.query("ALTER TABLE evaluation_jobs DROP COLUMN submission_context");
       await migration.up(runner);
       const [legacy] = await runner.query("SELECT submission_context, status, attempts, error FROM evaluation_jobs WHERE id = $1", [job.id]);
       expect(legacy).toEqual({ submission_context: null, status: Status.FAILED, attempts: 3, error: "Synthetic original error" });
+      await expect(migration.down()).rejects.toThrow("must be preserved");
     } finally {
       await runner.rollbackTransaction(); await runner.release();
     }
