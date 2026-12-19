@@ -200,6 +200,7 @@ export function useEvaluation(id: string | null) {
 }
 
 export function useEvaluationJobs(params?: {
+  latestOnly?: boolean;
   search?: string;
   cohortId?: string;
   stageId?: string;
@@ -215,6 +216,7 @@ export function useEvaluationJobs(params?: {
       if (params?.cohortId) searchParams.set("cohortId", params.cohortId);
       if (params?.stageId) searchParams.set("stageId", params.stageId);
       if (params?.status) searchParams.set("status", params.status);
+      if (params?.latestOnly !== undefined) searchParams.set("latestOnly", String(params.latestOnly));
       if (params?.page) searchParams.set("page", params.page.toString());
       if (params?.limit) searchParams.set("limit", params.limit.toString());
       const query = searchParams.toString();

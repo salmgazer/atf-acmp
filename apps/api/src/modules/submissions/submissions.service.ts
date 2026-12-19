@@ -854,7 +854,8 @@ export class SubmissionsService {
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       const { team, report } = await assertProblemChosen(this.teamRepository.manager, submission.teamId);
       if (submission.content.briefId !== team.briefId) throw new BadRequestException("The team brief changed; a new proposal is required");
-      if (!report.canStartChallenge) throw new BadRequestException(report.challengeIssues.map(issue => issue.message).join("; "));
+      const proposalIssues = report.challengeIssues.filter(issue => !isLearningCertificationIssue(issue));
+      if (proposalIssues.length) throw new BadRequestException(proposalIssues.map(issue => issue.message).join("; "));
       if (!submission.evaluatedAt || !submission.feedback?.proposalScores) throw new BadRequestException("Score the six proposal criteria before approving");
     }
     submission.status = SubmissionStatus.APPROVED;

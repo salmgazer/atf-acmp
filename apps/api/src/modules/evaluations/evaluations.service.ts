@@ -1,4 +1,5 @@
 import { redactEvaluationLog } from "./evaluation-job-log";
+import { CURRENT_EVALUATION_JOB } from "./current-job";
 import { EvaluationQueueControl, evaluationScopeIsActive } from "@/database/entities/evaluation-queue-control.entity";
 import { PROPOSAL_EVALUATION_RUBRIC } from "./proposal-evaluation";
 import { EvaluationTelemetryService, SpendSummary } from "./evaluation-telemetry.service";
@@ -498,6 +499,8 @@ export class EvaluationsService {
       qb.andWhere("job.status = :status", { status });
     }
 
+    if (query.latestOnly ?? status === EvaluationJobStatus.FAILED) qb.andWhere(CURRENT_EVALUATION_JOB);
+
     if (search?.trim()) qb.andWhere("team.name ILIKE :teamSearch", { teamSearch: `%${search.trim().replace(/[\\%_]/g, "\\$&")}%` });
     qb.orderBy("job.createdAt", "DESC").addOrderBy("job.id", "DESC");
 
@@ -548,7 +551,9 @@ export class EvaluationsService {
       this.evaluationQueue.getWaitingCount(),
       this.evaluationQueue.getActiveCount(),
       this.evaluationQueue.getCompletedCount(),
-      this.evaluationQueue.getFailedCount(),
+      this.evaluationJobRepo.createQueryBuilder("job")
+        .where("job.status = :failed", { failed: EvaluationJobStatus.FAILED })
+        .andWhere(CURRENT_EVALUATION_JOB).getCount(),
       this.evaluationQueue.getDelayedCount(),
       this.evaluationQueue.getPrioritizedCount(),
     ]);
@@ -620,7 +625,10 @@ export class EvaluationsService {
       select: ["status", "processingTimeMs"],
     });
 
-    const failedJobs = jobs.filter((j) => j.status === EvaluationJobStatus.FAILED).length;
+    const failedJobs = await this.evaluationJobRepo.createQueryBuilder("job")
+      .where("job.cohortId = :cohortId AND job.stageId = :stageId", { cohortId, stageId })
+      .andWhere("job.status = :failed", { failed: EvaluationJobStatus.FAILED })
+      .andWhere(CURRENT_EVALUATION_JOB).getCount();
 
     const completedJobs = jobs.filter(
       (j) => j.status === EvaluationJobStatus.COMPLETED && j.processingTimeMs,

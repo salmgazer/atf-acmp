@@ -19,9 +19,9 @@ async function setup(page: Page, context: BrowserContext) {
     localStorage.setItem("acmp-auth-store", JSON.stringify({ state: { user, token: "test-token", portal: "staff", isAuthenticated: true }, version: 0 }));
     localStorage.setItem("acmp-staff-cohort-store", JSON.stringify({ state: { globalCohortId: cohortId }, version: 0 }));
   }, { user, cohortId });
-  const requests: Array<{ path: string; page: number; limit: number; search: string; status: string | null; published: string | null }> = [];
+  const requests: Array<{ path: string; page: number; limit: number; search: string; status: string | null; published: string | null; latestOnly: string | null }> = [];
   const errors: string[] = [], writes: string[] = [];
-  const state = { reduced: false, missingFailure: false };
+  const state = { reduced: false, missingFailure: false, recovered: false };
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url()), path = url.pathname;
@@ -33,10 +33,11 @@ async function setup(page: Page, context: BrowserContext) {
     else if (path.endsWith("/evaluations/spend")) data = { estimatedUsd: 0, requests: 0, unpricedRequests: 0 };
     else if (path.endsWith("/queue/status")) data = { waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0, paused: true };
     else if (path.endsWith("/evaluations/jobs") || path.endsWith("/evaluations")) {
-      const p = { path, page: Number(url.searchParams.get("page") || 1), limit: Number(url.searchParams.get("limit") || 20), search: url.searchParams.get("search") || "", status: url.searchParams.get("status"), published: url.searchParams.get("isPublished") };
+      const p = { path, page: Number(url.searchParams.get("page") || 1), limit: Number(url.searchParams.get("limit") || 20), search: url.searchParams.get("search") || "", status: url.searchParams.get("status"), published: url.searchParams.get("isPublished"), latestOnly: url.searchParams.get("latestOnly") };
       requests.push(p);
       let rows = state.reduced ? jobs.slice(0, 10) : jobs;
       rows = rows.filter(j => j.team.name.toLowerCase().includes(p.search.toLowerCase()) && (!p.status || j.status === p.status));
+      if (state.recovered && p.status === "failed" && p.latestOnly !== "false") rows = rows.filter(j => j !== jobs[3]);
       const results = path.endsWith("/evaluations") ? rows.map((j, i) => ({ ...j, aiScores: [], aiOverallScore: 80, finalScore: 80, isPublished: i % 2 === 0 })).filter(e => p.published == null || e.isPublished === (p.published === "true")) : rows;
       data = { data: results.slice((p.page - 1) * p.limit, p.page * p.limit), total: results.length, page: p.page, limit: p.limit };
     } else if (path.endsWith("/activity")) {
@@ -73,6 +74,24 @@ test("both tables paginate all records and server-side team search resets their 
   await page.getByRole("option", { name: "Published", exact: true }).click();
   await expect(results).toContainText("1-16 of 16");
   expect(state.requests.some(r => r.published === "true" && r.page === 1)).toBe(true);
+  expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
+});
+
+test("failed view defaults to unresolved work and retains recovered attempts in history", async ({ page, context }) => {
+  const state = await setup(page, context);
+  state.state.recovered = true;
+  await page.getByRole("tab", { name: /Jobs/ }).click();
+  await page.getByLabel("Job status", { exact: true }).click();
+  await page.getByRole("option", { name: "Failed", exact: true }).click();
+  const pagination = page.getByRole("region", { name: "Evaluation jobs pagination" });
+  await expect(pagination).toContainText("1-5 of 5");
+  expect(state.requests.some(r => r.status === "failed" && r.latestOnly === "true")).toBe(true);
+  await expect(page.getByRole("row").filter({ hasText: "Cedar Team 04" })).toHaveCount(0);
+  await page.getByLabel("Failure view", { exact: true }).click();
+  await page.getByRole("option", { name: "All failed attempts (history)", exact: true }).click();
+  await expect(pagination).toContainText("1-6 of 6");
+  await expect(page.getByRole("row").filter({ hasText: "Cedar Team 04" })).toBeVisible();
+  expect(state.requests.some(r => r.status === "failed" && r.latestOnly === "false")).toBe(true);
   expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
 });
 

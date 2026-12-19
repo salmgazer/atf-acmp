@@ -92,6 +92,35 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(p.steps[2]).toMatchObject({ completed: false, status: "awaiting_review" });
     expect(p.buildActivation.ready).toBe(false);
   });
+  it.each(["fixed", "rolling"] as const)("keeps certification at Stage 6 after proposal approval in %s mode", async mode => {
+    if (mode === "rolling") {
+      const stages = await db.getRepository(Stage).find({ where: { cohortId: cohort.id }, order: { number: "ASC" } });
+      await db.getRepository(Cohort).update(cohort.id, { stageTimingMode: mode, rollingStartedAt: team.createdAt });
+      for (const [i, stage] of stages.entries()) await db.getRepository(Stage).update(stage.id, {
+        previousStageId: stages[i - 1]?.id ?? null, allowedDays: ["team", "evaluation"].includes(stage.workflowKey!) ? null : 7,
+      });
+    }
+    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: false });
+    let progress = await workflow.progress(team.id);
+    expect(progress.steps[2]).toMatchObject({ completed: true, status: "completed" });
+    expect(progress.steps[3].status).not.toBe("locked");
+    expect(progress.steps[4].status).not.toBe("locked");
+    expect(progress.steps[5]).toMatchObject({ completed: false, status: "locked" });
+    await submissions.submit(lead.id, payload()); await evaluate();
+    progress = await workflow.progress(team.id);
+    expect(progress.steps[3].completed).toBe(true);
+    expect(progress.steps[4].completed).toBe(true);
+    expect(progress.steps[5].status).toBe("locked");
+    expect(progress.buildActivation.ready).toBe(false);
+    if (mode === "rolling") {
+      expect(progress.steps[2].timing?.completedAt).toBeTruthy();
+      expect(progress.steps[5].timing?.startedAt).toBeNull();
+    }
+    await db.getRepository(Participant).update(lead.id, { learningCertificateIssued: true });
+    progress = await workflow.progress(team.id);
+    expect(progress.buildActivation.ready).toBe(true);
+    expect(progress.steps[5].status).not.toBe("locked");
+  });
   it("registered teams can continue warmup during the evaluation phase", async () => {
     await db.getRepository(Cohort).update(cohort.id, { status: CohortStatus.EVALUATION });
     const context = await teamRuleContext(db.manager, team.id);

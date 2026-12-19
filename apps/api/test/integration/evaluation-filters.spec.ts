@@ -72,4 +72,30 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     expect(detail.brief).toEqual({ id: brief.id, title: brief.title });
     expect((await db.getRepository(Team).findOneByOrFail({ id: evaluation.teamId })).briefId).toBe(brief.id);
   });
+  it("counts only unresolved failures while retaining recovered attempts in explicit history", async () => {
+    const cohort = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
+    const stage = await db.getRepository(Stage).save({ cohortId: cohort.id, number: 4, name: "Recovery checks", deadline: new Date("2040-01-01") });
+    const old = new Date("2026-12-18T10:00Z"), newer = new Date("2026-12-18T11:00Z");
+    for (const status of ["completed", "pending", "failed", "cancelled"] as const) {
+      const team = await db.getRepository(Team).save({ cohortId: cohort.id, name: randomUUID(), inviteCode: randomUUID() });
+      await db.getRepository(EvaluationJob).save({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, status: EvaluationJobStatus.FAILED, createdAt: old });
+      if (status !== "failed") await db.getRepository(EvaluationJob).save({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, status: status as EvaluationJobStatus, createdAt: newer });
+    }
+    const scope = { cohortId: cohort.id, stageId: stage.id, status: EvaluationJobStatus.FAILED };
+    expect((await service.getJobs(scope)).total).toBe(1);
+    expect((await service.getJobs({ ...scope, latestOnly: false })).total).toBe(4);
+    expect((await service.getJobs({ ...scope, latestOnly: true })).total).toBe(1);
+    expect((await service.getStageStats(cohort.id, stage.id)).failed).toBe(1);
+    expect(await db.getRepository(EvaluationJob).countBy({ cohortId: cohort.id, status: EvaluationJobStatus.FAILED })).toBe(4);
+
+    const team = await db.getRepository(Team).save({ cohortId: cohort.id, name: randomUUID(), inviteCode: randomUUID() });
+    const [lowId, highId] = [randomUUID(), randomUUID()].sort();
+    await db.getRepository(EvaluationJob).save([
+      { id: lowId, teamId: team.id, stageId: stage.id, cohortId: cohort.id, status: EvaluationJobStatus.FAILED, createdAt: newer },
+      { id: highId, teamId: team.id, stageId: stage.id, cohortId: cohort.id, status: EvaluationJobStatus.COMPLETED, createdAt: newer },
+    ]);
+    expect((await service.getJobs(scope)).total).toBe(1);
+    await db.getRepository(EvaluationJob).softDelete(highId);
+    expect((await service.getJobs(scope)).total).toBe(2);
+  });
 });

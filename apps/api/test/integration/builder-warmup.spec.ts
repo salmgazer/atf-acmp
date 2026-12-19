@@ -275,7 +275,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const learningCompletedAt = learner.learningCompletedAt!;
     expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(true);
     const approved = await workflow.progress(team.id);
-    expect(approved.steps[2]).toMatchObject({ completed: true, timing: { completedAt: learningCompletedAt.toISOString() } });
+    expect(approved.steps[2]).toMatchObject({ completed: true, timing: { completedAt: approvedAt.toISOString() } });
     expect(approved.steps[3].timing?.dueAt).toBe(warmupDueAt);
     expect(approved.steps[5]).toMatchObject({ timing: {
       startedAt: learningCompletedAt.toISOString(),

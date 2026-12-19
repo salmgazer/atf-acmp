@@ -112,7 +112,7 @@ export class TeamWorkflowService {
     const warmupJob = warmup && await this.manager.findOne(EvaluationJob, { where: { teamId, stageId: warmupStage!.id }, order: { createdAt: "DESC" } });
     const warmupReady = problemChosen && submitted;
     const warmupPassed = warmupStage ? warmupReady && warmupIsPassed(warmup, warmupStage, team) : approved;
-    const proposalComplete = warmupReady && learningComplete && proposal?.status !== SubmissionStatus.REJECTED && approved;
+    const proposalComplete = warmupReady && approved;
     const completed = [true, problemChosen, proposalComplete, warmupPassed, warmupPassed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });
     const analysis = await this.manager.findOne(GitHubAnalysis, { where: { teamId }, order: { analyzedAt: "DESC" } });
