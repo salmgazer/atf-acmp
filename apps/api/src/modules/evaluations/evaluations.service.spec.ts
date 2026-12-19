@@ -693,6 +693,29 @@ describe("EvaluationsService", () => {
   });
 
   describe("publishEvaluations", () => {
+    it("batches a whole stage's confirmed members instead of sending a request per team", async () => {
+      const evaluations = Array.from({ length: 600 }, (_, i) => ({ id: `e${i}`, teamId: `t${i}`, stageId: "stage-1", isPublished: true, stage: { name: "Proposal" } }));
+      const members = evaluations.flatMap(evaluation => Array.from({ length: 5 }, (_, i) => ({ teamId: evaluation.teamId, participantId: `${evaluation.teamId}-p${i}` })));
+      evaluationRepo.find.mockResolvedValue(evaluations);
+      teamMemberRepo.find.mockResolvedValue([...members, members[0]]);
+      mockOneSignalService.sendToExternalUserIds = jest.fn().mockResolvedValue({ success: true });
+      await (service as any).notifyTeamsOfPublishedEvaluations(evaluations.map(evaluation => evaluation.id));
+      expect(teamMemberRepo.find).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "confirmed" }) }));
+      expect(mockOneSignalService.sendToExternalUserIds).toHaveBeenCalledTimes(3);
+      const calls = mockOneSignalService.sendToExternalUserIds.mock.calls;
+      expect(calls.every(([recipients]: [string[]]) => recipients.length <= 1000)).toBe(true);
+      expect(new Set(calls.flatMap(([recipients]: [string[]]) => recipients)).size).toBe(3000);
+      expect(calls.every(([, payload]: [string[], any]) => payload.data.stageId === "stage-1" && !payload.data.evaluationId && payload.url === "/participant/submissions")).toBe(true);
+    });
+
+    it("preserves the individual assessment ID when publishing one team's result", async () => {
+      evaluationRepo.find.mockResolvedValue([{ id: "e1", teamId: "t1", stageId: "stage-1", isPublished: true, stage: { name: "Proposal" } }]);
+      teamMemberRepo.find.mockResolvedValue([{ teamId: "t1", participantId: "p1" }]);
+      mockOneSignalService.sendToExternalUserIds = jest.fn().mockResolvedValue({ success: true });
+      await (service as any).notifyTeamsOfPublishedEvaluations(["e1"]);
+      expect(mockOneSignalService.sendToExternalUserIds).toHaveBeenCalledWith(["participant:p1"], expect.objectContaining({ data: expect.objectContaining({ evaluationId: "e1", stageId: "stage-1" }) }));
+    });
+
     it("publishes human overrides with AI fallback and retains untouched AI totals", async () => {
       const aiOnly = { ...mockEvaluation, id: "e1" };
       const reviewed = { ...mockEvaluation, id: "e2", humanScores: [{ criterionId: "c1", criterionName: "Criterion 1", score: 0, maxScore: 10 }] };
