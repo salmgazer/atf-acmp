@@ -81,6 +81,9 @@ describe("EvaluationsService", () => {
     stageRepo = createMockRepository();
     stageRepo.findOne.mockResolvedValue({ id: "stage-1", cohortId: "cohort-1", isActive: true, requiresAiEvaluation: true, approvalMode: "auto", evaluationCriteria: [{ id: "c1", maxScore: 10, weight: 100 }] });
     evaluationJobRepo = createMockRepository();
+    const jobsQb = createMockQueryBuilder();
+    jobsQb.getCount.mockResolvedValue(0);
+    evaluationJobRepo.createQueryBuilder.mockReturnValue(jobsQb);
     Object.assign(evaluationJobRepo.manager, {
       findOneBy: jest.fn().mockResolvedValue({ id: "global", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }),
       upsert: jest.fn(), update: jest.fn(),
@@ -537,12 +540,14 @@ describe("EvaluationsService", () => {
   describe("getQueueStatus", () => {
     it("should return queue status", async () => {
       mockQueue.getPrioritizedCount = jest.fn().mockResolvedValue(0);
+      (evaluationJobRepo.createQueryBuilder().getCount as jest.Mock).mockResolvedValue(1);
       const result = await service.getQueueStatus();
 
       expect(result.waiting).toBe(5);
       expect(result.active).toBe(2);
       expect(result.completed).toBe(100);
-      expect(result.failed).toBe(3);
+      expect(result.failed).toBe(1);
+      expect(mockQueue.getFailedCount).not.toHaveBeenCalled();
       expect(result.delayed).toBe(1);
       expect(result.paused).toBe(false);
     });
@@ -572,6 +577,7 @@ describe("EvaluationsService", () => {
 
   describe("getStageStats", () => {
     it("should return stage statistics", async () => {
+      (evaluationJobRepo.createQueryBuilder().getCount as jest.Mock).mockResolvedValue(1);
       submissionRepo.count.mockResolvedValue(10);
       evaluationRepo.find.mockResolvedValue([
         { id: "e1", aiEvaluatedAt: new Date(), finalScore: 75 },

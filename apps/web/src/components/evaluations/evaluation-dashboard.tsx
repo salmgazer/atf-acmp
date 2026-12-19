@@ -120,6 +120,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search.trim(), 300);
   const [jobStatus, setJobStatus] = useState<EvaluationJobStatus | "all">("all");
+  const [failureHistory, setFailureHistory] = useState(false);
   const [publication, setPublication] = useState("all");
   const [evaluationPage, setEvaluationPage] = useState(1);
   const [jobsPage, setJobsPage] = useState(1);
@@ -144,6 +145,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
     stageId: selectedStageId || undefined,
     search: debouncedSearch || undefined,
     status: jobStatus === "all" ? undefined : jobStatus,
+    latestOnly: jobStatus === "failed" ? !failureHistory : undefined,
     page: jobsPage, limit: pageSize,
   });
   const { data: stats } = useEvaluationStats(cohortId, selectedStageId || null);
@@ -312,6 +314,15 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                 </Select></>}
             </div>
           </div>
+
+          {activeTab === "jobs" && jobStatus === "failed" && <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 sm:px-5">
+            <Label htmlFor="evaluation-failure-history" className="text-xs font-semibold text-muted-foreground">Failure view</Label>
+            <Select value={failureHistory ? "history" : "current"} onValueChange={value => { setFailureHistory(value === "history"); setJobsPage(1); }}>
+              <SelectTrigger id="evaluation-failure-history" className="h-9 w-full sm:w-60"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="current">Unresolved failures</SelectItem><SelectItem value="history">All failed attempts (history)</SelectItem></SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">Earlier failures are kept in history when a newer attempt exists.</p>
+          </div>}
 
           {stats && selectedStageId && (
             <dl aria-label="Stage evaluation statistics" className="grid grid-cols-2 gap-px border-y bg-border/70 sm:grid-cols-3 xl:grid-cols-5">

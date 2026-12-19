@@ -48,13 +48,14 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const migrations = [path.join(__dirname, "../../src/database/migrations/*.ts")];
     db = await new DataSource({ type: "postgres", url: url.toString(), entities, migrations }).initialize();
     // Simulate an existing production assignment before the additive migration.
-    const migration = db.migrations.find(item => item.constructor.name === "BriefUndertakingAcceptances1796731200000")!;
-    db.migrations = db.migrations.filter(item => item !== migration); await db.runMigrations();
+    const allMigrations = db.migrations;
+    // Later data repairs depend on the assignment column; replay in real migration order.
+    db.migrations = allMigrations.filter(item => Number(item.constructor.name.slice(-13)) < 1796731200000); await db.runMigrations();
     const oldCohort = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
     const oldBrief = await db.getRepository(Brief).save({ cohortId: oldCohort.id, title: "Existing brief", status: BriefStatus.APPROVED, description: "Description", problemStatement: "Problem", expectedOutcomes: "Outcomes" });
     const oldTeamId = randomUUID();
     await db.query("INSERT INTO teams(id,name,cohort_id,brief_id,invite_code,metadata) VALUES($1,'Existing later-stage team',$2,$3,$4,$5)", [oldTeamId, oldCohort.id, oldBrief.id, randomUUID(), { preserved: true }]);
-    db.migrations.push(migration); await db.runMigrations();
+    db.migrations = allMigrations; await db.runMigrations();
     const old = await db.getRepository(Team).findOneByOrFail({ id: oldTeamId });
     expect(old.briefAssignmentId).toMatch(/^[a-f0-9-]{36}$/); expect(old.briefId).toBe(oldBrief.id); expect(old.metadata).toEqual({ preserved: true });
     expect(await db.getRepository(BriefUndertakingAcceptance).count()).toBe(0);
