@@ -5,8 +5,11 @@ import {
   GoogleGenerativeAI,
   GenerativeModel,
   GenerationConfig,
+  ObjectSchema,
+  SchemaType,
 } from "@google/generative-ai";
 import { AI_EVALUATION_CONFIG } from "./evaluation.constants";
+import { EvaluationCallObserver, ProviderUsage, usageCost } from "./evaluation-pricing";
 import { AIScoreResult, EvaluationMetrics } from "@/database/entities/evaluation.entity";
 
 export interface EvaluationRubric {
@@ -33,6 +36,8 @@ export interface SubmissionData {
   videoUrl?: string;
   additionalContent?: Record<string, string>;
   evaluationPrompt?: string;
+  strictScoring?: boolean;
+  integerRubricScores?: boolean;
 }
 
 export interface CodeAnalysisData {
@@ -57,7 +62,7 @@ export interface GeminiEvaluationResult {
   strengths: string[];
   improvements: string[];
   confidence: number;
-  tokensUsed: number;
+  tokensUsed?: number;
 }
 
 @Injectable()
@@ -97,6 +102,31 @@ export class GeminiService implements OnModuleInit {
     };
   }
 
+  private getIntegerRubricResponseSchema(rubric: EvaluationRubric): ObjectSchema {
+    return {
+      type: SchemaType.OBJECT,
+      required: ["scores", "overallFeedback", "strengths", "improvements"],
+      properties: {
+        scores: {
+          type: SchemaType.OBJECT,
+          required: rubric.criteria.map(criterion => criterion.id),
+          properties: Object.fromEntries(rubric.criteria.map(criterion => [criterion.id, {
+            type: SchemaType.OBJECT,
+            required: ["score", "explanation"],
+            properties: {
+              score: { type: SchemaType.INTEGER, description: `Score from 0 to ${criterion.maxScore}` },
+              explanation: { type: SchemaType.STRING },
+              confidence: { type: SchemaType.NUMBER },
+            },
+          }])),
+        },
+        overallFeedback: { type: SchemaType.STRING },
+        strengths: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+        improvements: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
+        overallConfidence: { type: SchemaType.NUMBER },
+      },
+    };
+  }
 
   /**
    * Evaluate a submission using the provided rubric
@@ -105,6 +135,7 @@ export class GeminiService implements OnModuleInit {
     submission: SubmissionData,
     rubric: EvaluationRubric,
     codeAnalysis?: CodeAnalysisData,
+    observer?: EvaluationCallObserver,
   ): Promise<GeminiEvaluationResult> {
     if (!this.isConfigured) {
       throw new Error("Gemini AI service not configured");
@@ -113,8 +144,12 @@ export class GeminiService implements OnModuleInit {
     const prompt = this.buildSubmissionEvaluationPrompt(submission, rubric, codeAnalysis);
 
     try {
-      const result = await this.callGeminiWithRetry(prompt);
-      return this.parseEvaluationResponse(result, rubric);
+      const generationConfig = this.getGenerationConfig();
+      if (submission.integerRubricScores) generationConfig.responseSchema = this.getIntegerRubricResponseSchema(rubric);
+      const result = await this.callGeminiWithRetry(prompt, generationConfig, 3, observer, "Rubric scoring");
+      const parsed = this.parseEvaluationResponse(result.text, rubric, submission.strictScoring, submission.integerRubricScores);
+      const usage = usageCost(result.usage, null);
+      return { ...parsed, tokensUsed: usage ? usage.input + usage.output + usage.thinking : undefined };
     } catch (error) {
       this.logger.error("Failed to evaluate submission", error);
       throw error;
@@ -124,7 +159,7 @@ export class GeminiService implements OnModuleInit {
   /**
    * Analyze code repository quality
    */
-  async analyzeCodeQuality(codeData: CodeAnalysisData): Promise<EvaluationMetrics> {
+  async analyzeCodeQuality(codeData: CodeAnalysisData, observer?: EvaluationCallObserver): Promise<EvaluationMetrics> {
     if (!this.isConfigured) {
       throw new Error("Gemini AI service not configured");
     }
@@ -132,8 +167,10 @@ export class GeminiService implements OnModuleInit {
     const prompt = this.buildCodeAnalysisPrompt(codeData);
 
     try {
-      const result = await this.callGeminiWithRetry(prompt);
-      return this.parseCodeAnalysisResponse(result);
+      const result = await this.callGeminiWithRetry(prompt, this.getGenerationConfig(), 3, observer, "Code quality review");
+      const parsed = this.parseCodeAnalysisResponse(result.text);
+      const usage = usageCost(result.usage, null);
+      return { ...parsed, tokensUsed: usage ? usage.input + usage.output + usage.thinking : undefined };
     } catch (error) {
       this.logger.error("Failed to analyze code", error);
       throw error;
@@ -197,7 +234,7 @@ Evaluate the submitted work against every criterion in the rubric and the stage-
 
 Be fair, constructive, and specific in your feedback.
 
-Return a JSON object with this exact structure:
+${submission.integerRubricScores ? `Return JSON matching the provided schema. Use each exact rubric ID as a key within "scores". Give an integer score and a specific explanation for each criterion. Include overall feedback, strengths, and improvements. Use empty lists where there are no supported findings.` : `Return a JSON object with this exact structure:
 {
   "scores": [
     {
@@ -213,7 +250,7 @@ Return a JSON object with this exact structure:
   "strengths": ["string array of 3-5 key strengths"],
   "improvements": ["string array of 3-5 areas for improvement"],
   "overallConfidence": number (0.0-1.0)
-}
+}`}
 
 Be objective and consistent. Return exactly one score per criterion using the exact criterion IDs shown above. Score using the supplied artifacts and code evidence; never infer missing measurements or claim to execute code.`;
   }
@@ -273,25 +310,22 @@ Return a JSON object with this exact structure:
 }`;
   }
 
-  private async callGeminiWithRetry(prompt: string, maxRetries = 3): Promise<string> {
+  private async callGeminiWithRetry(prompt: string, generationConfig = this.getGenerationConfig(), maxRetries = 3,
+    observer?: EvaluationCallObserver, purpose = "AI review"): Promise<{ text: string; usage?: ProviderUsage }> {
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const model = this.configService.get<string>("GEMINI_MODEL") || AI_EVALUATION_CONFIG.defaultModel;
+      // Persist the request before dispatch. Each retry has its own ledger entry.
+      const callId = observer && await observer.start(model, purpose, attempt);
+      let result;
       try {
-        const result = await this.model.generateContent({
+        result = await this.model.generateContent({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: this.getGenerationConfig(),
+          generationConfig,
         });
-
-        const response = result.response;
-        const text = response.text();
-
-        if (!text) {
-          throw new Error("Empty response from Gemini");
-        }
-
-        return text;
       } catch (error: any) {
+        if (callId) await observer!.finish(callId, undefined, false);
         lastError = error;
         this.logger.warn(
           `Gemini API call failed (attempt ${attempt}/${maxRetries}): ${error.message}`,
@@ -305,7 +339,14 @@ Return a JSON object with this exact structure:
             await this.delay(AI_EVALUATION_CONFIG.retryDelay * attempt);
           }
         }
+        continue;
       }
+      // Keep accounting outside the provider retry block. A storage error must
+      // never cause the same billable provider request to be issued again here.
+      if (callId) await observer!.finish(callId, result.response.usageMetadata, true);
+      const text = result.response.text();
+      if (!text) throw new Error("Empty response from Gemini");
+      return { text, usage: result.response.usageMetadata };
     }
 
     throw lastError || new Error("Failed to get response from Gemini");
@@ -319,6 +360,8 @@ Return a JSON object with this exact structure:
   private parseEvaluationResponse(
     responseText: string,
     rubric: EvaluationRubric,
+    strictScoring = false,
+    integerRubricScores = false,
   ): GeminiEvaluationResult {
     try {
       // Clean the response - remove markdown code blocks if present
@@ -334,23 +377,35 @@ Return a JSON object with this exact structure:
       }
 
       const parsed = JSON.parse(cleanedText.trim());
+      if (integerRubricScores && (!parsed.scores || typeof parsed.scores !== "object" || Array.isArray(parsed.scores))) {
+        throw new Error("AI review must include scores keyed by rubric criterion ID");
+      }
+      const entries = integerRubricScores
+        ? Object.entries(parsed.scores as Record<string, Partial<AIScoreResult>>).map(([criterionId, score]) => ({ ...score, criterionId }))
+        : parsed.scores;
+      if ((strictScoring || integerRubricScores) && (!Array.isArray(entries) || !entries.every((score: any) =>
+        (integerRubricScores ? Number.isInteger(score?.score) : Number.isFinite(score?.score)) &&
+        typeof score.explanation === "string" && !!score.explanation.trim()) ||
+        typeof parsed.overallFeedback !== "string" || !parsed.overallFeedback.trim() ||
+        ![parsed.strengths, parsed.improvements].every(items => Array.isArray(items) && items.every(item => typeof item === "string")))) {
+        throw new Error("AI review must include a numeric score and explanation for every criterion");
+      }
 
       // Map scores to our format
-      const scores: AIScoreResult[] = parsed.scores.map((s: any) => ({
-        criterionId: s.criterionId,
-        criterionName: s.criterionName,
-        score: Number(s.score),
-        maxScore: Number(s.maxScore),
-        explanation: s.explanation || "",
-        confidence: Number(s.confidence) || 0.8,
-      }));
+      const scores: AIScoreResult[] = entries.map((s: any) => {
+        const criterion = integerRubricScores ? rubric.criteria.find(item => item.id === s.criterionId) : undefined;
+        if (integerRubricScores && !criterion) throw new Error("AI review returned an unknown criterion ID");
+        return {
+          criterionId: s.criterionId,
+          criterionName: criterion?.name ?? s.criterionName,
+          score: Number(s.score),
+          maxScore: criterion?.maxScore ?? Number(s.maxScore),
+          explanation: s.explanation || "",
+          confidence: Number(s.confidence) || 0.8,
+        };
+      });
 
       const overallScore = scoreAgainstRubric(rubric.criteria, scores);
-
-      // Estimate tokens used (rough approximation)
-      const tokensUsed = Math.ceil(
-        (responseText.length + cleanedText.length) / 4,
-      );
 
       return {
         scores,
@@ -359,13 +414,9 @@ Return a JSON object with this exact structure:
         strengths: parsed.strengths || [],
         improvements: parsed.improvements || [],
         confidence: Number(parsed.overallConfidence) || 0.8,
-        tokensUsed,
       };
     } catch (error) {
-      this.logger.error("Failed to parse evaluation response", {
-        error,
-        responseText: responseText.slice(0, 500),
-      });
+      this.logger.error("Failed to parse evaluation response", { error });
       throw new Error("Failed to parse AI evaluation response");
     }
   }
@@ -403,7 +454,6 @@ Return a JSON object with this exact structure:
           readmeQuality: Number(parsed.documentation?.readmeQuality) || 0,
           codeComments: Number(parsed.documentation?.codeComments) || 0,
         },
-        tokensUsed: Math.ceil((responseText.length + cleanedText.length) / 4),
       };
     } catch (error) {
       this.logger.error("Failed to parse code analysis response", {
@@ -414,14 +464,4 @@ Return a JSON object with this exact structure:
     }
   }
 
-  /**
-   * Estimate cost based on tokens used
-   * Pricing as of 2024 for Gemini 1.5 Flash
-   */
-  estimateCost(tokensUsed: number): number {
-    // Approximate pricing: $0.00001875 per 1K input tokens, $0.000075 per 1K output tokens
-    // Using average estimate
-    const costPer1KTokens = 0.00005;
-    return (tokensUsed / 1000) * costPer1KTokens;
-  }
 }

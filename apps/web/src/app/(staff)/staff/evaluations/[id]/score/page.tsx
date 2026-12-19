@@ -15,7 +15,7 @@ export default function HumanScoringPage({ params }: PageProps) {
   return (
     <ProtectedRoute portal="staff">
       <StaffLayout>
-        <div className="container py-6">
+        <div className="mx-auto max-w-6xl">
           <HumanScoringForm evaluationId={id} />
         </div>
       </StaffLayout>

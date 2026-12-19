@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiClient } from "@/lib/api/client";
 import { toast } from "sonner";
+import type { Team } from "@/lib/api/hooks/use-teams";
 
 // Types
 export type MentorStatus = "imported" | "active" | "inactive";
@@ -222,8 +223,8 @@ const mentorKeys = {
   suggest: (teamId: string) => [...mentorKeys.all, "suggest", teamId] as const,
   myProfile: () => [...mentorKeys.all, "my-profile"] as const,
   myTeams: () => [...mentorKeys.all, "my-teams"] as const,
-  mySessions: (teamId?: string) => [...mentorKeys.all, "my-sessions", teamId] as const,
-  myScheduledSessions: (teamId?: string) => [...mentorKeys.all, "my-scheduled-sessions", teamId] as const,
+  mySessions: (teamId?: string) => [...mentorKeys.all, "my-sessions", ...(teamId ? [teamId] : [])] as const,
+  myScheduledSessions: (teamId?: string) => [...mentorKeys.all, "my-scheduled-sessions", ...(teamId ? [teamId] : [])] as const,
 };
 
 // ============ Admin Hooks ============
@@ -327,6 +328,28 @@ export function useMentorPayments(mentorId: string) {
     queryFn: () => api.get<MentorPayment[]>(`/mentor-payments/mentor/${mentorId}`),
     enabled: !!mentorId,
   });
+}
+
+export interface MentorBookedCall {
+  id: string; teamId: string; teamName: string; scheduledAt: string; durationMinutes: number;
+  status: ScheduledSessionStatus; completedAt?: string; paymentStatus: MentorPaymentStatus | null; paymentId: string | null;
+}
+
+export function useMentorBookedCalls(mentorId: string) {
+  return useQuery({ queryKey: [...mentorKeys.all, "booked-calls", mentorId],
+    queryFn: () => api.get<MentorBookedCall[]>(`/mentor-payments/mentor/${mentorId}/sessions`), enabled: !!mentorId });
+}
+
+export function useRecordMentorPayment() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (dto: { mentorId: string; amount: number; sessionIds: string[] }) => api.post<MentorPayment>("/mentor-payments", dto),
+    onSuccess: () => client.invalidateQueries({ queryKey: mentorKeys.all }) });
+}
+
+export function useCompleteMentorPayment() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: ({ id, ...body }: { id: string; paymentReference: string; paymentMethod?: string }) => api.post<MentorPayment>(`/mentor-payments/${id}/complete`, body),
+    onSuccess: () => client.invalidateQueries({ queryKey: mentorKeys.all }) });
 }
 
 export function useMentorTeams(mentorId: string) {
@@ -561,7 +584,7 @@ export function useUpdateMyMentorProfile() {
 export function useMyMentorTeams() {
   return useQuery({
     queryKey: mentorKeys.myTeams(),
-    queryFn: () => api.get<any[]>("/mentor-portal/my/teams"),
+    queryFn: () => api.get<Array<Team & { mentorAccessUnlocked?: boolean; mentorAccessReason?: string }>>("/mentor-portal/my/teams"),
   });
 }
 
@@ -649,23 +672,7 @@ export function useUploadMyMentorProfilePicture() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
-      
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api"}/mentor-portal/me/profile-picture`,
-        {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData,
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ message: "Upload failed" }));
-        throw new Error(error.message || "Failed to upload profile picture");
-      }
-
-      return response.json() as Promise<Mentor>;
+      return api.post<Mentor>("/mentor-portal/me/profile-picture", formData);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: mentorKeys.myProfile() });

@@ -1,9 +1,10 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
 const participantId = "mentor-gate-lead", teamId = "mentor-gate-team", mentorId = "mentor-gate-mentor", cohortId = "mentor-gate-cohort", claimId = "mentor-gate-claim";
-async function setup(page: Page, context: BrowserContext, options: { unlocked?: boolean; claimed?: boolean; failStatus?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { unlocked?: boolean; claimed?: boolean; failStatus?: boolean; canSwap?: boolean } = {}) {
   const user = { id: participantId, participantId, participant: { id: participantId, cohortId }, cohortId, role: "participant", email: "synthetic@example.test", firstName: "Synthetic", lastName: "Lead", country: "Ghana", onboardingComplete: true, mustChangePassword: false, builderConfirm: true, skills: [], interests: [] };
   const mentor = { id: mentorId, firstName: "Synthetic", lastName: "Mentor", company: "Example", title: "Engineer", bio: "Guides teams", capabilities: [], expertise: [], isAvailable: true, availableClaimSlots: 3 };
+  const replacement = { ...mentor, id: "replacement-mentor", firstName: "Ada", lastName: "Okafor" };
   const team = { id: teamId, name: "Synthetic mentor team", cohortId, briefId: "mentor-gate-brief", briefTitle: "Example problem", briefPreference: "partner", status: "forming" };
   const claim = { id: claimId, mentorId, teamId, status: "active", sessionCount: 0, swapUsed: false, claimedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 14 * 86400000).toISOString(), mentor, scheduledSessions: [] };
   const state = { unlocked: options.unlocked === true, claimed: options.claimed === true, failStatus: options.failStatus === true };
@@ -13,13 +14,21 @@ async function setup(page: Page, context: BrowserContext, options: { unlocked?: 
   await context.addInitScript(user => { localStorage.setItem("auth_token", "mentor-gate-token"); localStorage.setItem("acmp-auth-store", JSON.stringify({ state: { user, token: "mentor-gate-token", portal: "participant", isAuthenticated: true }, version: 0 })); }, user);
   await page.routeWebSocket(/socket\.io/, socket => socket.close()); await page.route("**/*onesignal*", route => route.abort());
   await page.route("**/api/**", async route => {
-    const req = route.request(), path = new URL(req.url()).pathname; requests.push({ path, method: req.method() }); let data: unknown = [];
+    const req = route.request(), url = new URL(req.url()), path = url.pathname; requests.push({ path, method: req.method() }); let data: unknown = [];
     if (path.endsWith("/mentor-claims/team-status")) {
       if (state.failStatus) { await route.fulfill({ status: 503, json: { message: "Access check unavailable" } }); return; }
       // Include an old claim while locked to verify cached/legacy claims never bypass the portal gate.
-      data = { hasClaim: state.claimed, claim: state.claimed ? claim : undefined, canSwap: false, sessionsRemaining: state.unlocked ? 3 : 0, mentorClaimUnlocked: state.unlocked,
+      data = { hasClaim: state.claimed, claim: state.claimed ? claim : undefined, canSwap: state.unlocked && !!options.canSwap && !claim.swapUsed, sessionsRemaining: state.unlocked ? 3 : 0, mentorClaimUnlocked: state.unlocked,
         unlockingStageName: "Submit a proposal", unlockingStageReason: state.unlocked ? undefined : "Your proposal is awaiting ATF approval. Mentors become available once it is approved." };
-    } else if (path.endsWith("/mentor-claims/browse")) data = { data: [mentor], total: 1, page: 1, limit: 20, totalPages: 1 };
+    } else if (path.endsWith("/mentor-claims/browse")) {
+      const search = url.searchParams.get("search")?.toLowerCase() ?? "";
+      const mentors = (options.canSwap ? [mentor, replacement] : [mentor]).filter(item => `${item.firstName} ${item.lastName} ${item.company}`.toLowerCase().includes(search));
+      data = { data: mentors, total: mentors.length, page: 1, limit: 20, totalPages: 1 };
+    } else if (path.endsWith("/mentor-claims/claim") && req.method() === "POST") {
+      state.claimed = true; data = claim;
+    } else if (path.endsWith("/mentor-claims/swap") && req.method() === "POST") {
+      Object.assign(claim, { mentorId: replacement.id, mentor: replacement, swapUsed: true }); data = claim;
+    }
     else if (path.includes("/mentor-claims/eligibility/")) data = { eligible: state.unlocked, mentorClaimUnlocked: state.unlocked, mentorHasCapacity: true, teamHasActiveClaim: state.claimed };
     else if (path.endsWith(`/mentor-claims/${claimId}/sessions`)) data = [];
     else if (path.includes("/availability/slots")) data = { slots: [], mentorId, timezone: "UTC" };
@@ -90,4 +99,41 @@ test("the locked mentor page is usable on a phone", async ({ page, context }) =>
   await page.setViewportSize({ width: 390, height: 844 }); await setup(page, context, { claimed: true }); await page.goto("/participant/mentors");
   await expect(page.getByRole("heading", { name: "Mentors unlock after proposal approval", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("mentors can be searched and claimed from the mobile directory", async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await setup(page, context, { unlocked: true });
+  await page.goto("/participant/mentors");
+  const search = page.getByRole("searchbox", { name: "Search mentors" });
+  await search.fill("No matching name");
+  await expect(page.getByRole("heading", { name: "No mentors match your filters" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(search).toHaveValue("");
+  const claim = page.getByRole("article", { name: "Synthetic Mentor" }).getByRole("button", { name: "Claim Mentor" });
+  await claim.click();
+  const dialog = page.getByRole("dialog", { name: "Claim Mentor" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(claim).toBeFocused();
+  await claim.click();
+  const request = page.waitForRequest(req => req.url().endsWith("/mentor-claims/claim") && req.method() === "POST");
+  await dialog.getByRole("button", { name: "Confirm Claim" }).click();
+  expect((await request).postDataJSON()).toEqual({ mentorId });
+  await expect(page.getByRole("link", { name: "Book First Session" })).toHaveAttribute("href", "/participant/mentors/sessions");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("the swap directory excludes the current mentor and updates the session card", async ({ page, context }) => {
+  await setup(page, context, { unlocked: true, claimed: true, canSwap: true });
+  await page.goto("/participant/mentors");
+  await page.getByRole("button", { name: "Swap Mentor", exact: true }).click();
+  const directory = page.getByRole("region", { name: "Choose a new mentor" });
+  await expect(directory.getByRole("article", { name: "Synthetic Mentor" })).toHaveCount(0);
+  await directory.getByRole("article", { name: "Ada Okafor" }).getByRole("button", { name: "Swap to" }).click();
+  const swap = page.waitForRequest(req => req.url().endsWith("/mentor-claims/swap") && req.method() === "POST");
+  await page.getByRole("dialog", { name: "Swap Mentor" }).getByRole("button", { name: "Confirm Swap" }).click();
+  expect((await swap).postDataJSON()).toEqual({ newMentorId: "replacement-mentor" });
+  await expect(page.getByRole("region", { name: "Your team’s mentor" }).getByRole("heading", { name: "Ada Okafor" })).toBeVisible();
+  await expect(directory).toHaveCount(0);
 });

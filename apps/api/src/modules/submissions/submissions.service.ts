@@ -1,13 +1,15 @@
+import { grantStageCorrection, stageBriefContext } from "@/common/services/stage-corrections";
+import { warmupConfigHash } from "@/common/services/team-workflow";
 import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
 import { reconcileTeamBuildActivation } from "@/common/services/team-rules";
 import { Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { EvaluationsService } from "../evaluations/evaluations.service";
 import { EvaluationJob, EvaluationJobStatus } from "@/database/entities/evaluation.entity";
-import { assertProposalSubmitted } from "@/common/services/team-workflow";
+import { assertProposalReadyForWarmup, warmupEvidenceIsCurrent } from "@/common/services/team-workflow";
 import { afterCommit } from "@/common/decorators/transactional.decorator";
 import { assertProblemChosen, assertProposalPassed } from "@/common/services/team-workflow";
-import { PROPOSAL_FIELDS, validateProgrammeForm } from "@acmp/shared";
+import { isLearningCertificationIssue, PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, validateProgrammeForm, WARMUP_REVIEW_CHECKS } from "@acmp/shared";
 import { parseStageTimestamp } from "@/common/services/stage-time";
 import { assertChallengeStarted } from "@/common/services/team-rules";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -18,15 +20,17 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  ConflictException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import {
   Stage,
   Submission,
   SubmissionHistory,
   SubmissionStatus,
   StageRequirements,
+  TeamStageTiming,
 } from "@/database/entities/stage.entity";
 import { Cohort } from "@/database/entities/cohort.entity";
 import { Team, TeamMember } from "@/database/entities/team.entity";
@@ -86,10 +90,34 @@ export class SubmissionsService {
       throw new NotFoundException("Stage not found");
     }
 
+    const previousWarmupHash = stage.workflowKey === "warmup" ? warmupConfigHash(stage) : undefined;
+    const oldExercise = stage.requirements?.exerciseUrl;
+    const oldAccepted = stage.requirements?.warmupAcceptedConfigHashes || [];
+    const wasAi = stage.requiresAiEvaluation;
+    const wasAutomatic = stage.requirements?.proposalAiAutoApproval;
     if (!stage.workflowKey && await this.stageRepository.exists({ where: { cohortId: stage.cohortId, workflowKey: "team" } })) throw new BadRequestException("Historical stages are read-only");
-    if (stage.workflowKey && Object.keys(dto).filter(key => (dto as any)[key] !== undefined).some(key => !["deadline", "startDate", "instructions", "description", ...(stage.workflowKey === "warmup" ? [] : ["evaluationCriteria"]), "allowLateSubmissions", ...(["problem", "warmup"].includes(stage.workflowKey || "") ? ["requirements"] : [])].includes(key))) throw new BadRequestException("Only dates, instructions, late-submission policy and review criteria can change for fixed steps");
+    if (stage.workflowKey) {
+      const allowed = new Set(["deadline", "startDate", "instructions", "description", "allowLateSubmissions"]);
+      if (stage.workflowKey !== "warmup") allowed.add("evaluationCriteria");
+      if (["problem", "proposal", "warmup"].includes(stage.workflowKey)) allowed.add("requirements");
+      if (stage.workflowKey === "proposal") allowed.add("requiresAiEvaluation");
+      if (Object.entries(dto).some(([key, value]) => value !== undefined && !allowed.has(key))) {
+        throw new BadRequestException("Only dates, instructions, late-submission policy and review criteria can change for fixed steps, along with step-specific settings");
+      }
+      if (stage.workflowKey === "proposal" && dto.requiresAiEvaluation === null) throw new BadRequestException("Select whether to enable AI proposal review");
+    }
     if (stage.workflowKey === "problem" && dto.requirements && (Object.keys(dto.requirements).some(key => key !== "minimumConsultations") || !Number.isInteger(dto.requirements.minimumConsultations) || dto.requirements.minimumConsultations! < 0 || dto.requirements.minimumConsultations! > 100)) throw new BadRequestException("Set a consultation minimum between 0 and 100");
     if (stage.workflowKey && dto.requirements === null) throw new BadRequestException("Stage requirements must be an object");
+    if (stage.workflowKey === "proposal") {
+      if (dto.requirements && (Object.keys(dto.requirements).length !== 1 || typeof dto.requirements.proposalAiAutoApproval !== "boolean")) {
+        throw new BadRequestException("Select whether AI makes proposal decisions");
+      }
+      const automatic = dto.requirements?.proposalAiAutoApproval ?? stage.requirements?.proposalAiAutoApproval;
+      if (automatic && !(dto.requiresAiEvaluation ?? stage.requiresAiEvaluation)) {
+        throw new BadRequestException("Enable AI evaluation before enabling automatic proposal decisions");
+      }
+      if (dto.requirements) dto.requirements = { ...stage.requirements, ...dto.requirements };
+    }
     if (stage.workflowKey === "warmup" && dto.requirements) {
       if (Object.keys(dto.requirements).some(key => key !== "exerciseUrl")) throw new BadRequestException("Only the warmup exercise URL can be configured");
       if (dto.requirements.exerciseUrl !== undefined && (typeof dto.requirements.exerciseUrl !== "string" || dto.requirements.exerciseUrl.length > 2000)) throw new BadRequestException("Provide an HTTPS exercise URL up to 2000 characters");
@@ -109,7 +137,16 @@ export class SubmissionsService {
       const other = await this.stageRepository.findOne({ where: { cohortId: stage.cohortId, workflowKey: stage.workflowKey === "team" ? "proposal" : "team" } });
       if (other && (stage.workflowKey === "team" ? stage.deadline > other.deadline : stage.deadline < other.deadline)) throw new BadRequestException("The learning-certification deadline cannot precede team joining");
     }
-    return this.stageRepository.save(stage);
+    if (stage.workflowKey === "warmup") {
+      const editorial = oldExercise === stage.requirements?.exerciseUrl;
+      stage.requirements = { ...stage.requirements, warmupAcceptedConfigHashes: editorial
+        ? [...new Set([...oldAccepted, ...(previousWarmupHash ? [previousWarmupHash] : [])])] : [] };
+    }
+    const saved = await this.stageRepository.save(stage);
+    if (saved.workflowKey === "proposal" && saved.requiresAiEvaluation && (!wasAi || (!wasAutomatic && saved.requirements?.proposalAiAutoApproval))) {
+      afterCommit(this, () => this.evaluations?.backfillStageProposals(saved.id));
+    }
+    return saved;
   }
 
   async deleteStage(id: string): Promise<void> {
@@ -145,12 +182,16 @@ export class SubmissionsService {
     if (user?.role !== "participant") return stages;
     const team = await this.getTeamForParticipant(user.id);
     const clocks = team ? await resolveTeamStageTiming(this.teamRepository.manager, team) : new Map();
+    const corrections = team && !clocks.size ? await this.teamRepository.manager.find(TeamStageTiming, { where: { teamId: team.id } }) : [];
     const cohort = !team && user.cohortId ? await this.teamRepository.manager.findOneBy(Cohort, { id: user.cohortId }) : null;
     for (const stage of stages) {
       if (stage.cohortId !== user.cohortId) throw new ForbiddenException("Stage must belong to your cohort");
       const clock = clocks.get(stage.id);
       if (clock) { stage.teamTiming = clock; stage.startDate = clock.startedAt ? new Date(clock.startedAt) : null; if (clock.dueAt) stage.deadline = new Date(clock.dueAt); }
-      else if (!team) {
+      else if (team) {
+        const correction = corrections.find(record => record.stageId === stage.id && record.contextBriefId === stageBriefContext(stage, team))?.correctionDueAt;
+        if (correction && correction > stage.deadline) stage.deadline = correction;
+      } else {
         if (cohort?.stageTimingMode === "rolling") stage.teamTiming = { mode: "rolling", startedAt: null, dueAt: null, completedAt: null, allowedDays: stage.allowedDays,
           previousStageId: stage.previousStageId, previousStageName: stages.find(item => item.id === stage.previousStageId)?.name || null, unlocked: stage.workflowKey === "team" && cohort.formationOpen };
       }
@@ -240,6 +281,8 @@ export class SubmissionsService {
     const existingSubmission = await this.submissionRepository.findOne({
       where: { teamId: team.id, stageId: dto.stageId },
     });
+    this.assertRevision(existingSubmission, dto.expectedVersion);
+    await this.assertEvaluationIdle(team.id, stage.id);
     const forNewBrief = !!stage.workflowKey && !!existingSubmission?.content.briefId && existingSubmission.content.briefId !== team.briefId;
     const isRejectedSubmission = existingSubmission?.status === SubmissionStatus.REJECTED;
     this.assertSubmissionAllowed(team, stage, isRejectedSubmission);
@@ -255,8 +298,8 @@ export class SubmissionsService {
     let submission = existingSubmission;
 
     if (submission) {
-      // Cannot edit after submission, except for rejected submissions (allow resubmission)
-      if (submission.status !== SubmissionStatus.DRAFT && submission.status !== SubmissionStatus.REJECTED && !forNewBrief) {
+      // Warmup revisions are allowed while the personalized stage window is open.
+      if (submission.status !== SubmissionStatus.DRAFT && submission.status !== SubmissionStatus.REJECTED && !forNewBrief && stage.workflowKey !== "warmup") {
         throw new BadRequestException("Cannot edit a submitted submission");
       }
 
@@ -285,7 +328,14 @@ export class SubmissionsService {
     }
 
     if (stage.workflowKey === "proposal") submission.content = { ...submission.content, briefId: team.briefId, schemaVersion: 1 };
-    return this.submissionRepository.save(submission);
+    if (stage.workflowKey === "warmup") {
+      submission.status = SubmissionStatus.DRAFT;
+      Object.assign(submission, { submittedAt: null, submittedBy: null, isLate: false, lateMinutes: 0 });
+      await this.resetWarmupReview(submission, team);
+    }
+    const saved = await this.submissionRepository.save(submission);
+    if (stage.workflowKey === "warmup" && stage.teamTiming) await resolveTeamStageTiming(this.teamRepository.manager, team);
+    return saved;
   }
 
   @Transactional()
@@ -310,7 +360,9 @@ export class SubmissionsService {
       where: { teamId: team.id, stageId: dto.stageId },
     });
 
-    // Allow resubmission for rejected submissions even past deadline
+    this.assertRevision(submission, dto.expectedVersion);
+    await this.assertEvaluationIdle(team.id, stage.id);
+    // Rejected programme submissions use their automatic correction window.
     const forNewBrief = !!stage.workflowKey && !!submission?.content.briefId && submission.content.briefId !== team.briefId;
     const isResubmission = submission?.status === SubmissionStatus.REJECTED;
     this.assertSubmissionAllowed(team, stage, isResubmission);
@@ -320,7 +372,7 @@ export class SubmissionsService {
       throw new BadRequestException("Deadline has passed and late submissions are not allowed");
     }
 
-    if (submission && submission.status !== SubmissionStatus.DRAFT && submission.status !== SubmissionStatus.REJECTED && !forNewBrief) {
+    if (submission && submission.status !== SubmissionStatus.DRAFT && submission.status !== SubmissionStatus.REJECTED && !forNewBrief && !["proposal", "warmup", "build"].includes(stage.workflowKey || "")) {
       throw new BadRequestException("Submission has already been submitted");
     }
 
@@ -359,7 +411,7 @@ export class SubmissionsService {
       submission.fileUrls = fileUrls;
       submission.videoUrl = videoUrl;
       // If stage requires manual approval, set to pending_approval instead of submitted/late
-      if (stage.requiresManualApproval) {
+      if ((stage.requiresManualApproval || stage.workflowKey === "proposal") && stage.workflowKey !== "warmup") {
         submission.status = SubmissionStatus.PENDING_APPROVAL;
       } else {
         submission.status = isLate ? SubmissionStatus.LATE : SubmissionStatus.SUBMITTED;
@@ -372,7 +424,7 @@ export class SubmissionsService {
     } else {
       // Determine status based on whether stage requires manual approval
       let status: SubmissionStatus;
-      if (stage.requiresManualApproval) {
+      if ((stage.requiresManualApproval || stage.workflowKey === "proposal") && stage.workflowKey !== "warmup") {
         status = SubmissionStatus.PENDING_APPROVAL;
       } else {
         status = isLate ? SubmissionStatus.LATE : SubmissionStatus.SUBMITTED;
@@ -399,28 +451,62 @@ export class SubmissionsService {
     if (stage.workflowKey === "build") {
       submission.githubUrl = team.githubRepoUrl;
       submission.content = { ...submission.content, briefId: team.briefId, schemaVersion: 1 };
+      Object.assign(submission, { evaluatedAt: null, evaluatedBy: null, evaluationNotes: null, feedback: null, score: null, approvedAt: null, approvedBy: null, approvalNotes: null, rejectedAt: null, rejectedBy: null, rejectionReason: null });
     }
     if (stage.workflowKey === "warmup") {
-      submission.content = { deploymentUrl: content.deploymentUrl, repositoryUrl: content.repositoryUrl, briefId: team.briefId, schemaVersion: 1 };
-      submission.githubUrl = content.repositoryUrl;
-      Object.assign(submission, { evaluatedAt: null, evaluatedBy: null, feedback: null, approvedAt: null, approvalNotes: null, rejectedAt: null, rejectionReason: null });
+      await this.resetWarmupReview(submission, team);
     }
+    if (stage.workflowKey !== "warmup") await this.submissionRepository.manager.update(EvaluationJob,
+      { teamId: team.id, stageId: stage.id, status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.FAILED]) },
+      { status: EvaluationJobStatus.CANCELLED, error: "A newer submission replaced this review" });
     const savedSubmission = await this.submissionRepository.save(submission);
     if (stage.teamTiming) await resolveTeamStageTiming(this.teamRepository.manager, team);
+    if (stage.workflowKey === "proposal" && stage.requiresAiEvaluation && this.evaluations) {
+      const job = await this.evaluations.recordProposalJob(this.submissionRepository.manager, stage, team, savedSubmission);
+      if (job) afterCommit(this, () => this.evaluations!.dispatchPendingJob(job.id));
+    }
     if (stage.workflowKey === "warmup") {
       const manager = this.submissionRepository.manager;
       const id = randomUUID();
-      await manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING }));
+      await manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING,
+        submissionContext: { submissionId: savedSubmission.id, submissionVersion: savedSubmission.version } }));
       if (this.evaluations) afterCommit(this, () => this.evaluations!.dispatchPendingJob(id));
     }
 
 
     // If stage requires manual approval, notify staff
-    if (stage.requiresManualApproval) {
+    if ((stage.requiresManualApproval || stage.workflowKey === "proposal") && stage.workflowKey !== "warmup" && !(stage.workflowKey === "proposal" && stage.requirements.proposalAiAutoApproval)) {
       await this.notifyStaffOfPendingApproval(savedSubmission, team, stage);
     }
 
     return savedSubmission;
+  }
+
+  private assertRevision(submission: Submission | null, expected?: number): void {
+    if (expected !== undefined && expected !== (submission?.version || 0)) throw new ConflictException("A teammate saved a newer version. Your changes are preserved; reload and review the latest submission before saving.");
+  }
+
+  private async assertEvaluationIdle(teamId: string, stageId: string): Promise<void> {
+    if (await this.submissionRepository.manager.existsBy(EvaluationJob, { teamId, stageId, status: EvaluationJobStatus.PROCESSING })) {
+      throw new ConflictException("AI evaluation is in progress. Wait for it to finish before editing or resubmitting.");
+    }
+  }
+
+  private async withEvaluationStatus(submission: Submission | null): Promise<Submission | null> {
+    if (submission && await this.submissionRepository.manager.existsBy(EvaluationJob, { teamId: submission.teamId, stageId: submission.stageId, status: EvaluationJobStatus.PROCESSING })) submission.evaluationStatus = "processing";
+    return submission;
+  }
+
+  private async resetWarmupReview(submission: Submission, team: Team): Promise<void> {
+    const content = submission.content;
+    submission.content = { deploymentUrl: content.deploymentUrl, repositoryUrl: content.repositoryUrl, testAccountShared: content.testAccountShared === true, briefId: team.briefId, schemaVersion: 2 };
+    submission.githubUrl = content.repositoryUrl;
+    Object.assign(submission, { evaluatedAt: null, evaluatedBy: null, evaluationNotes: null, feedback: null, score: null, approvedAt: null, approvedBy: null, approvalNotes: null, rejectedAt: null, rejectedBy: null, rejectionReason: null });
+    // Queued and running workers observe cancellation before committing their result.
+    await this.submissionRepository.manager.update(EvaluationJob, {
+      teamId: team.id, stageId: submission.stageId,
+      status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING, EvaluationJobStatus.FAILED]),
+    }, { status: EvaluationJobStatus.CANCELLED, error: "Warmup revised; the previous evaluation no longer applies" });
   }
 
   private async assertWorkflowSubmission(team: Team, stage: Stage, content: Record<string, any> | undefined, final: boolean, participantId: string) {
@@ -434,13 +520,19 @@ export class SubmissionsService {
       const errors = validateProgrammeForm(PROPOSAL_FIELDS, content || {}, final);
       if (errors.length) throw new BadRequestException(errors.join("; "));
     } else if (stage.workflowKey === "warmup") {
-      await assertProposalSubmitted(this.teamRepository.manager, team);
+      await assertProposalReadyForWarmup(this.teamRepository.manager, team);
       const { report } = await assertProblemChosen(this.teamRepository.manager, team.id);
-      if (!report.canStartChallenge) throw new BadRequestException(report.challengeIssues.map(issue => issue.message).join("; "));
+      const warmupIssues = report.challengeIssues.filter(issue => !isLearningCertificationIssue(issue));
+      if (warmupIssues.length) throw new BadRequestException(warmupIssues.map(issue => issue.message).join("; "));
       if (!stage.requirements.exerciseUrl) throw new BadRequestException("ATF has not configured the warmup exercise link yet");
       if (final) {
         try { if (typeof content?.deploymentUrl !== "string" || content.deploymentUrl.length > 2000) throw new Error(); const url = new URL(content.deploymentUrl); if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443") throw new Error(); } catch { throw new BadRequestException("Provide the public HTTPS URL of your deployed warmup web app"); }
-        if (typeof content?.repositoryUrl !== "string" || content.repositoryUrl.length > 500 || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(content?.repositoryUrl || "")) throw new BadRequestException("Provide the GitHub repository URL for your warmup app");
+        try {
+          if (typeof content?.repositoryUrl !== "string" || content.repositoryUrl.length > 500) throw new Error();
+          const url = new URL(content.repositoryUrl);
+          if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash || url.pathname === "/") throw new Error();
+        } catch { throw new BadRequestException("Provide the HTTPS link to the warmup source repository"); }
+        if (content?.testAccountShared !== undefined && content.testAccountShared !== true) throw new BadRequestException("Confirm that you shared a disposable test account with ATF");
       }
     } else if (stage.workflowKey === "build") {
       await assertProposalPassed(this.teamRepository.manager, team);
@@ -551,7 +643,7 @@ export class SubmissionsService {
     if (!submission) {
       throw new NotFoundException("Submission not found");
     }
-    return submission;
+    return (await this.withEvaluationStatus(submission))!;
   }
 
   async getTeamSubmissions(participantId: string): Promise<Submission[]> {
@@ -576,10 +668,9 @@ export class SubmissionsService {
       return null;
     }
 
-    return this.submissionRepository.findOne({
-      where: { teamId: team.id, stageId },
-      relations: ["stage"],
-    });
+    return this.withEvaluationStatus(await this.submissionRepository.findOne({
+      where: { teamId: team.id, stageId }, relations: ["stage"],
+    }));
   }
 
   async getSubmissions(query: SubmissionQueryDto): Promise<{
@@ -631,10 +722,11 @@ export class SubmissionsService {
     dto: EvaluateSubmissionDto,
   ): Promise<Submission> {
     let submission = await this.getSubmission(id);
-    if (submission.stage?.workflowKey === "proposal") {
+    if (["proposal", "warmup", "build"].includes(submission.stage?.workflowKey || "")) {
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       submission = await this.getSubmission(id);
     }
+    if (submission.stage?.workflowKey === "build") this.assertRevision(submission, dto.expectedVersion);
 
     if (submission.status === SubmissionStatus.DRAFT) {
       throw new BadRequestException("Cannot evaluate a draft submission");
@@ -642,8 +734,11 @@ export class SubmissionsService {
 
     if (submission.stage?.workflowKey === "warmup") throw new BadRequestException("Warmup results are recorded by AI evaluation");
     if (submission.stage?.workflowKey === "proposal") {
+      if (submission.stage.requirements?.proposalAiAutoApproval) throw new BadRequestException("AI makes proposal decisions for this stage");
       if (![SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.PENDING_APPROVAL, SubmissionStatus.EVALUATED, SubmissionStatus.LATE].includes(submission.status)) throw new BadRequestException("Submit the current proposal for review before scoring it");
-      if (!dto.criterionScores || Object.keys(dto.criterionScores).sort().join(",") !== "capacity,feasibility,impact,problem,responsible_ai,solution" || Object.values(dto.criterionScores).some(value => !Number.isFinite(value) || value < 0 || value > 5)) throw new BadRequestException("Score all six proposal criteria from 0 to 5");
+      if (dto.expectedVersion !== undefined && dto.expectedVersion !== submission.version) throw new BadRequestException("The proposal changed. Reload it before saving scores.");
+      if (submission.content.briefId !== submission.team?.briefId) throw new BadRequestException("The team brief changed; a new proposal is required");
+      if (!dto.criterionScores || Object.keys(dto.criterionScores).length !== PROPOSAL_REVIEW_CRITERIA.length || PROPOSAL_REVIEW_CRITERIA.some(({ id }) => !Number.isFinite(dto.criterionScores?.[id]) || dto.criterionScores![id] < 0 || dto.criterionScores![id] > 5)) throw new BadRequestException("Score all six proposal criteria from 0 to 5");
       submission.feedback = { ...dto.feedback, proposalScores: dto.criterionScores };
     } else if (dto.score === undefined) throw new BadRequestException("A score is required");
     submission.score = submission.stage?.workflowKey === "proposal" ? undefined : dto.score;
@@ -678,7 +773,7 @@ export class SubmissionsService {
       .createQueryBuilder("submission")
       .leftJoinAndSelect("submission.stage", "stage")
       .leftJoinAndSelect("submission.team", "team")
-      .where("(stage.requiresManualApproval = true OR stage.workflowKey = :proposal)", { proposal: "proposal" });
+      .where("(stage.requiresManualApproval = true OR stage.workflowKey IN (:...reviewSteps))", { reviewSteps: ["proposal", "warmup"] });
 
     if (query.stageId) {
       qb.andWhere("submission.stageId = :stageId", { stageId: query.stageId });
@@ -711,14 +806,40 @@ export class SubmissionsService {
     dto: ApproveSubmissionDto,
   ): Promise<Submission> {
     let submission = await this.getSubmission(id);
-    if (submission.stage?.workflowKey === "proposal") {
+    if (["proposal", "warmup", "build"].includes(submission.stage?.workflowKey || "")) {
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       submission = await this.getSubmission(id);
     }
+    if (submission.stage?.workflowKey === "build") this.assertRevision(submission, dto.expectedVersion);
 
     // Allow approval for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
-    if (stage?.workflowKey === "warmup") throw new BadRequestException("Warmup results are recorded by AI evaluation");
+    if (stage?.workflowKey === "warmup") {
+      const result = submission.feedback?.warmup;
+      if (!stage.isActive || submission.status !== SubmissionStatus.PENDING_APPROVAL || !result?.awaitingLiveReview) {
+        throw new BadRequestException("The warmup is not awaiting live verification");
+      }
+      const { team } = await assertProblemChosen(this.teamRepository.manager, submission.teamId);
+      await assertProposalReadyForWarmup(this.teamRepository.manager, team);
+      if (dto.expectedVersion !== submission.version || !warmupEvidenceIsCurrent(submission, stage, team)) {
+        throw new BadRequestException("The warmup submission or exercise changed. Reload it before reviewing.");
+      }
+      const requiredChecks = WARMUP_REVIEW_CHECKS.map(check => check.id);
+      if (dto.warmupChecks?.length !== requiredChecks.length || !requiredChecks.every(id => dto.warmupChecks?.includes(id))) {
+        throw new BadRequestException("Verify every required warmup check before marking it as passed");
+      }
+      result.passed = true;
+      result.awaitingLiveReview = false;
+      result.verifiedChecks = requiredChecks;
+      submission.status = SubmissionStatus.EVALUATED;
+      submission.evaluatedAt = submission.approvedAt = new Date();
+      submission.evaluatedBy = submission.approvedBy = approverId;
+      submission.approvalNotes = dto.approvalNotes;
+      const saved = await this.submissionRepository.save(submission);
+      await reconcileTeamBuildActivation(this.teamRepository.manager, submission.teamId, "warmup_evaluation");
+      await this.notifyTeamOfApprovalResult(saved, true, dto.approvalNotes);
+      return saved;
+    }
     const canApprove = 
       submission.status === SubmissionStatus.PENDING_APPROVAL ||
       (submission.status === SubmissionStatus.LATE && stage?.requiresManualApproval) || (stage?.workflowKey === "proposal" && submission.status === SubmissionStatus.EVALUATED);
@@ -728,6 +849,8 @@ export class SubmissionsService {
     }
 
     if (stage?.workflowKey === "proposal") {
+      if (stage.requirements?.proposalAiAutoApproval) throw new BadRequestException("AI makes proposal decisions for this stage");
+      if (dto.expectedVersion !== undefined && dto.expectedVersion !== submission.version) throw new BadRequestException("The proposal changed. Reload it before approving.");
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       const { team, report } = await assertProblemChosen(this.teamRepository.manager, submission.teamId);
       if (submission.content.briefId !== team.briefId) throw new BadRequestException("The team brief changed; a new proposal is required");
@@ -754,17 +877,26 @@ export class SubmissionsService {
     dto: RejectSubmissionDto,
   ): Promise<Submission> {
     let submission = await this.getSubmission(id);
-    if (submission.stage?.workflowKey === "proposal") {
+    if (["proposal", "warmup", "build"].includes(submission.stage?.workflowKey || "")) {
       await this.teamRepository.manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [submission.teamId]);
       submission = await this.getSubmission(id);
     }
+    if (submission.stage?.workflowKey === "build") this.assertRevision(submission, dto.expectedVersion);
 
     // Allow rejection for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
-    if (stage?.workflowKey === "warmup") throw new BadRequestException("Warmup results are recorded by AI evaluation");
+    if (stage?.workflowKey === "warmup") {
+      const result = submission.feedback?.warmup;
+      if (submission.status !== SubmissionStatus.PENDING_APPROVAL || !result?.awaitingLiveReview || dto.expectedVersion !== submission.version || !dto.rejectionReason.trim()) {
+        throw new BadRequestException("Reload the warmup awaiting live verification and explain what needs to change");
+      }
+      result.awaitingLiveReview = false;
+    }
+    if (stage?.workflowKey === "proposal" && stage.requirements?.proposalAiAutoApproval) throw new BadRequestException("AI makes proposal decisions for this stage");
+    if (stage?.workflowKey === "proposal" && dto.expectedVersion !== undefined && dto.expectedVersion !== submission.version) throw new BadRequestException("The proposal changed. Reload it before requesting changes.");
     const canReject = 
       submission.status === SubmissionStatus.PENDING_APPROVAL ||
-      (submission.status === SubmissionStatus.LATE && stage?.requiresManualApproval) || (stage?.workflowKey === "proposal" && [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED].includes(submission.status));
+      (submission.status === SubmissionStatus.LATE && stage?.requiresManualApproval) || (["proposal", "build"].includes(stage?.workflowKey || "") && [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED, SubmissionStatus.LATE].includes(submission.status));
 
     if (!canReject) {
       throw new BadRequestException("Submission is not pending approval");
@@ -775,6 +907,11 @@ export class SubmissionsService {
     submission.rejectedBy = rejecterId;
     submission.rejectionReason = dto.rejectionReason;
 
+    if (stage?.workflowKey) {
+      await this.submissionRepository.manager.update(EvaluationJob, { teamId: submission.teamId, stageId: submission.stageId, status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) }, { status: EvaluationJobStatus.CANCELLED, error: "Changes requested by ATF" });
+      const team = await this.teamRepository.findOneByOrFail({ id: submission.teamId });
+      await grantStageCorrection(this.teamRepository.manager, team, stage, rejecterId);
+    }
     const savedSubmission = await this.submissionRepository.save(submission);
     // Notify team members
     await this.notifyTeamOfApprovalResult(savedSubmission, false, undefined, dto.rejectionReason);

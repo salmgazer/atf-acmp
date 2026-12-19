@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
   ServiceUnavailableException,
   Logger,
   Inject,
@@ -19,6 +20,8 @@ import {
   ScheduledSessionStatus,
   MentorPayment,
   MentorPaymentStatus,
+  MentorClaim,
+  MentorClaimStatus,
 } from "@/database/entities/mentor.entity";
 import { Team, TeamStatus, TeamMember } from "@/database/entities/team.entity";
 import { Cohort } from "@/database/entities/cohort.entity";
@@ -31,6 +34,7 @@ import { OneSignalService } from "@/modules/notifications/onesignal.service";
 import { EmailService } from "@/email/email.service";
 import { ConfigService } from "@nestjs/config";
 import { Transactional, afterCommit } from '@/common/decorators/transactional.decorator';
+import { assertMentorAccess, mentorAccessForTeam } from '@/common/services/mentor-access';
 import {
   CreateMentorDto,
   UpdateMentorDto,
@@ -682,6 +686,10 @@ export class MentorsService {
     }
 
     // Check if team already has a mentor
+    if (mentor.status !== MentorStatus.ACTIVE || mentor.cohortId !== team.cohortId) {
+      throw new ForbiddenException("An active mentor from the team's cohort is required");
+    }
+    await assertMentorAccess(this.teamRepository.manager, team.id);
     const existingAssignment = await this.assignmentRepository.findOne({
       where: { teamId: dto.teamId, isActive: true },
     });
@@ -817,44 +825,34 @@ export class MentorsService {
   }
 
   async getMentorTeams(mentorId: string): Promise<Team[]> {
-    // Get teams through scheduled/booked sessions (the new connection method)
-    // A team is connected to a mentor when they have booked sessions together
-    const scheduledSessions = await this.scheduledSessionRepository.find({
-      where: { mentorId },
-      relations: [
-        "team",
-        "team.members",
-        "team.members.participant",
-        "team.brief",
-        "team.brief.organization",
-      ],
-    });
-
-    // Get unique teams from scheduled sessions
-    const teamMap = new Map<string, Team>();
-    for (const session of scheduledSessions) {
-      if (session.team && !teamMap.has(session.team.id)) {
-        teamMap.set(session.team.id, session.team);
-      }
-    }
-
-    return Array.from(teamMap.values());
+    // Cancelled bookings are history, not evidence of a current connection.
+    const claims = await this.teamRepository.manager.getRepository(MentorClaim)
+      .createQueryBuilder("claim").where("claim.mentorId = :mentorId", { mentorId })
+      .andWhere("claim.status = :status", { status: MentorClaimStatus.ACTIVE })
+      .andWhere("(claim.sessionCount > 0 OR claim.expiresAt > :now)", { now: new Date() }).getMany();
+    const assignments = await this.assignmentRepository.findBy({ mentorId, isActive: true });
+    const ids = [...new Set([...claims, ...assignments].map(connection => connection.teamId))];
+    if (!ids.length) return [];
+    const teams = await this.teamRepository.find({ where: { id: In(ids) },
+      relations: ["members", "members.participant", "brief", "brief.organization"] });
+    return Promise.all(teams.map(async team => {
+      const access = await mentorAccessForTeam(this.teamRepository.manager, team.id);
+      return Object.assign(team, { mentorAccessUnlocked: access.unlocked, mentorAccessReason: access.reason });
+    }));
   }
 
   async getTeamMentor(teamId: string): Promise<Mentor | null> {
-    // Get mentor through scheduled sessions (the new connection method)
-    // Returns the mentor from the most recent booked session with this team
-    const session = await this.scheduledSessionRepository.findOne({
-      where: { teamId },
-      relations: ["mentor"],
-      order: { scheduledAt: "DESC" },
-    });
-
-    return session?.mentor || null;
+    await assertMentorAccess(this.teamRepository.manager, teamId);
+    const claim = await this.teamRepository.manager.getRepository(MentorClaim).findOne({
+      where: { teamId, status: MentorClaimStatus.ACTIVE }, relations: ["mentor"] });
+    if (claim && !claim.isExpired()) return claim.mentor;
+    const assignment = await this.assignmentRepository.findOne({ where: { teamId, isActive: true }, relations: ["mentor"] });
+    return assignment?.mentor ?? null;
   }
 
   // ============ Sessions ============
 
+  @Transactional()
   async createSession(mentorId: string, dto: CreateSessionDto): Promise<MentorSession> {
     // Verify the team exists
     const team = await this.teamRepository.findOne({
@@ -864,6 +862,16 @@ export class MentorsService {
     if (!team) {
       throw new NotFoundException("Team not found");
     }
+
+    const mentor = await this.mentorRepository.findOneBy({ id: mentorId });
+    if (!mentor || mentor.status !== MentorStatus.ACTIVE || mentor.cohortId !== team.cohortId) {
+      throw new ForbiddenException("An active mentor from the team's cohort is required");
+    }
+    await assertMentorAccess(this.teamRepository.manager, team.id);
+    const claim = await this.teamRepository.manager.getRepository(MentorClaim).findOneBy({ mentorId, teamId: team.id, status: MentorClaimStatus.ACTIVE });
+    const assignment = await this.assignmentRepository.findOneBy({ mentorId, teamId: team.id, isActive: true });
+    if ((!claim || claim.isExpired()) && !assignment) throw new ForbiddenException("This mentor has no active connection to this team");
+    if (new Date(dto.sessionDate).getTime() > Date.now()) throw new BadRequestException("A session log cannot be dated in the future");
 
     const session = this.sessionRepository.create({
       mentorId,

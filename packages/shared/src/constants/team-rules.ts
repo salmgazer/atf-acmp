@@ -18,6 +18,9 @@ export interface TeamRuleCohort {
   teamRuleDeadlines?: { joining?: string | null; certification?: string | null };
 }
 export interface TeamRuleIssue { code: string; message: string; participantId?: string }
+export const isLearningCertificationIssue = ({ code }: TeamRuleIssue) =>
+  code === "certificate" || code === "certificate_date" || code === "certificate_deadline";
+
 export interface TeamRuleReport {
   buildActivation?: { mode: "automatic" | "manual"; ready: boolean; started: boolean; blockers: string[] };
   timingMode?: "fixed" | "rolling"; formationOpen?: boolean;
@@ -89,7 +92,7 @@ export function evaluateTeamRules(cohort: TeamRuleCohort, members: TeamRuleParti
   if (!competitionCountry || !countries.some(country => country.toLowerCase() === competitionCountry.toLowerCase())) add("competition_country", "Choose a competition country where at least one member lives");
   const problemCountry = normalizeTeamCountry(options.problemCountry);
   if (options.hasBrief && (!problemCountry || problemCountry.toLowerCase() !== competitionCountry.toLowerCase())) add("problem_country", "The assigned problem must be based in the team's competition country");
-  const challengeIssues = [...registrationIssues];
+  const challengeIssues = registrationIssues.filter(issue => !(cohort.status === "evaluation" && options.registeredAt && issue.code === "cohort_inactive"));
   if (!options.registeredAt) challengeIssues.push({ code: "unregistered", message: "Register the team before starting the challenge" });
   if (!options.hasBrief) challengeIssues.push({ code: "brief", message: "An approved challenge brief must be assigned" });
   if (cohort.stageTimingMode !== "rolling" && (!certificateDeadline || !Number.isFinite(Date.parse(certificateDeadline || "")))) challengeIssues.push({ code: "certificate_deadline", message: "Staff must select a learning-certification deadline stage for this cohort" });

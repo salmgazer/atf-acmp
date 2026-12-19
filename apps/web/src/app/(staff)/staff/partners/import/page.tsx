@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalPageHeader } from "@/components/ui/portal-page";
 import { SubmissionImportPanel } from "@/components/partners/submission-import-panel";
 import { useState, useCallback } from "react";
 import Link from "next/link";
@@ -23,7 +24,6 @@ import {
 } from "@/lib/api/hooks/use-organizations";
 import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import {
-  ArrowLeft,
   Upload,
   FileSpreadsheet,
   CheckCircle,
@@ -169,20 +169,8 @@ function ImportPartnersContent() {
     <StaffLayout>
       <div className="w-full space-y-6">
         {/* Header */}
-        <div className="flex items-center gap-4">
-          <Link
-            href="/staff/partners"
-            className="p-2 rounded-lg hover:bg-muted text-muted-foreground"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-          <div>
-            <h1 className="text-2xl font-semibold text-foreground">Import Partners</h1>
-            <p className="text-sm text-muted-foreground">
-              Bulk import partners from CSV file or paste data directly
-            </p>
-          </div>
-        </div>
+        <PortalBackLink href="/staff/partners">Back to partners</PortalBackLink>
+        <PortalPageHeader title="Import Partners" description="Bulk import partners from CSV file or paste data directly" />
 
         <div role="group" aria-label="Partner import mode" className="flex flex-wrap gap-2">
           <Button variant={mode === "partners" ? "default" : "outline"} onClick={() => setMode("partners")}>Partners only</Button>
@@ -304,7 +292,7 @@ function ImportPartnersContent() {
               </Button>
             </div>
 
-            <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <div role="region" aria-label="Partner import preview" tabIndex={0} className="staff-table-scroll rounded-xl border border-border bg-card">
               <table className="w-full text-sm">
                 <thead className="bg-muted">
                   <tr>

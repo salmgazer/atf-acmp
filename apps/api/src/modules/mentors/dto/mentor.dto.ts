@@ -5,6 +5,9 @@ import {
   IsEmail,
   IsOptional,
   IsArray,
+  ArrayMinSize,
+  ArrayMaxSize,
+  ArrayUnique,
   IsNumber,
   IsUUID,
   IsEnum,
@@ -478,6 +481,9 @@ export class CreateMentorPaymentDto {
   @ApiPropertyOptional({ description: "IDs of ScheduledSessions included in this payment" })
   @IsOptional()
   @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ArrayUnique()
   @IsUUID("4", { each: true })
   sessionIds?: string[];
 

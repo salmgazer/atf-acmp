@@ -9,8 +9,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { X } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 interface LeaderboardFiltersProps {
+  className?: string;
   verticals: Array<{ id: string; name: string }>;
   countries: string[];
   selectedVertical?: string;
@@ -21,6 +23,7 @@ interface LeaderboardFiltersProps {
 }
 
 export function LeaderboardFilters({
+  className,
   verticals,
   countries,
   selectedVertical,
@@ -32,12 +35,12 @@ export function LeaderboardFilters({
   const hasFilters = !!selectedVertical || !!selectedCountry;
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className={cn("flex flex-wrap items-center gap-3", className)}>
       <Select
         value={selectedVertical || "all"}
         onValueChange={(v) => onVerticalChange(v === "all" ? undefined : v)}
       >
-        <SelectTrigger className="w-[180px]">
+        <SelectTrigger className="w-[180px]" aria-label="Vertical">
           <SelectValue placeholder="All Verticals" />
         </SelectTrigger>
         <SelectContent>
@@ -54,7 +57,7 @@ export function LeaderboardFilters({
         value={selectedCountry || "all"}
         onValueChange={(v) => onCountryChange(v === "all" ? undefined : v)}
       >
-        <SelectTrigger className="w-[180px]">
+        <SelectTrigger className="w-[180px]" aria-label="Country">
           <SelectValue placeholder="All Countries" />
         </SelectTrigger>
         <SelectContent>

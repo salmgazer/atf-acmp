@@ -39,7 +39,7 @@ function UndertakingDialog({ status }: { status: ParticipantBriefUndertakingStat
     <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-3xl flex-col gap-4 overflow-y-auto p-4 sm:p-6 [&>button:last-child]:hidden" onEscapeKeyDown={event => event.preventDefault()} onPointerDownOutside={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
       <div className="space-y-2">
         <DialogTitle>Data use and confidentiality undertaking</DialogTitle>
-        <DialogDescription>Before continuing, personally review and accept this undertaking for your assigned brief.</DialogDescription>
+        <DialogDescription>Before continuing, personally review and accept this undertaking for the brief your team is working on. Your acceptance records your agreement to these terms.</DialogDescription>
         <p className="text-sm"><strong>{status.assignment!.teamName}</strong> · {status.assignment!.briefTitle}</p>
         <a href={status.pdfPath} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">Open the original PDF</a>
       </div>
@@ -53,7 +53,7 @@ function UndertakingDialog({ status }: { status: ParticipantBriefUndertakingStat
         </div>
         <div className="space-y-3 text-sm">
           {["I confirm that I am 18 years of age or older.", "I confirm that all information I have provided to ATF, including my date of birth, is true and accurate.", "I have fully read and agree to abide by all the terms of this undertaking."].map((text, index) => <label key={text} className="flex cursor-pointer items-start gap-3"><Checkbox className="mt-0.5 shrink-0" checked={confirmed[index]} disabled={accept.isPending} onCheckedChange={checked => setConfirmed(values => values.map((value, i) => i === index ? checked === true : value))} /><span>{text}</span></label>)}
-          <p className="text-xs text-muted-foreground">Your name, acceptance time, document version and assigned brief will be recorded. Each teammate accepts individually.</p>
+          <p className="text-xs text-muted-foreground">Your name, acceptance time, document version and current brief will be recorded. Each teammate accepts individually.</p>
         </div>
         {accept.isError && <p role="alert" className="text-sm text-destructive">{accept.error.message || "Unable to record your acceptance. Please try again."}</p>}
         <Button disabled={!confirmed.every(Boolean) || accept.isPending || leaving} onClick={() => accept.mutate(status)}>{accept.isPending ? "Recording acceptance…" : "I Accept"}</Button>

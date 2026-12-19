@@ -502,15 +502,14 @@ function ChatContent() {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Cohort Filter */}
-      <div className="flex items-center gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <span className="text-sm text-muted-foreground">Filter by cohort:</span>
         <Select
           value={effectiveCohortId || "all"}
           onValueChange={(value) => setLocalCohortId(value === "all" ? undefined : value)}
         >
-          <SelectTrigger className="w-[250px]">
+          <SelectTrigger aria-label="Chat cohort" className="w-full sm:w-60">
             <SelectValue placeholder="All cohorts" />
           </SelectTrigger>
           <SelectContent>
@@ -524,11 +523,11 @@ function ChatContent() {
         </Select>
       </div>
 
-      <div className="h-[calc(90vh-12rem)] flex rounded-xl border border-border/50 bg-card overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden rounded-2xl border bg-card shadow-sm">
         {/* Sidebar */}
         <div
           className={cn(
-            "w-full lg:w-80 border-r border-border/50 bg-background",
+            "min-w-0 w-full shrink-0 bg-card lg:w-72 lg:border-r",
             mobileShowChat ? "hidden lg:block" : "block"
           )}
         >
@@ -543,7 +542,7 @@ function ChatContent() {
         {/* Chat View */}
         <div
           className={cn(
-            "flex-1 bg-background",
+            "min-w-0 flex-1 bg-background",
             mobileShowChat ? "block" : "hidden lg:block"
           )}
         >
@@ -561,11 +560,11 @@ function ChatContent() {
 export default function StaffChatPage() {
   return (
     <ProtectedRoute portal="staff">
-      <StaffLayout>
-        <div className="space-y-4">
+      <StaffLayout noPadding>
+        <div className="flex h-full min-h-0 flex-col gap-3 px-3 py-3 sm:px-6 sm:py-5 lg:px-8">
           {/* Header */}
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Chat</h1>
+            <h1 className="staff-page-title">Chat</h1>
             <p className="text-muted-foreground mt-1">
               Communicate with teams, mentors, and staff
             </p>

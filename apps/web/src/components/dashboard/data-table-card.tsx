@@ -68,7 +68,7 @@ export function DataTableCard<T extends object>({
           {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
         </div>
       )}
-      <div className="overflow-x-auto">
+      <div role="region" aria-label={title || "Table results"} tabIndex={0} className="staff-table-scroll">
         <table className="w-full">
           <thead>
             <tr className="border-b bg-muted/50">

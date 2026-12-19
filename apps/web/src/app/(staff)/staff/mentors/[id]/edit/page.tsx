@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalPageHeader, PortalRecordState } from "@/components/ui/portal-page";
 import { use, useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,7 +28,6 @@ import {
 } from "@/lib/api/hooks/use-mentors";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import {
-  ArrowLeft,
   Loader2,
   Plus,
   X,
@@ -45,7 +45,7 @@ function EditMentorContent({ id }: { id: string }) {
   const [formData, setFormData] = useState<UpdateMentorDto>({});
   const [isInitialized, setIsInitialized] = useState(false);
 
-  const { data: mentor, isLoading, error } = useMentor(id);
+  const { data: mentor, isLoading, error, refetch } = useMentor(id);
   const { data: verticalsData } = useVerticals(mentor?.cohortId);
   const verticals = verticalsData || [];
 
@@ -167,24 +167,12 @@ function EditMentorContent({ id }: { id: string }) {
     });
   };
 
-  if (isLoading) {
+  if (isLoading || !mentor) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !mentor) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Mentor not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/mentors">Back to Mentors</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+          <PortalRecordState record="mentor" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -192,21 +180,10 @@ function EditMentorContent({ id }: { id: string }) {
 
   return (
     <StaffLayout>
-      <div className="max-w-2xl mx-auto space-y-6">
+      <div className="mx-auto w-full max-w-3xl space-y-6">
         {/* Header */}
-        <div className="flex items-center gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link href={`/staff/mentors/${id}`}>
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Edit Mentor</h1>
-            <p className="text-muted-foreground">
-              Update {mentor.firstName} {mentor.lastName}&apos;s profile
-            </p>
-          </div>
-        </div>
+        <PortalBackLink href={`/staff/mentors/${id}`}>Back to mentor</PortalBackLink>
+        <PortalPageHeader title="Edit Mentor" description={`Update ${mentor.firstName} ${mentor.lastName}’s profile`} />
 
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Profile Picture */}

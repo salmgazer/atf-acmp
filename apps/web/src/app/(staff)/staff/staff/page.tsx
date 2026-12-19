@@ -511,7 +511,7 @@ function StaffContent() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Staff Management</h1>
+          <h1 className="staff-page-title">Staff Management</h1>
           <p className="text-sm text-muted-foreground">
             Manage team members and their access levels
           </p>
@@ -610,8 +610,8 @@ function StaffContent() {
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
             </div>
           ) : staffList && staffList.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full">
+            <div role="region" aria-label="Staff accounts" tabIndex={0} className="staff-table-scroll overflow-x-auto">
+              <table className="staff-table-actions w-full">
                 <thead>
                   <tr className="border-b border-border bg-muted/50">
                     <th className="p-4 text-left text-sm font-medium text-muted-foreground">

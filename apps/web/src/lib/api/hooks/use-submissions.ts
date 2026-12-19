@@ -14,6 +14,7 @@ export interface FileUrl {
 }
 
 export interface Submission {
+  evaluationStatus?: "processing";
   id: string;
   teamId: string;
   stageId: string;
@@ -30,7 +31,9 @@ export interface Submission {
   evaluatedAt?: string;
   evaluationNotes?: string;
   feedback?: {
+    warmup?: { passed: boolean; awaitingLiveReview?: boolean; verifiedChecks?: string[]; qualityScore?: number; summary: string };
     proposalScores?: Record<string, number>;
+    proposalDecisionSource?: "ai";
     strengths?: string[];
     improvements?: string[];
     comments?: string;
@@ -55,6 +58,7 @@ export interface Submission {
 }
 
 export interface SaveDraftInput {
+  expectedVersion?: number;
   stageId: string;
   content?: Record<string, any>;
   fileUrls?: FileUrl[];
@@ -62,6 +66,7 @@ export interface SaveDraftInput {
 }
 
 export interface SubmitInput {
+  expectedVersion?: number;
   stageId: string;
   content?: Record<string, any>;
   fileUrls?: FileUrl[];
@@ -88,7 +93,7 @@ export function useMySubmissions() {
 // Get my submission for a specific stage
 export function useMySubmissionForStage(stageId: string, poll = false) {
   return useQuery({
-    refetchInterval: query => poll && ["submitted", "late"].includes(query.state.data?.status || "") ? 5000 : false,
+    refetchInterval: poll ? 5000 : false,
     queryKey: submissionKeys.myStage(stageId),
     queryFn: async () => {
       const submission = await api.get<Submission | null | "">(`/submissions/my/stage/${stageId}`);
@@ -237,8 +242,8 @@ export function useAdminSubmission(id: string) {
 export function useApproveSubmission() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, approvalNotes }: { id: string; approvalNotes?: string }) =>
-      api.post<AdminSubmission>(`/admin/submissions/${id}/approve`, { approvalNotes }),
+    mutationFn: ({ id, approvalNotes, expectedVersion, warmupChecks }: { id: string; approvalNotes?: string; expectedVersion?: number; warmupChecks?: string[] }) =>
+      api.post<AdminSubmission>(`/admin/submissions/${id}/approve`, { approvalNotes, expectedVersion, warmupChecks }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminSubmissionKeys.all });
       toast.success("Submission approved");
@@ -253,8 +258,8 @@ export function useApproveSubmission() {
 export function useRejectSubmission() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, rejectionReason }: { id: string; rejectionReason: string }) =>
-      api.post<AdminSubmission>(`/admin/submissions/${id}/reject`, { rejectionReason }),
+    mutationFn: ({ id, rejectionReason, expectedVersion }: { id: string; rejectionReason: string; expectedVersion?: number }) =>
+      api.post<AdminSubmission>(`/admin/submissions/${id}/reject`, { rejectionReason, expectedVersion }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: adminSubmissionKeys.all });
       toast.success("Submission rejected");

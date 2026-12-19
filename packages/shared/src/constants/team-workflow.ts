@@ -9,6 +9,35 @@ export const TEAM_WORKFLOW_STEPS = [
 ] as const;
 export type TeamWorkflowStep = typeof TEAM_WORKFLOW_STEPS[number]["key"];
 export type FormAnswers = Record<string, unknown>;
+
+export const WARMUP_REVIEW_CHECKS = [
+  { id: "deployment", label: "The submitted app serves the intended to-do app at a public HTTPS URL on desktop and mobile." },
+  { id: "authentication", label: "Sign-up, login and logout work. Sessions survive refresh, signed-out visitors are sent to login, and empty fields, wrong credentials and duplicate accounts show clear errors." },
+  { id: "lists", label: "A signed-in user can create, rename and delete a named list, with confirmation before deletion, and sees only their own lists." },
+  { id: "items", label: "Users can add, edit, complete, reopen and delete items. They can distinguish completed items, and each list displays the correct number of open items." },
+  { id: "data", label: "The source shows server-side storage and ownership checks. The same account sees its data in a separate browser session, and a different account can access only its own data." },
+  { id: "security", label: "The source shows password hashing or managed authentication. Credentials and secrets are kept out of the repository, and the deployed app uses HTTPS." },
+  { id: "usability", label: "A first-time user can sign up, create a list and complete an item without instructions on a phone and a desktop." },
+  { id: "deliverables", label: "The reviewable repo includes a README describing the app, stack, hosting, local setup and known issues. A disposable test login has at least one list with completed and open items." },
+] as const;
+
+export const PROPOSAL_REVIEW_RUBRIC_VERSION = 1;
+export const PROPOSAL_REVIEW_CRITERIA = [
+  { id: "problem", name: "Understanding of the problem", description: "Explain the approved brief, intended users and what the team learned about their needs." },
+  { id: "solution", name: "Solution and AI fit", description: "Describe a useful workflow and justify the AI approach against simpler options." },
+  { id: "feasibility", name: "Feasibility and delivery", description: "Set realistic scope, milestones, testing, resource needs and delivery risk mitigations." },
+  { id: "responsible_ai", name: "Responsible AI", description: "Identify data access and permissions, risks to users and credible safeguards." },
+  { id: "impact", name: "Impact and post-challenge plan", description: "Identify beneficiaries, measurable targets and a credible plan for continuation." },
+  { id: "capacity", name: "Team capacity", description: "Show relevant skills, realistic time commitments and a plan to fill gaps." },
+] as const;
+
+export interface ProposalEvaluationContext {
+  submissionId: string;
+  submissionVersion: number;
+  briefId: string;
+  briefAssignmentId: string;
+  rubricVersion: number;
+}
 export interface ProgrammeField {
   name: string; section: string; label: string;
   type?: "text" | "email" | "number" | "select" | "checkbox" | "checks" | "milestones" | "indicators" | "links";

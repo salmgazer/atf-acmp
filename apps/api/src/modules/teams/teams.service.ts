@@ -2,6 +2,7 @@ import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignmen
 import { assertBriefNotRejected, briefRejectionIssue } from "@/common/services/brief-rejections";
 import { builderRequirementForTeam } from "@acmp/shared";
 import { validateTeamName } from "@/common/services/team-names";
+import { backfillCapacity } from "@/common/services/team-recruitment";
 import { assertProposalPassed, isPoolBrief } from "@/common/services/team-workflow";
 import { assertParticipantTeamAdmission, assertMemberAdmission, teamRuleContext, clearTeamRegistration, teamBuildActivation, reconcileTeamBuildActivation } from "@/common/services/team-rules";
 import { ATF_TEAM_MAX, canShareTeam, evaluateTeamRules, normalizeTeamCountry, TeamBriefPreference, isQualifiedBuilder, hasNonComputingStudy, GITHUB_USERNAME_PATTERN, type ParticipantPeerProfile } from "@acmp/shared";
@@ -97,6 +98,14 @@ export class TeamsService {
       },
     });
     await this.briefRepository.update(briefId, { teamsCount: count });
+  }
+
+  private async releasePendingAtCapacity(teamId: string, maximum: number): Promise<void> {
+    // Admission holds the team lock until the confirmed member and cleanup are committed.
+    const confirmed = await this.memberRepository.countBy({ teamId, status: TeamMemberStatus.CONFIRMED });
+    if (confirmed >= maximum) {
+      await this.memberRepository.delete({ teamId, status: TeamMemberStatus.PENDING, deletedAt: IsNull() });
+    }
   }
 
   // ============ Team CRUD ============
@@ -265,24 +274,6 @@ export class TeamsService {
   async joinByInviteCode(inviteCode: string, participantId: string): Promise<Team> {
     const team = await this.findByInviteCode(inviteCode);
 
-    // Check if team is still forming
-    if (team.status !== TeamStatus.FORMING) {
-      throw new BadRequestException("Team is no longer accepting new members");
-    }
-
-    // Get cohort for team size limits
-    const cohort = await this.cohortRepository.findOne({
-      where: { id: team.cohortId },
-    });
-
-    // Check team size (count only confirmed members)
-    const confirmedMemberCount = team.members.filter(
-      (m) => m.status === TeamMemberStatus.CONFIRMED
-    ).length;
-    if (confirmedMemberCount >= Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX)) {
-      throw new BadRequestException("Team has reached maximum capacity");
-    }
-
     // Verify participant exists and is in the same cohort
     const participant = await this.participantRepository.findOne({
       where: { id: participantId, cohortId: team.cohortId },
@@ -303,7 +294,7 @@ export class TeamsService {
     }
 
     // Add as PENDING member (requires team lead approval)
-    await assertMemberAdmission(this.teamRepository.manager, team.id, participantId);
+    await assertMemberAdmission(this.teamRepository.manager, team.id, participantId, true);
 
     const member = this.memberRepository.create({
       teamId: team.id,
@@ -375,7 +366,7 @@ export class TeamsService {
     const team = await this.findOne(teamId);
 
     // Verify confirmer is team lead or co-lead
-    const confirmerMember = team.members.find((m) => m.participantId === confirmedBy);
+    const confirmerMember = team.members.find((m) => m.participantId === confirmedBy && m.status === TeamMemberStatus.CONFIRMED);
     if (!confirmerMember || ![TeamRole.LEAD, TeamRole.CO_LEAD].includes(confirmerMember.role)) {
       throw new ForbiddenException("Only team leads or co-leads can confirm members");
     }
@@ -397,7 +388,8 @@ export class TeamsService {
     const confirmedMemberCount = team.members.filter(
       (m) => m.status === TeamMemberStatus.CONFIRMED
     ).length;
-    if (confirmedMemberCount >= Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX)) {
+    const maximum = Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX);
+    if (confirmedMemberCount >= maximum) {
       throw new BadRequestException("Team has reached maximum capacity");
     }
 
@@ -405,9 +397,10 @@ export class TeamsService {
 
     // Atomic transition: a concurrent withdrawal must never be resurrected by save().
     const confirmation = { status: TeamMemberStatus.CONFIRMED, confirmedAt: new Date(), confirmedBy };
-    const updated = await this.memberRepository.update({ id: pendingMember.id, teamId, status: TeamMemberStatus.PENDING }, confirmation);
+    const updated = await this.memberRepository.update({ id: pendingMember.id, teamId, status: TeamMemberStatus.PENDING, deletedAt: IsNull() }, confirmation);
     if (!updated.affected) throw new ConflictException("This join request changed. Refresh the team before confirming it.");
     Object.assign(pendingMember, confirmation);
+    await this.releasePendingAtCapacity(teamId, maximum);
     await clearTeamRegistration(this.teamRepository.manager, teamId);
 
     // Now update participant status to ASSIGNED
@@ -485,7 +478,8 @@ export class TeamsService {
     });
 
     // Remove the pending membership
-    await this.memberRepository.remove(pendingMember);
+    const removed = await this.memberRepository.delete({ id: pendingMember.id, teamId, status: TeamMemberStatus.PENDING, deletedAt: IsNull() });
+    if (!removed.affected) throw new ConflictException("This join request changed. Refresh the team before declining it.");
 
     // Send push notification and in-app notification to the declined member
     if (participant) {
@@ -861,12 +855,11 @@ export class TeamsService {
     const profiles = requester && ids.length ? await this.participantRepository.find({ where: { id: In(ids), cohortId }, relations: ["preference"] }) : [];
     const byId = new Map(profiles.map(profile => [profile.id, profile]));
 
-    // Filter to only teams with available spots (count only confirmed members)
     return teams.filter((team) => {
+      if (!backfillCapacity(team, maxTeamSize).availableSlots) return false;
       const confirmed = team.members.filter(
         (m) => m.status === TeamMemberStatus.CONFIRMED
       );
-      if (confirmed.length >= maxTeamSize) return false;
       if (!requester) return true;
       const members = confirmed.map(member => byId.get(member.participantId));
       return members.every((member): member is Participant => !!member)
@@ -945,8 +938,13 @@ export class TeamsService {
     const { team, members } = await teamRuleContext(this.teamRepository.manager, id);
     if (team.status === TeamStatus.DISQUALIFIED) throw new BadRequestException("Disqualified teams cannot register");
     const country = normalizeTeamCountry(competitionCountry);
-    const report = evaluateTeamRules(team.cohort, members, { builderPolicy: builderRequirementForTeam(team.builderPolicy), competitionCountry: country, hasBrief: !!team.briefId, problemCountry: team.brief ? briefCountry(team.brief) : undefined });
-    if (!report.canRegister) throw new BadRequestException(report.registrationIssues.map(issue => issue.message).join("; "));
+    const report = evaluateTeamRules(team.cohort, members, { registeredAt: team.registeredAt, challengeStartedAt: team.challengeStartedAt, builderPolicy: builderRequirementForTeam(team.builderPolicy), competitionCountry: country, hasBrief: !!team.briefId, problemCountry: team.brief ? briefCountry(team.brief) : undefined });
+    const issues = report.registrationIssues.filter(issue => !(team.registeredAt && team.cohort.status === "evaluation" && issue.code === "cohort_inactive"));
+    if (issues.length) throw new BadRequestException(issues.map(issue => issue.message).join("; "));
+    if (team.registeredAt) {
+      if (country !== normalizeTeamCountry(team.competitionCountry)) throw new BadRequestException("This team is already registered. Ask staff before changing its competition country.");
+      return this.findOne(id);
+    }
     await this.teamRepository.update(id, { competitionCountry: country, registeredAt: new Date(), challengeStartedAt: null, status: TeamStatus.FORMING });
     return this.findOne(id);
   }
@@ -1125,7 +1123,8 @@ export class TeamsService {
     });
 
     // Check team size
-    if (team.members.filter(member => member.status === TeamMemberStatus.CONFIRMED).length >= Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX)) {
+    const maximum = Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX);
+    if (team.members.filter(member => member.status === TeamMemberStatus.CONFIRMED).length >= maximum) {
       throw new BadRequestException("Team has reached maximum capacity");
     }
 
@@ -1156,6 +1155,7 @@ export class TeamsService {
     });
 
     await this.memberRepository.save(member);
+    await this.releasePendingAtCapacity(teamId, maximum);
     await clearTeamRegistration(this.teamRepository.manager, teamId);
 
     // Update participant status
@@ -1423,7 +1423,8 @@ export class TeamsService {
     const cohort = await this.cohortRepository.findOne({
       where: { id: invitation.team.cohortId },
     });
-    if (invitation.team.members.filter(member => member.status === TeamMemberStatus.CONFIRMED).length >= Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX)) {
+    const maximum = Math.min(ATF_TEAM_MAX, cohort?.teamSizeMax || ATF_TEAM_MAX);
+    if (invitation.team.members.filter(member => member.status === TeamMemberStatus.CONFIRMED).length >= maximum) {
       throw new BadRequestException("Team has reached maximum capacity");
     }
 
@@ -1447,6 +1448,7 @@ export class TeamsService {
       confirmedBy: invitation.invitedBy, // Team lead who sent the invitation
     });
     await this.memberRepository.save(member);
+    await this.releasePendingAtCapacity(invitation.teamId, maximum);
     await clearTeamRegistration(this.teamRepository.manager, invitation.teamId);
 
     // Update participant status

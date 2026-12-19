@@ -32,7 +32,10 @@ export enum SubmissionStatus {
 
 export interface StageRequirements {
   exerciseUrl?: string;
+  /** Compatibility for verified work after display-only instruction changes. */
+  warmupAcceptedConfigHashes?: string[];
   minimumConsultations?: number;
+  proposalAiAutoApproval?: boolean;
   documentRequired?: boolean;
   documentMaxSize?: number; // in MB
   documentTypes?: string[]; // ['pdf', 'docx']
@@ -168,6 +171,7 @@ export class TeamStageTiming extends BaseEntity {
   @Column({ name: "started_at", type: "timestamptz", nullable: true }) startedAt: Date | null;
   @Column({ name: "due_at", type: "timestamptz", nullable: true }) dueAt: Date | null;
   @Column({ name: "completed_at", type: "timestamptz", nullable: true }) completedAt: Date | null;
+  @Column({ name: "correction_due_at", type: "timestamptz", nullable: true }) correctionDueAt: Date | null;
   @Column({ name: "allowance_days", type: "integer", nullable: true }) allowanceDays: number | null;
 }
 
@@ -176,6 +180,8 @@ export class TeamStageTiming extends BaseEntity {
 @Index(["stageId", "status"])
 @Index(["submittedAt"])
 export class Submission extends BaseEntity {
+  /** Computed by the API, never persisted. */
+  evaluationStatus?: "processing";
   @Column({ name: "team_id" })
   teamId: string;
 
@@ -238,8 +244,9 @@ export class Submission extends BaseEntity {
 
   @Column({ type: "jsonb", nullable: true })
   feedback?: {
-    warmup?: { passed: boolean; summary: string; deploymentUrl: string; repositoryUrl: string; submissionVersion: number; briefId: string; checkedAt: string; configHash: string };
+    warmup?: { passed: boolean; awaitingLiveReview?: boolean; verifiedChecks?: string[]; summary: string; qualityScore?: number; deploymentUrl: string; repositoryUrl: string; submissionVersion: number; briefId: string; checkedAt: string; configHash: string };
     proposalScores?: Record<string, number>;
+    proposalDecisionSource?: "ai";
     strengths?: string[];
     improvements?: string[];
     comments?: string;

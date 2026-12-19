@@ -287,23 +287,7 @@ export function useUploadPartnerLogo() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
-      
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api"}/organizations/${id}/logo/upload`,
-        {
-          method: "POST",
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          body: formData,
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ message: "Upload failed" }));
-        throw new Error(error.message || "Failed to upload logo");
-      }
-
-      return response.json() as Promise<Partner>;
+      return api.post<Partner>(`/organizations/${id}/logo/upload`, formData);
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: organizationKeys.detail(data.id) });

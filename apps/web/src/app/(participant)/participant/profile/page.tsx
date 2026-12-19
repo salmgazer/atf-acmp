@@ -12,6 +12,7 @@ import { ProtectedRoute } from "@/components/auth/protected-route";
 import { MatchingProfile } from "@/components/participants/matching-profile";
 import { BuilderProfileEditor } from "@/components/participants/builder-profile";
 import { ParticipantProfileEditor } from "@/components/participants/participant-profile-editor";
+import { ParticipantPageHeader, ParticipantPageState } from "@/components/participants/participant-page";
 import { LearningProfile } from "@/components/participants/learning-profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -122,6 +123,7 @@ function ProfileContent() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { logout } = useAuthStore();
+  const readOnly = !!useAuthStore(state => state.user?.impersonation);
   const { theme, setTheme } = useTheme();
   const [showSkillsDialog, setShowSkillsDialog] = useState(false);
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
@@ -132,9 +134,9 @@ function ProfileContent() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: participant, isLoading } = useCurrentParticipant();
+  const { data: participant, isLoading, refetch } = useCurrentParticipant();
   const { data: team } = useMyTeam(participant?.id || "");
-  const { data: preferences, isLoading: preferencesLoading } = useParticipantPreferences(participant?.id || "");
+  const { data: preferences } = useParticipantPreferences(participant?.id || "");
   const { data: briefs, isLoading: briefsLoading } = useApprovedBriefs(participant?.cohortId || "");
   const updateMutation = useUpdateParticipant();
   const uploadPictureMutation = useUploadMyProfilePicture();
@@ -162,7 +164,7 @@ function ProfileContent() {
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
 
   const handleUpdateSkills = async () => {
-    if (!participant) return;
+    if (!participant || readOnly) return;
 
     try {
       await updateMutation.mutateAsync({
@@ -245,80 +247,52 @@ function ProfileContent() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || !participant) {
     return (
-      <div className="flex items-center justify-center min-h-[50vh]">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!participant) {
-    return (
-      <div className="flex items-center justify-center min-h-[50vh]">
-        <p className="text-muted-foreground">Unable to load profile</p>
+      <div className="space-y-4">
+        <ParticipantPageHeader title="Profile" />
+        {isLoading ? <ParticipantPageState title="Loading your profile…" loading />
+          : <ParticipantPageState icon={User} title="Could not load the profile" retry={() => void refetch()} />}
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 pb-20">
-      <div className="flex justify-end"><ParticipantProfileEditor participant={participant} /></div>
-      <LearningProfile profile={participant} />
-      <BuilderProfileEditor participant={participant} />
-      <MatchingProfile preference={preferences} participantId={participant.id} cohortId={participant.cohortId} editable />
-      {/* Profile Header */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-start gap-4">
-            <div className="relative group">
-              {participant.profileImageUrl ? (
-                <img
-                  src={participant.profileImageUrl}
-                  alt={`${participant.firstName} ${participant.lastName}`}
-                  className="h-16 w-16 rounded-full object-cover"
-                />
-              ) : (
-                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                  <span className="text-2xl font-bold text-primary">
-                    {participant.firstName?.[0]}{participant.lastName?.[0]}
-                  </span>
-                </div>
-              )}
-              <button
+    <div className="space-y-5 pb-6">
+      <ParticipantPageHeader title="Profile" action={!readOnly && <ParticipantProfileEditor participant={participant} />} />
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-primary/20 bg-sidebar-accent/35 p-4 sm:gap-4 sm:p-5">
+        <div className="relative shrink-0">
+          {participant.profileImageUrl ? (
+            <img src={participant.profileImageUrl} alt="" className="size-16 rounded-2xl object-cover" />
+          ) : (
+            <div aria-hidden className="grid size-16 place-items-center rounded-2xl bg-sidebar-accent text-xl font-bold text-sidebar-accent-foreground">
+              {participant.firstName?.[0]}{participant.lastName?.[0]}
+            </div>
+          )}
+          {!readOnly && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                aria-label="Change profile picture"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadPictureMutation.isPending}
-                className="absolute inset-0 flex items-center justify-center bg-black/50 rounded-full opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                className="absolute -bottom-1 -right-1 rounded-full bg-card"
               >
-                {uploadPictureMutation.isPending ? (
-                  <Loader2 className="h-5 w-5 text-white animate-spin" />
-                ) : (
-                  <Camera className="h-5 w-5 text-white" />
-                )}
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-            </div>
-            <div className="flex-1">
-              <h2 className="text-xl font-bold">
-                {participant.firstName} {participant.lastName}
-              </h2>
-              <p className="text-sm text-muted-foreground">{participant.email}</p>
-              <Badge variant="secondary" className="mt-2">
-                {participant.participantId}
-              </Badge>
-            </div>
+                {uploadPictureMutation.isPending ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <Camera aria-hidden />}
+              </Button>
+              <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileSelect} className="hidden" />
+            </>
+          )}
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <h2 className="text-xl font-bold tracking-tight [overflow-wrap:anywhere]">{participant.firstName} {participant.lastName}</h2>
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{participant.email}</p>
+          <Badge variant="outline" className="max-w-full whitespace-normal bg-card [overflow-wrap:anywhere]">{participant.participantId}</Badge>
+        </div>
+      </div>
 
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Personal Information */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
@@ -326,9 +300,9 @@ function ProfileContent() {
             Personal Information
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between py-2 border-b">
-            <div className="flex items-center gap-3">
+        <CardContent className="grid gap-4 [overflow-wrap:anywhere] sm:grid-cols-2">
+          <div className="min-w-0">
+            <div className="flex items-start gap-3 [&>svg]:mt-0.5 [&>svg]:shrink-0 [&>div]:min-w-0">
               <Mail className="h-4 w-4 text-muted-foreground" />
               <div>
                 <p className="text-sm font-medium">Email</p>
@@ -337,8 +311,8 @@ function ProfileContent() {
             </div>
           </div>
           
-          <div className="flex items-center justify-between py-2 border-b">
-            <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <div className="flex items-start gap-3 [&>svg]:mt-0.5 [&>svg]:shrink-0 [&>div]:min-w-0">
               <Phone className="h-4 w-4 text-muted-foreground" />
               <div>
                 <p className="text-sm font-medium">Phone</p>
@@ -349,8 +323,8 @@ function ProfileContent() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between py-2 border-b">
-            <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <div className="flex items-start gap-3 [&>svg]:mt-0.5 [&>svg]:shrink-0 [&>div]:min-w-0">
               <Building2 className="h-4 w-4 text-muted-foreground" />
               <div>
                 <p className="text-sm font-medium">Institution</p>
@@ -361,8 +335,8 @@ function ProfileContent() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between py-2">
-            <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <div className="flex items-start gap-3 [&>svg]:mt-0.5 [&>svg]:shrink-0 [&>div]:min-w-0">
               <Globe className="h-4 w-4 text-muted-foreground" />
               <div>
                 <p className="text-sm font-medium">Country</p>
@@ -370,18 +344,22 @@ function ProfileContent() {
               </div>
             </div>
           </div>
-          <div className="border-t py-3"><p className="text-sm font-medium">Group</p><p className="text-sm text-muted-foreground">{participant.group || "Not assigned"}</p></div>
+          <div className="min-w-0"><p className="text-sm font-medium">Group</p><p className="text-sm text-muted-foreground">{participant.group || "Not assigned"}</p></div>
         </CardContent>
       </Card>
 
+      <MatchingProfile preference={preferences} participantId={participant.id} cohortId={participant.cohortId} editable={!readOnly} />
+      <BuilderProfileEditor participant={participant} />
+      <LearningProfile profile={participant} />
+
       {/* Skills & Interests */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base flex items-center gap-2">
             <Sparkles className="h-4 w-4" />
             Skills & Interests
           </CardTitle>
-          <Button variant="ghost" size="sm" onClick={openSkillsDialog}>
+          <Button participantWrite variant="ghost" size="sm" onClick={openSkillsDialog}>
             <Pencil className="h-4 w-4 mr-1" />
             Edit
           </Button>
@@ -422,7 +400,7 @@ function ProfileContent() {
       {/* Brief Rankings - show rankings if any exist */}
       {briefRankingIds.length > 0 && (
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-base flex items-center gap-2">
               <Trophy className="h-4 w-4 text-yellow-500" />
               Brief Rankings
@@ -439,7 +417,7 @@ function ProfileContent() {
           <CardContent>
             {briefsLoading ? (
               <div className="flex items-center justify-center py-4">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                <Loader2 className="h-5 w-5 motion-safe:animate-spin text-muted-foreground" />
               </div>
             ) : rankedBriefs.length > 0 ? (
               <div className="space-y-2">
@@ -483,7 +461,7 @@ function ProfileContent() {
       )}
 
       {/* Show prompt to rank briefs if no rankings and team doesn't have brief */}
-      {rankedBriefs.length === 0 && !hasBrief && (
+      {briefRankingIds.length === 0 && !hasBrief && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
@@ -543,6 +521,7 @@ function ProfileContent() {
           <button
             className="flex items-center justify-between w-full py-3 px-2 rounded-lg hover:bg-muted transition-colors"
             onClick={() => setShowPasswordDialog(true)}
+            hidden={readOnly}
           >
             <div className="flex items-center gap-3">
               <Lock className="h-4 w-4 text-muted-foreground" />
@@ -569,10 +548,11 @@ function ProfileContent() {
         variant="outline"
         className="w-full text-destructive hover:text-destructive hover:bg-destructive/10"
         onClick={handleLogout}
+        hidden={readOnly}
         disabled={isLoggingOut}
       >
         {isLoggingOut ? (
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
         ) : (
           <LogOut className="mr-2 h-4 w-4" />
         )}
@@ -655,7 +635,7 @@ function ProfileContent() {
               disabled={updateMutation.isPending}
             >
               {updateMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
               )}
               Save Changes
             </Button>
@@ -770,7 +750,7 @@ function ProfileContent() {
               </Button>
               <Button type="submit" disabled={isChangingPassword}>
                 {isChangingPassword && (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
                 )}
                 Change Password
               </Button>

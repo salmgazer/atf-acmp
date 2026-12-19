@@ -328,7 +328,7 @@ function TeamsContent() {
       <div className="space-y-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h1 className="text-2xl font-semibold text-foreground">Teams</h1>{canManage && <Link href="/staff/teams/deadline-requests" className="text-sm text-primary hover:underline">Deadline requests{extensionRequests?.total ? ` (${extensionRequests.total})` : ""}</Link>}</div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><h1 className="staff-page-title">Teams</h1>{canManage && <Link href="/staff/teams/deadline-requests" className="text-sm text-primary hover:underline">Deadline requests{extensionRequests?.total ? ` (${extensionRequests.total})` : ""}</Link>}</div>
             <p className="mt-1 text-sm text-muted-foreground">Manage teams, assignments, and progress</p>
           </div>
           {canManage && <div className="flex flex-wrap items-center gap-2">
@@ -506,8 +506,8 @@ function TeamsContent() {
           </div>
         ) : (
           <>
-            <div role="region" aria-label="Teams table" tabIndex={0} className="overflow-x-auto rounded-xl border border-border bg-card">
-              <table aria-label="Teams" className="w-full min-w-[840px]">
+            <div role="region" aria-label="Teams table" tabIndex={0} className="staff-table-scroll rounded-xl border border-border bg-card">
+              <table aria-label="Teams" className="staff-table-actions w-full min-w-[840px]">
                 <thead className="bg-muted">
                   <tr>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Team</th>

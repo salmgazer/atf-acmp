@@ -1,19 +1,18 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { use } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { BriefForm } from "@/components/briefs/brief-form";
-import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useBrief, useStaffUpdateBrief, type StaffUpdateBriefDto } from "@/lib/api/hooks/use-briefs";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import { useAuthStore } from "@/lib/stores/auth-store";
-import { ArrowLeft, Loader2, AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import { useState } from "react";
 
 const statusConfig: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
@@ -28,29 +27,17 @@ const statusConfig: Record<string, { label: string; variant: "default" | "second
 function StaffEditBriefContent({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuthStore();
-  const { data: brief, isLoading, error } = useBrief(id);
+  const { data: brief, isLoading, error, refetch } = useBrief(id);
   const { data: verticals } = useVerticals(brief?.cohortId);
   const updateMutation = useStaffUpdateBrief();
   const [editComment, setEditComment] = useState("");
 
-  if (isLoading) {
+  if (isLoading || !brief) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !brief) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Brief not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/briefs">Back to Briefs</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/briefs">Back to briefs</PortalBackLink>
+          <PortalRecordState record="brief" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -82,15 +69,11 @@ function StaffEditBriefContent({ id }: { id: string }) {
     <StaffLayout>
       <div className="space-y-6">
         {/* Header */}
+        <PortalBackLink href={`/staff/briefs/${id}`}>Back to brief</PortalBackLink>
         <div className="flex items-start gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link href={`/staff/briefs/${id}`}>
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <div className="flex-1">
-            <div className="flex items-center gap-3 mb-1">
-              <h1 className="text-2xl font-bold tracking-tight">Edit Brief</h1>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex flex-wrap items-center gap-3">
+              <h1 className="staff-page-title">Edit Brief</h1>
               <Badge variant={config.variant}>{config.label}</Badge>
             </div>
             <p className="text-muted-foreground">{brief.title}</p>

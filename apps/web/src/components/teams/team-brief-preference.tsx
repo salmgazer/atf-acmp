@@ -17,7 +17,7 @@ export function TeamBriefPreferenceControl({ team, isLead }: { team: Team; isLea
     try { await update.mutateAsync({ id: team.id, briefPreference: choice }); }
     catch (error) { setError(error instanceof Error ? error.message : "Could not save the brief preference. Please retry."); }
   }
-  return <section className="space-y-3 rounded-lg border bg-card p-4">
+  return <section className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
     <h2 className="font-semibold">Team brief plan</h2>
     <Link href="/participant/submissions" className="text-sm underline">View your team’s six steps</Link>
     {canEdit ? <><Label htmlFor="team-brief-preference">How will your team get its brief?</Label>

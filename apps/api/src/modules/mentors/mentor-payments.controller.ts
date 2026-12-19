@@ -104,6 +104,11 @@ export class MentorPaymentsController {
     return this.paymentsService.getMentorPayments(mentorId);
   }
 
+  @Get("mentor/:mentorId/sessions")
+  async getBookedCalls(@Param("mentorId", ParseUUIDPipe) mentorId: string) {
+    return this.paymentsService.getBookedCalls(mentorId);
+  }
+
   @Patch(":id")
   @Audit({
     action: AuditAction.UPDATE,

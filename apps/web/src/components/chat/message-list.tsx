@@ -1,43 +1,41 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown, FileIcon, Loader2, MessageSquare, MoreHorizontal, Pencil, Reply, Smile, Trash2 } from "lucide-react";
+import { format, isToday, isYesterday, parseISO } from "date-fns";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  useChannelMessages,
   useAddReaction,
+  useChannelMessages,
   useDeleteMessage,
   type ChatMessage,
   type SenderType,
 } from "@/lib/api/hooks/use-chat";
-import {
-  MoreHorizontal,
-  Reply,
-  Smile,
-  Pencil,
-  Trash2,
-  FileIcon,
-  ImageIcon,
-  Loader2,
-  ChevronUp,
-} from "lucide-react";
-import { format, isToday, isYesterday, isSameDay } from "date-fns";
-import { cn } from "@/lib/utils";
 import { useChatReadReceipt } from "@/lib/hooks/use-chat-read-receipt";
+import { useAuthStore } from "@/lib/stores/auth-store";
+import { cn } from "@/lib/utils";
 
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🤔", "👀"];
+const QUICK_REACTIONS = [
+  ["👍", "Thumbs up"], ["❤️", "Heart"], ["😂", "Laugh"], ["🎉", "Celebrate"], ["🤔", "Thinking"], ["👀", "Eyes"],
+] as const;
+
+const senderColors: Record<SenderType, string> = {
+  participant: "bg-sidebar-accent text-sidebar-accent-foreground",
+  mentor: "bg-blue-500/15 text-blue-700 dark:text-blue-300",
+  staff: "bg-purple-500/15 text-purple-700 dark:text-purple-300",
+  organization: "bg-orange-500/15 text-orange-700 dark:text-orange-300",
+  system: "bg-muted text-muted-foreground",
+};
 
 interface MessageListProps {
   channelId: string;
@@ -46,6 +44,7 @@ interface MessageListProps {
   onReply?: (message: ChatMessage) => void;
   onEdit?: (message: ChatMessage) => void;
   typingUsers?: Array<{ userId: string; userName: string }>;
+  pauseReadReceipts?: boolean;
 }
 
 export function MessageList({
@@ -55,388 +54,258 @@ export function MessageList({
   onReply,
   onEdit,
   typingUsers = [],
+  pauseReadReceipts,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  // Fetch messages directly - no local state caching
-  const { data, isLoading, refetch } = useChannelMessages(channelId, {
-    limit: 50,
-  });
-
+  const followingLatest = useRef(true);
+  const [showLatest, setShowLatest] = useState(false);
+  const readOnly = Boolean(useAuthStore((state) => state.user?.impersonation));
+  const { data, isLoading, isError, refetch } = useChannelMessages(channelId, { limit: 50 });
   const addReaction = useAddReaction();
   const deleteMessage = useDeleteMessage();
 
-  const messages = data?.messages || [];
-  useChatReadReceipt(channelId, messages.at(-1)?.id, !isLoading && !!data, messagesEndRef);
+  const messages = data?.messages ?? [];
+  const latestMessageId = messages.at(-1)?.id;
+  useChatReadReceipt(channelId, latestMessageId, !!data && !pauseReadReceipts, messagesEndRef);
 
-  // Refetch when channel changes
-  useEffect(() => {
-    refetch();
-  }, [channelId, refetch]);
+  useLayoutEffect(() => {
+    const scrollArea = scrollRef.current;
+    const content = contentRef.current;
+    if (!scrollArea || !content) return;
 
-  // Scroll to bottom on new messages
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+    const follow = () => {
+      if (followingLatest.current) scrollArea.scrollTop = scrollArea.scrollHeight;
+    };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(scrollArea);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [latestMessageId, messages.length]);
 
-  const handleReaction = (messageId: string, emoji: string) => {
-    addReaction.mutate({ channelId, messageId, emoji });
-  };
-
-  const handleDelete = (messageId: string) => {
-    if (confirm("Are you sure you want to delete this message?")) {
-      deleteMessage.mutate({ channelId, messageId });
-    }
-  };
-
-  // Group messages by date
-  const groupedMessages = messages.reduce((groups, message) => {
-    const date = new Date(message.createdAt);
-    const dateKey = format(date, "yyyy-MM-dd");
-    if (!groups[dateKey]) {
-      groups[dateKey] = [];
-    }
-    groups[dateKey].push(message);
+  const groupedMessages = messages.reduce<Record<string, ChatMessage[]>>((groups, message) => {
+    const date = format(new Date(message.createdAt), "yyyy-MM-dd");
+    (groups[date] ??= []).push(message);
     return groups;
-  }, {} as Record<string, ChatMessage[]>);
-
-  const formatDateDivider = (dateStr: string) => {
-    const date = new Date(dateStr);
-    if (isToday(date)) return "Today";
-    if (isYesterday(date)) return "Yesterday";
-    return format(date, "MMMM d, yyyy");
-  };
-
-  if (isLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  }, {});
 
   return (
-    <div ref={scrollRef} className="flex-1">
-      <div className="p-4 space-y-4">
-        {/* Messages grouped by date */}
-        {Object.entries(groupedMessages).map(([dateKey, dateMessages]) => (
-          <div key={dateKey}>
-            {/* Date Divider */}
-            <div className="flex items-center gap-4 my-4">
-              <div className="flex-1 h-px bg-border" />
-              <span className="text-xs text-muted-foreground font-medium">
-                {formatDateDivider(dateKey)}
-              </span>
-              <div className="flex-1 h-px bg-border" />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        aria-label="Messages"
+        role="region"
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        onScroll={({ currentTarget }) => {
+          const nearLatest = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 72;
+          followingLatest.current = nearLatest;
+          setShowLatest(!nearLatest);
+        }}
+      >
+        <div ref={contentRef} className="mx-auto flex min-h-full max-w-4xl flex-col px-3 py-4 sm:px-5 sm:py-6">
+          {isLoading && (
+            <div role="status" className="m-auto flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 aria-hidden className="size-5 motion-safe:animate-spin" /> Loading messages…
             </div>
-
-            {/* Messages */}
-            <div className="space-y-1">
-              {dateMessages.map((message, idx) => {
-                const prevMessage = idx > 0 ? dateMessages[idx - 1] : null;
-                const isConsecutive = !!(
-                  prevMessage &&
-                  prevMessage.senderId === message.senderId &&
-                  new Date(message.createdAt).getTime() -
-                    new Date(prevMessage.createdAt).getTime() <
-                    5 * 60 * 1000
-                ); // 5 minutes
-
-                return (
-                  <MessageItem
-                    key={message.id}
-                    message={message}
-                    isConsecutive={isConsecutive}
-                    isOwn={
-                      message.senderId === currentUserId &&
-                      message.senderType === currentUserType
-                    }
-                    onReply={() => onReply?.(message)}
-                    onEdit={() => onEdit?.(message)}
-                    onDelete={() => handleDelete(message.id)}
-                    onReaction={(emoji) => handleReaction(message.id, emoji)}
-                  />
-                );
-              })}
+          )}
+          {isError && !data && (
+            <div className="m-auto space-y-3 text-center">
+              <p className="text-sm font-semibold">Messages couldn’t load</p>
+              <Button variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button>
             </div>
-          </div>
-        ))}
-
-        {messages.length === 0 && (
-          <div className="text-center py-12 text-muted-foreground">
-            No messages yet. Start the conversation!
-          </div>
-        )}
-
-        {/* Typing Indicator */}
-        {typingUsers.length > 0 && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground animate-pulse">
-            <div className="flex gap-0.5">
-              <span className="w-1.5 h-1.5 bg-muted-foreground rounded-full animate-bounce" />
-              <span
-                className="w-1.5 h-1.5 bg-muted-foreground rounded-full animate-bounce"
-                style={{ animationDelay: "0.1s" }}
-              />
-              <span
-                className="w-1.5 h-1.5 bg-muted-foreground rounded-full animate-bounce"
-                style={{ animationDelay: "0.2s" }}
-              />
+          )}
+          {data && !messages.length && (
+            <div className="m-auto grid justify-items-center gap-2 text-center">
+              <span className="rounded-2xl bg-sidebar-accent p-3 text-sidebar-accent-foreground"><MessageSquare aria-hidden className="size-6" /></span>
+              <p className="font-semibold">No messages yet</p>
+              {!readOnly && <p className="text-sm text-muted-foreground">Send the first message to start the conversation.</p>}
             </div>
-            <span>
+          )}
+
+          {Object.entries(groupedMessages).map(([day, items]) => {
+            const date = parseISO(day);
+            const label = isToday(date) ? "Today" : isYesterday(date) ? "Yesterday" : format(date, "MMMM d, yyyy");
+            return (
+              <div key={day}>
+                <div className="mb-3 flex items-center gap-3 pt-2 sm:mb-4">
+                  <span className="h-px flex-1 bg-border/70" />
+                  <time dateTime={day} className="rounded-full border border-border/70 bg-background px-3 py-1 text-xs font-semibold text-muted-foreground">{label}</time>
+                  <span className="h-px flex-1 bg-border/70" />
+                </div>
+                <div className="mb-3 space-y-0.5">
+                  {items.map((message, index) => {
+                    const previous = items[index - 1];
+                    const consecutive = !!previous && previous.senderId === message.senderId
+                      && previous.senderType === message.senderType
+                      && !previous.isDeleted
+                      && Date.parse(message.createdAt) - Date.parse(previous.createdAt) < 300_000;
+                    return (
+                      <MessageItem
+                        key={message.id}
+                        message={message}
+                        consecutive={consecutive}
+                        own={message.senderId === currentUserId && message.senderType === currentUserType}
+                        readOnly={readOnly}
+                        onReply={onReply && (() => onReply(message))}
+                        onEdit={onEdit && (() => onEdit(message))}
+                        onDelete={() => {
+                          if (confirm("Are you sure you want to delete this message?")) {
+                            deleteMessage.mutate({ channelId, messageId: message.id });
+                          }
+                        }}
+                        onReaction={(emoji) => addReaction.mutate({ channelId, messageId: message.id, emoji })}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+          {typingUsers.length > 0 && (
+            <p className="flex items-center gap-2 px-2 pt-2 text-xs text-muted-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-primary/70 motion-safe:animate-pulse" />
               {typingUsers.length === 1
-                ? `${typingUsers[0].userName} is typing...`
+                ? `${typingUsers[0].userName} is typing…`
                 : typingUsers.length === 2
-                ? `${typingUsers[0].userName} and ${typingUsers[1].userName} are typing...`
-                : `${typingUsers.length} people are typing...`}
-            </span>
-          </div>
-        )}
-
-        <div ref={messagesEndRef} className="h-px" />
+                  ? `${typingUsers[0].userName} and ${typingUsers[1].userName} are typing…`
+                  : `${typingUsers.length} people are typing…`}
+            </p>
+          )}
+          <div ref={messagesEndRef} className="h-px shrink-0" />
+        </div>
       </div>
+
+      {showLatest && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-card shadow-sm"
+          onClick={() => {
+            followingLatest.current = true;
+            const scrollArea = scrollRef.current;
+            if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+            setShowLatest(false);
+          }}
+        >
+          <ArrowDown aria-hidden className="size-4" /> Jump to latest
+        </Button>
+      )}
     </div>
   );
 }
 
 interface MessageItemProps {
   message: ChatMessage;
-  isConsecutive: boolean;
-  isOwn: boolean;
-  onReply: () => void;
-  onEdit: () => void;
+  consecutive: boolean;
+  own: boolean;
+  readOnly: boolean;
+  onReply?: () => void;
+  onEdit?: () => void;
   onDelete: () => void;
   onReaction: (emoji: string) => void;
 }
 
-function MessageItem({
-  message,
-  isConsecutive,
-  isOwn,
-  onReply,
-  onEdit,
-  onDelete,
-  onReaction,
-}: MessageItemProps) {
-  const [showActions, setShowActions] = useState(false);
-
+function MessageItem({ message, consecutive, own, readOnly, onReply, onEdit, onDelete, onReaction }: MessageItemProps) {
   if (message.isDeleted) {
-    return (
-      <div className={cn("py-1", !isConsecutive && "pt-3")}>
-        <div className="flex items-center gap-3">
-          {!isConsecutive && <div className="w-8" />}
-          <div className="text-sm text-muted-foreground italic">
-            This message was deleted
-          </div>
-        </div>
-      </div>
-    );
+    return <p className="py-2 pl-12 text-sm italic text-muted-foreground">This message was deleted</p>;
   }
 
-  const senderInitials = message.senderName
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
-
-  const senderBadgeColors: Record<SenderType, string> = {
-    participant: "",
-    mentor: "ring-2 ring-blue-500",
-    staff: "ring-2 ring-purple-500",
-    organization: "ring-2 ring-orange-500",
-    system: "ring-2 ring-gray-500",
-  };
+  const initials = message.senderName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 
   return (
-    <div
-      className={cn(
-        "group relative py-1 px-2 -mx-2 rounded-md hover:bg-muted/50 transition-colors",
-        !isConsecutive && "pt-3"
+    <div className={cn("group flex items-start gap-2 rounded-xl px-1.5 py-1.5 hover:bg-muted/35 sm:gap-3 sm:px-2", !consecutive && "mt-2")}>
+      {consecutive ? <span className="w-8 shrink-0 sm:w-9" /> : (
+        <Avatar className="size-8 shrink-0 sm:size-9">
+          <AvatarImage src={message.senderAvatarUrl} />
+          <AvatarFallback className={cn("text-xs font-bold", senderColors[message.senderType])}>{initials}</AvatarFallback>
+        </Avatar>
       )}
-      onMouseEnter={() => setShowActions(true)}
-      onMouseLeave={() => setShowActions(false)}
-    >
-        <div className="flex items-start gap-3">
-          {/* Avatar (only for first message in consecutive group) */}
-          {!isConsecutive ? (
-            <Avatar className={cn("h-8 w-8", senderBadgeColors[message.senderType])}>
-              <AvatarImage src={message.senderAvatarUrl} />
-              <AvatarFallback className="text-xs">{senderInitials}</AvatarFallback>
-            </Avatar>
-          ) : (
-            <div className="w-8 flex-shrink-0" />
-          )}
-
-          <div className="flex-1 min-w-0">
-            {/* Sender name and time */}
-            {!isConsecutive && (
-              <div className="flex items-baseline gap-2 mb-0.5">
-                <span className="font-semibold text-sm">{message.senderName}</span>
-                {message.senderType !== "participant" && (
-                  <span
-                    className={cn(
-                      "text-[10px] font-medium px-1.5 py-0.5 rounded",
-                      message.senderType === "mentor" && "bg-blue-500/20 text-blue-700 dark:text-blue-400",
-                      message.senderType === "staff" && "bg-purple-500/20 text-purple-700 dark:text-purple-400",
-                      message.senderType === "organization" && "bg-orange-500/20 text-orange-700 dark:text-orange-400",
-                      message.senderType === "system" && "bg-gray-500/20 text-gray-700 dark:text-gray-400"
-                    )}
-                  >
-                    {message.senderType}
-                  </span>
-                )}
-                <span className="text-xs text-muted-foreground">
-                  {format(new Date(message.createdAt), "h:mm a")}
-                </span>
-                {message.isEdited && (
-                  <span className="text-xs text-muted-foreground">(edited)</span>
-                )}
-              </div>
+      <div className="min-w-0 flex-1">
+        {!consecutive && (
+          <div className="mb-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-sm font-bold [overflow-wrap:anywhere]">{message.senderName}</span>
+            {message.senderType !== "participant" && (
+              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize", senderColors[message.senderType])}>
+                {message.senderType}
+              </span>
             )}
-
-            {/* Reply reference */}
-            {message.replyTo && (
-              <div className="flex items-center gap-2 mb-1 pl-2 border-l-2 border-muted-foreground/30">
-                <span className="text-xs text-muted-foreground">
-                  Replying to <span className="font-medium">{message.replyTo.senderName}</span>
-                </span>
-                <span className="text-xs text-muted-foreground truncate max-w-[200px]">
-                  {message.replyTo.content}
-                </span>
-              </div>
-            )}
-
-            {/* Message content */}
-            <div className="text-sm whitespace-pre-wrap break-words">
-              {message.content}
-            </div>
-
-            {/* Attachment */}
-            {message.attachmentUrl && (
-            <div className="mt-2">
-              {message.messageType === "image" ? (
-                <a
-                  href={message.attachmentUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <img
-                    src={message.attachmentUrl}
-                    alt={message.attachmentName || "Image"}
-                    className="max-w-sm max-h-64 rounded-lg border"
-                  />
-                </a>
-              ) : (
-                <a
-                  href={message.attachmentUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border bg-muted/50 hover:bg-muted transition-colors"
-                >
-                  <FileIcon className="h-4 w-4" />
-                  <span className="text-sm">{message.attachmentName}</span>
-                  {message.attachmentSize && (
-                    <span className="text-xs text-muted-foreground">
-                      ({formatFileSize(message.attachmentSize)})
-                    </span>
-                  )}
-                </a>
-              )}
-            </div>
-          )}
-
-          {/* Reactions */}
-          {message.reactions && message.reactions.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-2">
-              {message.reactions.map((reaction) => (
-                <button
-                  key={reaction.emoji}
-                  onClick={() => onReaction(reaction.emoji)}
-                  className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors",
-                    "hover:bg-muted"
-                  )}
-                >
-                  <span>{reaction.emoji}</span>
-                  <span className="text-muted-foreground">{reaction.count}</span>
-                </button>
-              ))}
-            </div>
-          )}
+            <time className="text-xs text-muted-foreground" dateTime={message.createdAt}>{format(new Date(message.createdAt), "p")}</time>
+          </div>
+        )}
+        {message.replyTo && (
+          <div className="mb-1.5 max-w-full border-l-2 border-primary/25 pl-2.5 text-xs text-muted-foreground">
+            <p className="truncate font-semibold">{message.replyTo.senderName}</p>
+            <p className="truncate">{message.replyTo.content}</p>
+          </div>
+        )}
+        <div className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
+          {message.content}
+          {message.isEdited && <span className="ml-1.5 text-[11px] text-muted-foreground">(edited)</span>}
         </div>
-
-        {/* Action buttons (shown on hover) */}
-        {showActions && (
-          <div className="absolute right-2 top-1 flex items-center gap-1 bg-background border rounded-md shadow-sm">
-            {/* Quick reactions */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7">
-                  <Smile className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="flex gap-1 p-1">
-                {QUICK_REACTIONS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    onClick={() => onReaction(emoji)}
-                    className="p-1 hover:bg-muted rounded"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={onReply}
-                >
-                  <Reply className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Reply</TooltipContent>
-            </Tooltip>
-
-            {isOwn && (
+        {message.attachmentUrl && (
+          <a
+            href={message.attachmentUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn("mt-2 max-w-full rounded-xl border border-border/80", message.messageType === "image"
+              ? "block w-fit overflow-hidden" : "inline-flex items-center gap-2 bg-background px-3 py-2 text-sm hover:bg-muted")}
+          >
+            {message.messageType === "image" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={message.attachmentUrl} alt={message.attachmentName || "Image"} className="max-h-64 max-w-full object-contain" />
+            ) : (
               <>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7"
-                      onClick={onEdit}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Edit</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-destructive hover:text-destructive"
-                      onClick={onDelete}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Delete</TooltipContent>
-                </Tooltip>
+                <FileIcon aria-hidden className="size-4 shrink-0" />
+                <span className="[overflow-wrap:anywhere]">{message.attachmentName || "Attachment"}</span>
+                {!!message.attachmentSize && <span className="shrink-0 text-xs text-muted-foreground">({formatFileSize(message.attachmentSize)})</span>}
               </>
             )}
+          </a>
+        )}
+        {!!message.reactions?.length && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {message.reactions.map(({ emoji, count }) => {
+              const label = `${emoji} ${count}`;
+              const classes = "inline-flex min-h-7 items-center rounded-full border border-border/80 bg-background px-2 text-xs font-semibold";
+              return readOnly
+                ? <span key={emoji} className={classes}>{label}</span>
+                : <button key={emoji} type="button" className={cn(classes, "hover:border-primary/30 hover:bg-sidebar-accent")} onClick={() => onReaction(emoji)}>{label}</button>;
+            })}
           </div>
         )}
       </div>
+
+      {!readOnly && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Message actions for ${message.senderName}`}
+              className="size-9 shrink-0 rounded-lg text-muted-foreground data-[state=open]:bg-muted md:[@media(hover:hover)]:opacity-0 md:[@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            >
+              <MoreHorizontal aria-hidden className="size-5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-40">
+            {onReply && <DropdownMenuItem onSelect={onReply}><Reply aria-hidden /> Reply</DropdownMenuItem>}
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger><Smile aria-hidden className="mr-2 size-4" /> Add reaction</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {QUICK_REACTIONS.map(([emoji, label]) => (
+                  <DropdownMenuItem key={emoji} onSelect={() => onReaction(emoji)}>{emoji} {label}</DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            {own && onEdit && <DropdownMenuItem onSelect={onEdit}><Pencil aria-hidden /> Edit message</DropdownMenuItem>}
+            {own && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={onDelete}><Trash2 aria-hidden /> Delete message</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

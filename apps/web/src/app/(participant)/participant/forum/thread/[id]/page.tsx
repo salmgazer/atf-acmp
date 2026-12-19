@@ -5,28 +5,19 @@ import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { ThreadDetail } from "@/components/forum";
 import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
-import { Loader2 } from "lucide-react";
+import { MessageSquare } from "lucide-react";
+import { ParticipantBackLink, ParticipantPageState } from "@/components/participants/participant-page";
 
 function ThreadContent() {
   const params = useParams();
   const threadId = params.id as string;
-  const { data: participant, isLoading } = useCurrentParticipant();
+  const { data: participant, isLoading, refetch } = useCurrentParticipant();
 
-  if (isLoading || !participant) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!threadId) {
-    return (
-      <div className="text-center py-12 text-muted-foreground">
-        Thread not found
-      </div>
-    );
-  }
+  if (isLoading) return <ParticipantPageState loading title="Loading discussion…" />;
+  if (!participant || !threadId) return <div className="space-y-3">
+    <ParticipantBackLink href="/participant/forum">Back to forum</ParticipantBackLink>
+    <ParticipantPageState icon={MessageSquare} title="Could not open this discussion" retry={!participant ? () => void refetch() : undefined} />
+  </div>;
 
   return (
     <ThreadDetail

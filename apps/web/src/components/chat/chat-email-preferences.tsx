@@ -29,7 +29,7 @@ export function ChatEmailPreferences({ initiallyOpen = false }: { initiallyOpen?
       setOpen(false); toast.success("Email preferences saved");
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not save preferences"); }
   }
-  return <><Button variant="ghost" size="icon" aria-label="Chat email notifications" title="Chat email notifications" onClick={() => setOpen(true)}><Mail className="h-4 w-4" /></Button>
+  return <><Button variant="ghost" size="icon" className="size-10 shrink-0 rounded-xl text-muted-foreground" aria-label="Chat email notifications" title="Chat email notifications" onClick={() => setOpen(true)}><Mail className="h-4 w-4" /></Button>
     <Dialog open={open} onOpenChange={value => { if (!update.isPending) setOpen(value); }}><DialogContent><DialogHeader><DialogTitle>Chat email notifications</DialogTitle><DialogDescription>Unread team messages are grouped after five minutes. You’ll receive at most one reminder per hour, and none if you’ve read the messages.</DialogDescription></DialogHeader>
       {preferences.isPending ? <p>Loading email settings…</p> : preferences.isError ? <div role="alert"><p>Could not load your email preferences.</p><Button variant="outline" className="mt-2" onClick={() => preferences.refetch()}>Retry</Button></div> : <fieldset disabled={update.isPending} className="space-y-4">
         <label className="flex items-start gap-3 text-sm"><Checkbox checked={email} onCheckedChange={value => setEmail(value === true)} /><span>Allow email notifications for my account<span className="mt-1 block text-xs text-muted-foreground">This account setting also applies to other notification emails.</span></span></label>

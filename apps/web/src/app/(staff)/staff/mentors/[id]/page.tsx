@@ -1,6 +1,8 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
+import { MentorBillingPanel } from "@/components/mentors/mentor-billing-panel";
 import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,7 +38,6 @@ import {
   type MentorPaymentStatus,
 } from "@/lib/api/hooks/use-mentors";
 import {
-  ArrowLeft,
   Users,
   Mail,
   Phone,
@@ -91,8 +92,8 @@ function formatCurrency(amount: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(amount);
 }
 
@@ -102,7 +103,7 @@ function MentorDetailContent({ id }: { id: string }) {
   const [showStatusDialog, setShowStatusDialog] = useState(false);
   const [newStatus, setNewStatus] = useState<MentorStatus>("active");
 
-  const { data: mentor, isLoading, error } = useMentor(id);
+  const { data: mentor, isLoading, error, refetch } = useMentor(id);
   const { data: teams } = useMentorTeams(id);
   const { data: sessions } = useMentorSessions(id);
   const { data: earnings, isLoading: isLoadingEarnings } = useMentorEarnings(id);
@@ -111,24 +112,12 @@ function MentorDetailContent({ id }: { id: string }) {
   const updateMutation = useUpdateMentor();
   const deleteMutation = useDeleteMentor();
 
-  if (isLoading) {
+  if (isLoading || !mentor) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !mentor) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Mentor not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/mentors">Back to Mentors</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+          <PortalRecordState record="mentor" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -165,17 +154,12 @@ function MentorDetailContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/mentors">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div className="flex items-center gap-4">
+        <PortalBackLink href="/staff/mentors">Back to mentors</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               {mentor.profileImageUrl ? (
-                <div className="w-16 h-16 rounded-full overflow-hidden">
+                <div className="size-12 shrink-0 sm:size-16 rounded-full overflow-hidden">
                   <img
                     src={mentor.profileImageUrl}
                     alt={`${mentor.firstName} ${mentor.lastName}`}
@@ -183,15 +167,15 @@ function MentorDetailContent({ id }: { id: string }) {
                   />
                 </div>
               ) : (
-                <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
+                <div className="size-12 shrink-0 sm:size-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
                   <span className="text-xl font-bold text-green-700 dark:text-green-300">
                     {mentor.firstName[0]}
                     {mentor.lastName[0]}
                   </span>
                 </div>
               )}
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight">
+              <div className="min-w-0">
+                <h1 className="staff-page-title">
                   {mentor.firstName} {mentor.lastName}
                 </h1>
                 <div className="flex items-center gap-2 mt-1">
@@ -299,6 +283,7 @@ function MentorDetailContent({ id }: { id: string }) {
             </div>
 
             {/* Payment History */}
+            {earnings && <MentorBillingPanel mentorId={id} rate={earnings.sessionRate} payments={payments || []} />}
             <div className="rounded-lg border bg-card">
               <div className="p-4 border-b flex items-center justify-between">
                 <h2 className="text-lg font-semibold">Payment History</h2>
@@ -370,17 +355,17 @@ function MentorDetailContent({ id }: { id: string }) {
             <div className="rounded-lg border bg-card">
               <div className="p-4 border-b">
                 <h2 className="text-lg font-semibold">
-                  Teams with Active Claims ({claimedTeamsCount})
+                  Current team connections ({claimedTeamsCount})
                 </h2>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Teams that have claimed this mentor through the participant portal
+                  Active claims and staff assignments. Cancelled booking history does not create a connection.
                 </p>
               </div>
               {teams?.length === 0 ? (
                 <div className="p-6 text-center">
                   <Users className="mx-auto h-10 w-10 text-muted-foreground/50" />
                   <p className="mt-2 text-sm text-muted-foreground">
-                    No teams have claimed this mentor yet
+                    No current team connections
                   </p>
                 </div>
               ) : (
@@ -408,7 +393,9 @@ function MentorDetailContent({ id }: { id: string }) {
                             <span className="text-xs text-muted-foreground">
                               {team.members?.length || 0} members
                             </span>
+                            {team.mentorAccessUnlocked === false && <Badge variant="outline">Access locked</Badge>}
                           </div>
+                          {team.mentorAccessUnlocked === false && <p className="mt-2 text-sm text-muted-foreground">{team.mentorAccessReason}</p>}
                         </div>
                       </div>
                     </div>
@@ -421,12 +408,13 @@ function MentorDetailContent({ id }: { id: string }) {
             <div className="rounded-lg border bg-card">
               <div className="p-4 border-b flex items-center justify-between">
                 <h2 className="text-lg font-semibold">
-                  Session History ({sessions?.length || 0})
+                  Manual session logs ({sessions?.length || 0})
                 </h2>
                 <span className="text-sm text-muted-foreground">
                   {Math.round(totalSessionMinutes / 60 * 10) / 10}h total
                 </span>
               </div>
+              <p className="px-4 pt-3 text-xs text-muted-foreground">Historical notes only. These logs do not count toward earnings or mark a booked call complete.</p>
               {sessions?.length === 0 ? (
                 <div className="p-6 text-center">
                   <Calendar className="mx-auto h-10 w-10 text-muted-foreground/50" />

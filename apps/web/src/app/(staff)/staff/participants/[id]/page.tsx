@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { BuilderProfileSummary } from "@/components/participants/builder-profile";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { ParticipantGroupEditor } from "@/components/cohorts/participant-group-editor";
@@ -43,7 +44,6 @@ import { useCohort } from "@/lib/api/hooks/use-cohorts";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import { useApprovedBriefs } from "@/lib/api/hooks/use-briefs";
 import {
-  ArrowLeft,
   Mail,
   Phone,
   MapPin,
@@ -89,7 +89,7 @@ function ParticipantDetailContent({ id }: { id: string }) {
   const [showStatusDialog, setShowStatusDialog] = useState(false);
   const [newStatus, setNewStatus] = useState<ParticipantStatus>("active");
 
-  const { data: participant, isLoading, error } = useParticipant(id);
+  const { data: participant, isLoading, error, refetch } = useParticipant(id);
   const { data: team } = useMyTeam(id);
   const { data: preferences } = useParticipantPreferences(id);
   const { data: cohort } = useCohort(participant?.cohortId || "");
@@ -99,24 +99,12 @@ function ParticipantDetailContent({ id }: { id: string }) {
   const updateStatusMutation = useUpdateParticipantStatus();
   const deleteMutation = useDeleteParticipant();
 
-  if (isLoading) {
+  if (isLoading || !participant) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !participant) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Participant not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/participants">Back to Participants</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/participants">Back to participants</PortalBackLink>
+          <PortalRecordState record="participant" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -168,17 +156,12 @@ function ParticipantDetailContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/participants">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div className="flex items-center gap-4">
+        <PortalBackLink href="/staff/participants">Back to participants</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               {participant.profileImageUrl ? (
-                <div className="w-16 h-16 rounded-full overflow-hidden">
+                <div className="size-12 shrink-0 sm:size-16 rounded-full overflow-hidden">
                   <img
                     src={participant.profileImageUrl}
                     alt={`${participant.firstName} ${participant.lastName}`}
@@ -186,15 +169,15 @@ function ParticipantDetailContent({ id }: { id: string }) {
                   />
                 </div>
               ) : (
-                <div className="w-16 h-16 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
+                <div className="size-12 shrink-0 sm:size-16 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
                   <span className="text-xl font-bold text-blue-700 dark:text-blue-300">
                     {participant.firstName[0]}
                     {participant.lastName[0]}
                   </span>
                 </div>
               )}
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight">
+              <div className="min-w-0">
+                <h1 className="staff-page-title">
                   {participant.firstName} {participant.lastName}
                 </h1>
                 <div className="flex items-center gap-2 mt-1">

@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { TeamBriefReview } from "@/components/submissions/team-brief-review";
 import { BriefContacts } from "@/components/briefs/brief-contacts";
@@ -35,14 +36,15 @@ import {
   type BriefStatus,
   type BriefRevision,
 } from "@/lib/api/hooks/use-briefs";
+import { useTeams } from "@/lib/api/hooks/use-teams";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import {
-  ArrowLeft,
   Loader2,
   Clock,
   CheckCircle,
   XCircle,
   AlertCircle,
+  ChevronRight,
   ExternalLink,
   Users,
   Calendar,
@@ -87,10 +89,61 @@ const actorTypeConfig: Record<string, { label: string; icon: typeof User }> = {
   system: { label: "System", icon: Bot },
 };
 
+function AssignedTeams({ briefId, cohortId }: { briefId: string; cohortId: string }) {
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isError, refetch } = useTeams({ briefId, cohortId, page, limit: 10 });
+  const totalPages = data?.totalPages ?? 0;
+  const teams = Array.isArray(data?.data) ? data.data : undefined;
+
+  return (
+    <section aria-labelledby="assigned-teams-heading" className="rounded-lg border bg-card p-6">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 id="assigned-teams-heading" className="flex items-center gap-2 font-semibold">
+          <Users className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          Assigned teams
+        </h2>
+        {teams && <Badge variant="secondary">{data?.total}</Badge>}
+      </div>
+      {isError || (data && !teams) ? (
+        <div role="alert" className="space-y-2 text-sm text-muted-foreground">
+          <p>Couldn’t load assigned teams.</p>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>Try again</Button>
+        </div>
+      ) : isLoading ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading assigned teams…</p>
+      ) : teams?.length ? (
+        <ul className="divide-y">
+          {teams.map(team => (
+            <li key={team.id}>
+              <Link
+                href={`/staff/teams/${team.id}`}
+                className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <span className="min-w-0 break-words">{team.name}</span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {data?.total ? "No assigned teams on this page." : "No teams are assigned to this brief."}
+        </p>
+      )}
+      {(page > 1 || totalPages > 1) && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <Button size="sm" variant="outline" aria-label="Previous page of assigned teams" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+          <Button size="sm" variant="outline" aria-label="Next page of assigned teams" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function BriefReviewContent({ id }: { id: string }) {
   const router = useRouter();
   const { user } = useAuthStore();
-  const { data: brief, isLoading, error } = useBrief(id);
+  const { data: brief, isLoading, error, refetch } = useBrief(id);
   const { data: revisions } = useBriefRevisions(id);
   const startReviewMutation = useStartBriefReview();
   const reviewMutation = useReviewBrief();
@@ -106,24 +159,12 @@ function BriefReviewContent({ id }: { id: string }) {
   const [feedback, setFeedback] = useState("");
   const [restoreComment, setRestoreComment] = useState("");
 
-  if (isLoading) {
+  if (isLoading || !brief) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !brief) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Brief not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/briefs">Back to Briefs</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/briefs">Back to briefs</PortalBackLink>
+          <PortalRecordState record="brief" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -193,17 +234,12 @@ function BriefReviewContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/briefs">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div>
-              <div className="flex items-center gap-3 mb-1">
-                <h1 className="text-2xl font-bold tracking-tight">{brief.title}</h1>
+        <PortalBackLink href="/staff/briefs">Back to briefs</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3 mb-1">
+                <h1 className="staff-page-title">{brief.title}</h1>
                 <Badge variant={config.variant}>
                   <StatusIcon className="mr-1 h-3 w-3" />
                   {config.label}
@@ -217,7 +253,7 @@ function BriefReviewContent({ id }: { id: string }) {
           </div>
 
           {canReview && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {brief.status === "submitted" && (
                 <StaffOnly permission="review"><Button
                   variant="outline"
@@ -495,6 +531,8 @@ function BriefReviewContent({ id }: { id: string }) {
                 </div>
               </dl>
             </div>
+
+            <AssignedTeams key={brief.id} briefId={brief.id} cohortId={brief.cohortId} />
 
             {/* AI-Challenge Fit Scoring */}
             {(brief.fitScore !== undefined || brief.priorityScore !== undefined) && (

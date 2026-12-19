@@ -445,9 +445,9 @@ function PartnersContent() {
     <StaffLayout>
       <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold text-foreground">Partners</h1>
+            <h1 className="staff-page-title">Partners</h1>
             <p className="text-sm text-muted-foreground">
               Manage partner registrations and approvals
             </p>
@@ -465,7 +465,7 @@ function PartnersContent() {
         </div>
 
         {/* Stats */}
-        <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="text-sm text-muted-foreground">Total</div>
             <div className="mt-1 text-2xl font-semibold text-foreground">{stats?.total || 0}</div>
@@ -509,14 +509,15 @@ function PartnersContent() {
         {view === "list" && <>
         {/* Search and Filter Toggle */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 max-w-md">
+          <div className="relative min-w-0 basis-full sm:max-w-md sm:basis-auto sm:flex-1">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input
               type="text"
+              aria-label="Search partners"
               placeholder="Search partners..."
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus:border-zinc-400 focus:outline-none placeholder:text-muted-foreground"
+              className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring placeholder:text-muted-foreground"
             />
           </div>
           <Select value={countryFilter} onValueChange={value => { setCountryFilter(value); setPage(1); }}>
@@ -530,7 +531,7 @@ function PartnersContent() {
             onClick={() => setShowFilters(!showFilters)}
             className={`inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
               showFilters || hasActiveFilters
-                ? "border-zinc-900 bg-zinc-900 text-white"
+                ? "border-primary/25 bg-primary/10 text-primary"
                 : "border-border text-muted-foreground hover:bg-muted"
             }`}
           >
@@ -676,8 +677,8 @@ function PartnersContent() {
             </p>
           </div>
         ) : (
-          <div className="rounded-xl border border-border bg-card overflow-x-auto">
-            <table className="w-full">
+          <div role="region" aria-label="Partners" tabIndex={0} className="staff-table-scroll rounded-xl border">
+            <table className="staff-table-actions w-full">
               <thead className="bg-muted">
                 <tr>
                   <StaffOnly permission="manage"><th className="p-4 w-12">

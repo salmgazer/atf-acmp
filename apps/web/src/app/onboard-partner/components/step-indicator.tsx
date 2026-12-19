@@ -3,73 +3,42 @@
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-interface Step {
-  id: number;
-  name: string;
-  description: string;
-}
-
 interface StepIndicatorProps {
-  steps: Step[];
+  steps: { id: number; name: string }[];
   currentStep: number;
-  onStepClick?: (step: number) => void;
+  onStepClick: (step: number) => void;
 }
 
 export function StepIndicator({ steps, currentStep, onStepClick }: StepIndicatorProps) {
   return (
     <nav aria-label="Progress">
-      <ol className="flex items-center">
-        {steps.map((step, index) => {
-          const isCompleted = step.id < currentStep;
-          const isCurrent = step.id === currentStep;
-          const isClickable = step.id <= currentStep;
-          const isLast = index === steps.length - 1;
+      <ol className="grid grid-cols-4 gap-1 sm:gap-2">
+        {steps.map((step) => {
+          const completed = step.id < currentStep;
+          const current = step.id === currentStep;
 
           return (
-            <li key={step.id} className={cn("relative", isLast ? "flex-shrink-0" : "flex-1")}>
-              <div className="flex items-center">
-                {/* Step button with circle */}
-                <button
-                  onClick={() => isClickable && onStepClick?.(step.id)}
-                  disabled={!isClickable}
-                  className={cn(
-                    "group relative z-10 flex flex-col items-center",
-                    isClickable ? "cursor-pointer" : "cursor-default"
-                  )}
-                >
-                  {/* Step circle */}
-                  <span
-                    className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition-all border-2",
-                      isCompleted && "bg-[#17A589] border-[#17A589] text-white",
-                      isCurrent && "bg-primary border-primary text-primary-foreground",
-                      !isCompleted && !isCurrent && "bg-card border-border text-muted-foreground"
-                    )}
-                  >
-                    {isCompleted ? <Check className="h-4 w-4" /> : step.id}
-                  </span>
-
-                  {/* Step label */}
-                  <span
-                    className={cn(
-                      "mt-1 text-xs font-medium hidden sm:block whitespace-nowrap",
-                      isCurrent ? "text-foreground" : isCompleted ? "text-[#17A589]" : "text-muted-foreground"
-                    )}
-                  >
-                    {step.name}
-                  </span>
-                </button>
-
-                {/* Connector line - positioned after the circle, not behind it */}
-                {!isLast && (
-                  <div
-                    className={cn(
-                      "h-0.5 flex-1 mx-2",
-                      isCompleted ? "bg-[#17A589]" : "bg-border"
-                    )}
-                  />
+            <li key={step.id} className="min-w-0">
+              <button
+                type="button"
+                aria-current={current ? "step" : undefined}
+                aria-label={`Step ${step.id}, ${step.name}${completed ? ", completed" : ""}`}
+                disabled={!completed}
+                onClick={() => onStepClick(step.id)}
+                className={cn(
+                  "flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-xl border px-0.5 py-1.5 text-center text-[0.625rem] font-semibold leading-tight motion-safe:transition-colors sm:flex-row sm:justify-start sm:gap-2 sm:px-3 sm:text-sm",
+                  current && "border-primary/25 bg-primary/10 text-foreground",
+                  completed && "border-transparent bg-muted/60 text-foreground hover:bg-muted",
+                  !completed && !current && "border-transparent text-muted-foreground"
                 )}
-              </div>
+              >
+                <span className={cn(
+                  "grid size-6 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground sm:size-7",
+                  completed && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                  current && "bg-primary text-primary-foreground"
+                )}>{completed ? <Check aria-hidden className="size-3.5" /> : step.id}</span>
+                <span>{step.name}</span>
+              </button>
             </li>
           );
         })}

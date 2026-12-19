@@ -25,20 +25,10 @@ function ParticipantLoginContent() {
             router.push("/participant/forgot-password");
           }}
         />
-        <div className="mt-6 space-y-4">
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
-            </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-background px-2 text-muted-foreground">
-                First time here?
-              </span>
-            </div>
-          </div>
-          <p className="text-center text-sm text-muted-foreground">
-            Use your invitation email address and your Participant ID as your initial password.
-            Your learning platform password is separate. You&apos;ll be prompted to change your password on first login.
+        <div className="mt-5 rounded-xl border bg-muted/35 p-3.5 text-sm">
+          <p className="font-semibold">Signing in for the first time?</p>
+          <p className="mt-1 leading-relaxed text-muted-foreground">
+            Use your invitation email and Participant ID. Your learning platform password is separate. You’ll choose a new password after signing in.
           </p>
         </div>
       </LoginLayout>

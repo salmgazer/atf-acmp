@@ -39,8 +39,8 @@ for (const role of ['lead', 'member'] as const) {
       await expect(page.getByRole('heading', { name: `${country} challenge`, exact: true })).toBeVisible();
       await expect(page.getByText(country, { exact: true })).toBeVisible();
     }
-    await page.getByRole('heading', { name: 'Nigeria challenge', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Preview Nigeria challenge', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Nigeria challenge', exact: true }).getByRole('button', { name: 'Close', exact: true })).toBeVisible();
   });
 }
 

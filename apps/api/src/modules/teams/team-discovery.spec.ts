@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { TeamsService } from "./teams.service";
 import { TeamsController } from "./teams.controller";
 import { assertParticipantTeamAdmission } from "@/common/services/team-rules";
+import { IsNull } from "typeorm";
 
 describe("Participant-compatible team discovery", () => {
   const person = (id: string, country = "Ghana", consent = false, group = "A") => ({ id, country, cohortId: "cohort", group, preference: { crossCountryWilling: consent } });
@@ -29,9 +30,9 @@ describe("Participant-compatible team discovery", () => {
     self.preference.crossCountryWilling = false;
     expect(await service.findOpenTeams("cohort", undefined, self.id)).toEqual([]);
   });
-  it("ignores pending applicants in capacity/consent and does not expose loaded matching preferences", async () => {
+  it("reserves space for pending applicants without using their cross-country preferences", async () => {
     const self = person("self"), members = Array.from({ length: 4 }, (_, i) => person(`member${i}`)), pending = person("pending", "Kenya");
-    const { service, participants } = fixture(self, [team("space", members, "A", [pending]), team("full", [...members, person("fifth")])], [...members, person("fifth")]);
+    const { service, participants } = fixture(self, [team("space", members.slice(0, 3), "A", [pending]), team("reserved", members, "A", [pending]), team("full", [...members, person("fifth")])], [...members, person("fifth")]);
     const result = await service.findOpenTeams("cohort", "space", self.id);
     expect(result.map(t => t.id)).toEqual(["space"]);
     expect(JSON.stringify(result)).not.toContain("crossCountryWilling");
@@ -100,7 +101,7 @@ describe("Participant-compatible team discovery", () => {
     const admission = jest.spyOn(rules, "assertMemberAdmission").mockResolvedValue({} as any);
     try {
       await expect(service.confirmPendingMember("team", "pending", "lead")).rejects.toThrow("join request changed");
-      expect(memberRepository.update).toHaveBeenCalledWith({ id: "pending", teamId: "team", status: "pending" }, expect.objectContaining({ status: "confirmed" }));
+      expect(memberRepository.update).toHaveBeenCalledWith({ id: "pending", teamId: "team", status: "pending", deletedAt: IsNull() }, expect.objectContaining({ status: "confirmed" }));
       expect(memberRepository.save).not.toHaveBeenCalled();
     } finally { admission.mockRestore(); }
   });
@@ -122,7 +123,7 @@ describe("Participant-compatible team discovery", () => {
     await expect(assertParticipantTeamAdmission(manager as any, cohort as any, "self", [person("lead", "Ghana", true)])).resolves.toBe(self);
   });
 
-  it.each(["join", "confirm", "add", "invite", "accept"])("uses confirmed-only capacity and the five-person hard cap on %s", async action => {
+  it.each(["confirm", "add", "invite", "accept"])("uses confirmed-only capacity and the five-person hard cap on %s", async action => {
     const rules = jest.requireActual("@/common/services/team-rules");
     const admission = jest.spyOn(rules, "assertMemberAdmission").mockRejectedValue(new Error("admission reached"));
     function fixture(count: number) {
@@ -131,11 +132,11 @@ describe("Participant-compatible team discovery", () => {
         { id: "pending", participantId: "candidate", role: "member", status: "pending" },
       ] };
       const service = Object.assign(Object.create(TeamsService.prototype), {
-        findOne: async () => team, findByInviteCode: async () => team, cohortRepository: { findOne: async () => ({ teamSizeMax: 8 }) },
+        findOne: async () => team, cohortRepository: { findOne: async () => ({ teamSizeMax: 8 }) },
         participantRepository: { findOne: async () => null }, memberRepository: { findOne: async () => null }, teamRepository: {},
         invitationRepository: { findOne: async () => ({ team, teamId: "team", participantId: "candidate", canRespond: () => true }) },
       });
-      return () => ({ join: () => service.joinByInviteCode("CODE", "candidate"), confirm: () => service.confirmPendingMember("team", "pending", "lead"),
+      return () => ({ confirm: () => service.confirmPendingMember("team", "pending", "lead"),
         add: () => service.addMember("team", { participantId: "candidate" }), invite: () => service.sendInvitation("team", { participantId: "candidate", invitedBy: "lead" }),
         accept: () => service.acceptInvitation("invitation") }[action]!());
     }

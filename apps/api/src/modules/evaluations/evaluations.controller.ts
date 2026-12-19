@@ -27,8 +27,12 @@ import { EvaluationsService } from "./evaluations.service";
 import {
   TriggerEvaluationDto,
   TriggerSingleEvaluationDto,
+  RequeueEvaluationJobsDto,
+  EvaluationStageScopeDto,
   EvaluationQueryDto,
   JobQueryDto,
+  EvaluationSpendQueryDto,
+  EvaluationSpendBreakdownDto,
   SubmitHumanScoreDto,
   UpdateAIWeightDto,
   PublishEvaluationsDto,
@@ -82,11 +86,12 @@ export class EvaluationsController {
   }
 
   @Post("queue/resume")
-  @ApiOperation({ summary: "Resume the evaluation queue" })
+  @Audit({ action: AuditAction.UPDATE, entityType: "EvaluationQueue", getDescription: () => "Activated evaluation processing for one cohort stage" })
+  @ApiOperation({ summary: "Activate only the selected cohort/stage evaluation queue" })
   @ApiResponse({ status: 200, description: "Queue resumed" })
-  async resumeQueue() {
-    await this.evaluationsService.resumeQueue();
-    return { message: "Queue resumed" };
+  async resumeQueue(@Body() dto: EvaluationStageScopeDto) {
+    await this.evaluationsService.resumeQueue(dto);
+    return { message: "Selected stage activated" };
   }
 
   @Delete("queue/clear")
@@ -97,7 +102,49 @@ export class EvaluationsController {
     return { message: `Cleared ${count} jobs from queue` };
   }
 
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("spend")
+  @ApiOperation({ summary: "Measured AI usage and estimated spend across all matching jobs, including retries" })
+  getSpend(@Query() query: EvaluationSpendQueryDto) {
+    return this.evaluationsService.getSpend(query.cohortId, query.stageId);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("spend/breakdown")
+  @ApiOperation({ summary: "Break down estimated AI spend by stage, model and paginated provider request" })
+  getSpendBreakdown(@Query() query: EvaluationSpendBreakdownDto) {
+    return this.evaluationsService.getSpendBreakdown(query);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("jobs/:id/activity")
+  @ApiOperation({ summary: "Read evaluation activity and per-request usage" })
+  getActivity(@Param("id", ParseUUIDPipe) id: string) {
+    return this.evaluationsService.getActivity(id);
+  }
+
   // ============ Job Management ============
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("publication/readiness")
+  @ApiOperation({ summary: "Count all current assessments ready to publish for a cohort stage" })
+  getPublicationReadiness(@Query() scope: EvaluationStageScopeDto) {
+    return this.evaluationsService.getPublicationReadiness(scope);
+  }
+
+  @Post("publish/stage")
+  @Audit({ action: AuditAction.STATUS_CHANGE, entityType: "Evaluation", getDescription: result => `Published ${result?.published ?? 0} ready stage evaluations` })
+  @ApiOperation({ summary: "Publish all ready assessments in one cohort stage across every page" })
+  publishStageEvaluations(@Body() scope: EvaluationStageScopeDto) {
+    return this.evaluationsService.publishStageEvaluations(scope);
+  }
+
+  @Post("jobs/requeue")
+  @Audit({ action: AuditAction.CREATE, entityType: "EvaluationJob", getDescription: () => "Re-enqueued eligible failed or cancelled evaluation jobs" })
+  @ApiOperation({ summary: "Re-enqueue failed or cancelled jobs for one cohort and stage, retaining attempt history" })
+  requeueJobs(@Body() dto: RequeueEvaluationJobsDto) {
+    return this.evaluationsService.requeueJobs(dto);
+  }
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
   @Get("jobs")
@@ -118,7 +165,7 @@ export class EvaluationsController {
   }
 
   @Post("jobs/:id/retry")
-  @ApiOperation({ summary: "Retry a failed evaluation job" })
+  @ApiOperation({ summary: "Re-enqueue a failed or cancelled evaluation job with fresh attempts" })
   @ApiParam({ name: "id", description: "Job ID" })
   @ApiResponse({ status: 200, description: "Job retried" })
   async retryJob(@Param("id", ParseUUIDPipe) id: string) {
@@ -134,6 +181,12 @@ export class EvaluationsController {
   }
 
   // ============ Evaluation Results ============
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("proposal/:submissionId")
+  getProposalReview(@Param("submissionId", ParseUUIDPipe) id: string) {
+    return this.evaluationsService.getProposalReview(id);
+  }
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
   @Get()
@@ -216,7 +269,7 @@ export class EvaluationsController {
   @ApiResponse({ status: 200, description: "Evaluations published" })
   async publishEvaluations(@Body() dto: PublishEvaluationsDto) {
     const count = await this.evaluationsService.publishEvaluations(dto.evaluationIds);
-    return { message: `Published ${count} evaluations` };
+    return { published: count, message: `Published ${count} evaluations` };
   }
 
   @Post("unpublish")

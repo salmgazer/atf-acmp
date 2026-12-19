@@ -19,7 +19,9 @@ import {
   useDashboardEvaluations,
   type DashboardQueryParams,
 } from "@/lib/api/hooks/use-dashboard";
-import { useActiveCohort } from "@/lib/api/hooks/use-cohorts";
+import { useCohort } from "@/lib/api/hooks/use-cohorts";
+import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
+import { PortalBackLink, PortalPageState } from "@/components/ui/portal-page";
 import { useVerticals } from "@/lib/api/hooks/use-verticals";
 import {
   Users,
@@ -53,18 +55,18 @@ const CHART_COLORS = [
   "#ec4899", // pink
 ];
 
-function AnalyticsDashboardContent() {
-  const { data: activeCohort, isLoading: isLoadingCohort } = useActiveCohort();
-  const { data: verticalsData } = useVerticals(activeCohort?.id || "");
+function AnalyticsDashboardContent({ cohortId }: { cohortId: string }) {
+  const { data: cohort, isLoading: isLoadingCohort, isError: cohortError, refetch: retryCohort } = useCohort(cohortId);
+  const { data: verticalsData } = useVerticals(cohortId);
 
   const [filters, setFilters] = useState<Partial<DashboardQueryParams>>({});
 
   const queryParams: DashboardQueryParams = useMemo(
     () => ({
-      cohortId: activeCohort?.id || "",
+      cohortId,
       ...filters,
     }),
-    [activeCohort?.id, filters]
+    [cohortId, filters]
   );
 
   const { data: overview, isLoading: isLoadingOverview } = useDashboardOverview(queryParams);
@@ -128,15 +130,12 @@ function AnalyticsDashboardContent() {
     }));
   }, [evaluations?.scoreDistribution]);
 
-  if (!activeCohort && !isLoadingCohort) {
+  if (cohortError) {
     return (
       <StaffLayout>
-        <div className="flex flex-col items-center justify-center py-12">
-          <BarChart3 className="h-12 w-12 text-muted-foreground" />
-          <h2 className="mt-4 text-xl font-semibold">No Active Cohort</h2>
-          <p className="mt-2 text-muted-foreground">
-            Please activate a cohort to view analytics.
-          </p>
+        <div className="space-y-3">
+          <PortalBackLink href="/staff/dashboard">Dashboard</PortalBackLink>
+          <PortalPageState icon={BarChart3} title="Could not load cohort analytics" retry={() => void retryCohort()} />
         </div>
       </StaffLayout>
     );
@@ -144,13 +143,14 @@ function AnalyticsDashboardContent() {
 
   return (
     <StaffLayout>
-      <div className="space-y-6">
+      <div className="space-y-5">
+        <PortalBackLink href="/staff/dashboard">Dashboard</PortalBackLink>
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Analytics Dashboard</h1>
+            <h1 className="staff-page-title">Analytics Dashboard</h1>
             <p className="text-muted-foreground">
-              {activeCohort?.name || "Loading..."} - Performance insights and metrics
+              {cohort?.name || "Loading cohort…"}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -160,7 +160,7 @@ function AnalyticsDashboardContent() {
                 setFilters((f) => ({ ...f, verticalId: value === "all" ? undefined : value }))
               }
             >
-              <SelectTrigger className="w-[180px]">
+              <SelectTrigger aria-label="Filter by vertical" className="w-44">
                 <SelectValue placeholder="All Verticals" />
               </SelectTrigger>
               <SelectContent>
@@ -463,9 +463,15 @@ function AnalyticsDashboardContent() {
 }
 
 export default function AnalyticsDashboardPage() {
+  const cohortId = useStaffCohortStore((state) => state.globalCohortId);
+
   return (
     <ProtectedRoute portal="staff">
-      <AnalyticsDashboardContent />
+      {cohortId ? <AnalyticsDashboardContent key={cohortId} cohortId={cohortId} /> : (
+        <StaffLayout>
+          <PortalPageState icon={BarChart3} title="Choose a cohort" description="Select a cohort from the navigation to see its analytics." />
+        </StaffLayout>
+      )}
     </ProtectedRoute>
   );
 }

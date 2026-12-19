@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
 import { useEffect, useRef, useState } from "react";
 import { useStaffCohortStore } from "@/lib/stores/staff-cohort-store";
 import { BriefAssignmentNotifications } from "@/components/teams/brief-assignment-notifications";
@@ -250,33 +251,28 @@ function MatchingContent() {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              <Shuffle className="h-6 w-6" />
-              Partner Brief Assignment
-            </h1>
-            <p className="text-muted-foreground">
-              Assign partner briefs to existing teams without briefs. Teams creating their own briefs are skipped. This run does not create teams or change team membership.
-            </p>
-          </div>
-          <Select
-            value={selectedCohortId || ""}
-            onValueChange={setSelectedCohortId}
-          >
-            <SelectTrigger className="w-[200px]">
-              <SelectValue placeholder="Select Cohort" />
-            </SelectTrigger>
-            <SelectContent>
-              {cohorts.map((cohort) => (
-                <SelectItem key={cohort.id} value={cohort.id}>
-                  {cohort.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <PortalBackLink href="/staff/teams">Back to teams</PortalBackLink>
+        <PortalPageHeader
+          title="Partner Brief Assignment"
+          description="Preview partner brief matches for teams waiting for an assignment. Teams creating their own briefs are skipped."
+          action={(
+              <Select
+                value={selectedCohortId || ""}
+                onValueChange={setSelectedCohortId}
+              >
+                <SelectTrigger aria-label="Assignment cohort" className="w-full sm:w-60">
+                  <SelectValue placeholder="Select Cohort" />
+                </SelectTrigger>
+                <SelectContent>
+                  {cohorts.map((cohort) => (
+                    <SelectItem key={cohort.id} value={cohort.id}>
+                      {cohort.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+          )}
+        />
 
         {finalization && <div role={finalization.errors.length ? "alert" : "status"} className="space-y-2 rounded-lg border bg-card p-4 text-sm">
           <p className="font-medium">Assigned {finalization.assignedCount} team{finalization.assignedCount === 1 ? "" : "s"}{finalization.errors.length ? `; ${finalization.errors.length} assignment(s) need attention` : " successfully"}.</p>
@@ -285,13 +281,7 @@ function MatchingContent() {
         </div>}
 
         {!selectedCohortId ? (
-          <div className="rounded-lg border bg-card p-12 text-center">
-            <Shuffle className="mx-auto h-12 w-12 text-muted-foreground/50" />
-            <h3 className="mt-4 text-lg font-medium">Select a Cohort</h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Choose a cohort to run the matching algorithm
-            </p>
-          </div>
+          <PortalPageState icon={Shuffle} title="Select a cohort" description="Choose the cohort whose teams you want to assign." />
         ) : (
           <>
             {assignmentError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive p-4 text-sm">
@@ -470,7 +460,7 @@ function MatchingContent() {
                       Match Preview ({selectedMatchCount} selected of {preview.matches.length} assignments)
                     </h3>
                   </div>
-                  <div className="overflow-x-auto">
+                  <div role="region" aria-label="Brief assignment preview" tabIndex={0} className="staff-table-scroll overflow-x-auto">
                     <table className="w-full">
                       <thead className="bg-muted/50">
                         <tr>

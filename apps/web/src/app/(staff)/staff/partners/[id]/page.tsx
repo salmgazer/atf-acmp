@@ -1,5 +1,6 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { use, useState } from "react";
 import Link from "next/link";
@@ -33,7 +34,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  ArrowLeft,
   Building2,
   Mail,
   Phone,
@@ -71,7 +71,7 @@ const briefStatusConfig: Record<string, { label: string; color: string }> = {
 
 function PartnerDetailContent({ id }: { id: string }) {
   const router = useRouter();
-  const { data: organization, isLoading, error } = usePartner(id);
+  const { data: organization, isLoading, error, refetch } = usePartner(id);
   const { data: briefsData } = useBriefs({ organizationId: id, limit: 100 });
   const updateMutation = useUpdatePartner();
   const approveMutation = useApprovePartner();
@@ -86,24 +86,12 @@ function PartnerDetailContent({ id }: { id: string }) {
 
   const briefs = briefsData?.data || [];
 
-  if (isLoading) {
+  if (isLoading || !organization) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </StaffLayout>
-    );
-  }
-
-  if (error || !organization) {
-    return (
-      <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Failed to load partner</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/partners">Back to Partners</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/partners">Back to partners</PortalBackLink>
+          <PortalRecordState record="partner" loading={isLoading} error={error} retry={refetch} />
         </div>
       </StaffLayout>
     );
@@ -147,29 +135,24 @@ function PartnerDetailContent({ id }: { id: string }) {
   return (
     <StaffLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-start gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href="/staff/partners">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div className="flex items-start gap-4">
+        <PortalBackLink href="/staff/partners">Back to partners</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="flex min-w-0 items-start gap-4">
               {organization.logoUrl ? (
                 <img
                   src={organization.logoUrl}
                   alt={organization.name}
-                  className="h-16 w-16 rounded-xl object-cover border"
+                  className="size-12 shrink-0 sm:size-16 rounded-xl object-cover border"
                 />
               ) : (
-                <div className="h-16 w-16 rounded-xl bg-muted flex items-center justify-center border">
+                <div className="size-12 shrink-0 sm:size-16 rounded-xl bg-muted flex items-center justify-center border">
                   <Building2 className="h-8 w-8 text-muted-foreground" />
                 </div>
               )}
-              <div>
-                <div className="flex items-center gap-3">
-                  <h1 className="text-2xl font-bold tracking-tight">{organization.name}</h1>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h1 className="staff-page-title">{organization.name}</h1>
                   <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium ${config.bgClass} ${config.textClass}`}>
                     <StatusIcon className="h-4 w-4" />
                     {config.label}
@@ -179,7 +162,7 @@ function PartnerDetailContent({ id }: { id: string }) {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {organization.status === "approved" && organization.isActive && (
               <StaffOnly permission="manage"><Button variant="outline" onClick={handleSendInvite} disabled={sendInviteMutation.isPending}>
                 {sendInviteMutation.isPending ? (
@@ -232,7 +215,7 @@ function PartnerDetailContent({ id }: { id: string }) {
 
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
+          <TabsList className="h-auto max-w-full flex-wrap justify-start">
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="briefs">Briefs ({briefs.length})</TabsTrigger>
             <TabsTrigger value="activity">Activity</TabsTrigger>

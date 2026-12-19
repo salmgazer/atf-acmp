@@ -12,9 +12,8 @@ import {
   User,
   LogOut,
   Menu,
-  X,
-  ChevronLeft,
-  Bell,
+  PanelLeftClose,
+  PanelLeftOpen,
   ChevronDown,
   Sun,
   Moon,
@@ -26,7 +25,8 @@ import { cn } from "@/lib/utils";
 import { useUIStore } from "@/lib/stores";
 import { signOut } from "@/lib/auth";
 import { useAuthStore } from "@/lib/stores/auth-store";
-import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,8 +57,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
   const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
   const { sidebarCollapsed, toggleSidebarCollapse } = useUIStore();
-  const { user, logout } = useAuthStore();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const { user } = useAuthStore();
 
   const handleLogout = async () => {
     // Clear all cached queries to prevent stale data on next login
@@ -67,148 +66,68 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
     router.push("/partners/login");
   };
 
+  const brand = (
+    <>
+      <Image src="/logos/image_only/Brand-Mark_Red.png" alt="" width={32} height={32} />
+      <span className="min-w-0 text-lg font-bold tracking-tight">Partner Portal</span>
+    </>
+  );
+  const renderNavigation = (collapsed: boolean, mobile = false) => (
+    <nav aria-label="Partner navigation" className="space-y-1.5 px-3 py-4">
+      {navItems.map(({ icon: Icon, href, label }) => {
+        const active = pathname === href ? "page" : pathname.startsWith(`${href}/`) ? "location" : undefined;
+        const link = (
+          <Link href={href} aria-current={active} title={collapsed ? label : undefined} className={cn("portal-nav-link flex min-h-11 items-center gap-3 px-3 py-2.5", collapsed && "justify-center")}>
+            <Icon aria-hidden className="size-5 shrink-0" />
+            <span className={cn(collapsed && "sr-only")}>{label}</span>
+          </Link>
+        );
+        return mobile ? <SheetClose key={href} asChild>{link}</SheetClose> : <div key={href}>{link}</div>;
+      })}
+    </nav>
+  );
+
   return (
-    <div className="flex h-screen bg-background overflow-hidden">
-      {/* Mobile overlay */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex flex-col bg-card border-r border-border/50 transition-all duration-300 lg:static",
-          sidebarCollapsed ? "w-20" : "w-72",
-          mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-        )}
-      >
-        {/* Logo */}
-        <div className="flex h-20 items-center justify-between px-5">
-          {!sidebarCollapsed && (
-            <Link href="/partners/dashboard" className="flex items-center gap-3">
-              <Image
-                src="/logos/image_only/Brand-Mark_Red.png"
-                alt="ATF Logo"
-                width={40}
-                height={40}
-                className="rounded-lg"
-              />
-              <span className="text-xl font-bold text-foreground">Partner</span>
-            </Link>
-          )}
-          {sidebarCollapsed && (
-            <Link href="/partners/dashboard" className="mx-auto">
-              <Image
-                src="/logos/image_only/Brand-Mark_Red.png"
-                alt="ATF Logo"
-                width={40}
-                height={40}
-                className="rounded-lg"
-              />
-            </Link>
-          )}
-          <button
-            onClick={toggleSidebarCollapse}
-            className="hidden rounded-lg p-2 hover:bg-accent transition-colors lg:block"
-          >
-            <ChevronLeft
-              className={cn(
-                "h-5 w-5 text-muted-foreground transition-transform duration-300",
-                sidebarCollapsed && "rotate-180"
-              )}
-            />
-          </button>
-          <button
-            onClick={() => setMobileOpen(false)}
-            className="rounded-lg p-2 hover:bg-accent lg:hidden"
-          >
-            <X className="h-5 w-5" />
-          </button>
+    <div className="flex h-dvh overflow-hidden bg-background">
+      <aside className={cn("hidden shrink-0 flex-col border-r border-border/70 bg-card motion-safe:transition-[width] motion-safe:duration-200 lg:flex", sidebarCollapsed ? "w-20" : "w-64")}>
+        <div className={cn("flex border-b border-border/70 px-3", sidebarCollapsed ? "flex-col items-center gap-1 py-3" : "h-16 items-center justify-between gap-1")}>
+          <Link href="/partners/dashboard" aria-label="Partner dashboard" className="flex min-w-0 items-center gap-2 rounded-md pl-1">
+            {sidebarCollapsed ? <Image src="/logos/image_only/Brand-Mark_Red.png" alt="" width={32} height={32} /> : brand}
+          </Link>
+          <Button variant="ghost" size="icon" onClick={toggleSidebarCollapse} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} className="shrink-0 text-muted-foreground">
+            {sidebarCollapsed ? <PanelLeftOpen aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
+          </Button>
         </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {navItems.map((item) => {
-            const isActive = pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "group flex items-center gap-3 px-4 py-3 text-[15px] font-medium transition-all duration-200 rounded-lg",
-                  isActive
-                    ? "text-foreground bg-accent"
-                    : "text-muted-foreground hover:text-foreground hover:bg-accent/50"
-                )}
-              >
-                <item.icon
-                  className={cn(
-                    "h-5 w-5 shrink-0 transition-all",
-                    isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                  )}
-                />
-                {!sidebarCollapsed && <span>{item.label}</span>}
-              </Link>
-            );
-          })}
-        </nav>
-        
-        {/* Version number */}
-        <div className={cn(
-          "border-t border-border/50 py-3",
-          sidebarCollapsed ? "px-2 text-center" : "px-5"
-        )}>
-          <p className="text-xs text-muted-foreground">
-            {sidebarCollapsed ? `v${process.env.APP_VERSION}` : `Version ${process.env.APP_VERSION}`}
-          </p>
-        </div>
+        <div className="flex-1 overflow-y-auto">{renderNavigation(sidebarCollapsed)}</div>
+        <p className={cn("border-t border-border/70 py-3 text-xs text-muted-foreground", sidebarCollapsed ? "text-center" : "px-4")}>
+          {sidebarCollapsed ? `v${process.env.APP_VERSION}` : `Version ${process.env.APP_VERSION}`}
+        </p>
       </aside>
 
-      {/* Main content */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Top bar */}
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 bg-background px-4 lg:px-8">
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="rounded-lg p-2 hover:bg-accent transition-colors lg:hidden"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="z-30 flex h-16 shrink-0 items-center gap-3 border-b border-border/70 bg-background px-3 sm:px-5 lg:px-8">
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button size="icon" variant="ghost" aria-label="Open navigation menu" className="lg:hidden"><Menu aria-hidden className="size-5" /></Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="w-[min(85vw,18rem)] p-0 motion-reduce:animate-none">
+              <SheetTitle className="flex h-16 items-center gap-2 border-b px-4">{brand}</SheetTitle>
+              <SheetDescription className="sr-only">Partner portal pages</SheetDescription>
+              {renderNavigation(false, true)}
+            </SheetContent>
+          </Sheet>
+          <Link href="/partners/dashboard" className="flex min-w-0 items-center gap-2 lg:hidden">{brand}</Link>
 
-          {/* Spacer to push right side content */}
-          <div className="flex-1" />
-
-          {/* Right side - notifications and user dropdown */}
-          <div className="flex items-center gap-3 ml-auto md:ml-0">
-            {/* Notifications */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card hover:bg-accent transition-colors">
-                  <Bell className="h-[18px] w-[18px] text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-72">
-                <div className="p-3 border-b border-border/50">
-                  <p className="font-semibold">Notifications</p>
-                </div>
-                <div className="p-4 text-center text-sm text-muted-foreground">
-                  No new notifications
-                </div>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
+          <div className="ml-auto flex min-w-0 items-center gap-2">
             {/* User menu dropdown */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-accent transition-colors">
+                <button aria-label="Account menu" className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors">
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-white text-sm font-semibold">
                     {user?.firstName?.[0] || user?.email?.[0]?.toUpperCase() || "O"}
                   </div>
-                  <div className="hidden sm:block text-left">
-                    <p className="text-sm font-medium text-foreground">
+                  <div className="hidden min-w-0 max-w-36 text-left sm:block">
+                    <p className="truncate text-sm font-semibold text-foreground">
                       {user?.firstName || "Partner"}
                     </p>
                     <p className="text-xs text-muted-foreground">
@@ -221,7 +140,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
               <DropdownMenuContent align="end" className="w-56">
                 <div className="p-2 border-b border-border/50">
                   <p className="font-semibold text-sm">{user?.firstName}</p>
-                  <p className="text-xs text-muted-foreground">{user?.email}</p>
+                  <p className="break-all text-xs text-muted-foreground">{user?.email}</p>
                 </div>
                 <DropdownMenuItem asChild>
                   <Link href="/partners/profile" className="flex items-center gap-2 cursor-pointer">
@@ -283,7 +202,9 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
         </header>
 
         {/* Page content - scrollable */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-8">{children}</main>
+        <main className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[96rem] px-4 py-5 sm:px-6 sm:py-7 lg:px-8">{children}</div>
+        </main>
       </div>
     </div>
   );

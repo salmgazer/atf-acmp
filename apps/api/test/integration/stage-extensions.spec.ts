@@ -164,6 +164,20 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
     await db.getRepository(Team).update(team.id, { briefId: brief.id, problemChosenAt: new Date() });
     expect((await review(row.id)).status).toBe(400); expect((await review(row.id, { decision: "declined", notes: "Stage already complete" })).status).toBe(201);
   });
+  it("starts the proposal allowance at registration when a partner brief was already assigned", async () => {
+    const brief = await db.getRepository(Brief).save({ cohortId: cohort.id, title: randomUUID(), description: "Test", problemStatement: "Test", expectedOutcomes: "Test", status: BriefStatus.APPROVED, problemCountry: "Ghana" });
+    await db.getRepository(Team).update(team.id, { briefId: brief.id, problemChosenAt: new Date(Date.now() - 2 * DAY), registeredAt: null });
+    const workflow = new TeamWorkflowService(db.getRepository(Team), {} as any, notifications as any);
+    const before = await workflow.progressForParticipant(lead.id);
+    expect(before.steps.find(step => step.key === "problem")).toMatchObject({ completed: false, status: "awaiting_registration" });
+    expect(before.steps.find(step => step.key === "proposal")).toMatchObject({ completed: false, status: "locked", timing: { startedAt: null, dueAt: null } });
+
+    const registeredAt = new Date();
+    await db.getRepository(Team).update(team.id, { registeredAt });
+    const after = await workflow.progressForParticipant(lead.id);
+    expect(after.steps.find(step => step.key === "problem")).toMatchObject({ completed: true });
+    expect(after.steps.find(step => step.key === "proposal")).toMatchObject({ status: "available", timing: { startedAt: registeredAt.toISOString(), dueAt: new Date(registeredAt.getTime() + 7 * DAY).toISOString() } });
+  });
   it("reopens an overdue proposal for real draft saving, uses the new deadline in progress and reminders, and does not touch another team", async () => {
     const other = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, inviteCode: randomUUID() });
     await resolveTeamStageTiming(db.manager, other);
@@ -177,15 +191,17 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
     const submissions = new SubmissionsService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(SubmissionHistory), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(User), {} as any, uploads as any);
     await expect(submissions.saveDraft(lead.id, { stageId: stages[2].id, content: { briefId: brief.id } })).rejects.toThrow();
     const response = await request({ stageId: stages[2].id, requestedDays: 1 }); expect(response.status).toBe(201); const row = await response.json();
-    expect((await review(row.id)).status).toBe(201);
+    const approval = await review(row.id); expect(approval.status).toBe(201);
+    const approved = await approval.json();
+    expect(new Date(approved.deadlineAfter).getTime()).toBeGreaterThan(Date.now() + DAY - 5000);
     await expect(submissions.saveDraft(lead.id, { stageId: stages[2].id, content: { briefId: brief.id } })).resolves.toMatchObject({ status: "draft" });
     const workflow = new TeamWorkflowService(db.getRepository(Team), uploads as any, {} as any);
-    expect((await workflow.progress(team.id)).steps[2].deadline).toBe(new Date(before.getTime() + DAY).toISOString());
+    expect((await workflow.progress(team.id)).steps[2].deadline).toBe(approved.deadlineAfter);
     const stage = await applyTeamStageTiming(db.manager, await db.getRepository(Stage).findOneByOrFail({ id: stages[2].id }), team); expect(stage.isOpen()).toBe(true);
     const push = { sendToExternalUserIds: jest.fn().mockResolvedValue({ success: true }) };
     const reminders = new DeadlineReminderService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), push as any);
     await reminders.sendDeadlineReminders(24);
-    expect(push.sendToExternalUserIds).toHaveBeenCalledWith(expect.arrayContaining([`participant:${lead.id}`]), expect.objectContaining({ data: expect.objectContaining({ deadline: new Date(before.getTime() + DAY).toISOString() }) }));
+    expect(push.sendToExternalUserIds).toHaveBeenCalledWith(expect.arrayContaining([`participant:${lead.id}`]), expect.objectContaining({ data: expect.objectContaining({ deadline: approved.deadlineAfter }) }));
     expect(await db.getRepository(TeamStageTiming).findBy({ teamId: other.id })).toEqual(otherClocks);
   });
   it.each([{ decision: "pending" }, { decision: "approved", approvedDays: 0 }, { decision: "approved", approvedDays: 1.5 }, { decision: "approved", approvedDays: 3651 }, { decision: "declined", approvedDays: 3 }, { decision: "approved", notes: "x".repeat(2001) }, { decision: "approved", resolvedBy: "spoof" }])("rejects invalid staff decisions %j without touching the clock", async body => {

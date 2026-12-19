@@ -1,8 +1,8 @@
 "use client";
 
+import { PortalBackLink, PortalRecordState } from "@/components/ui/portal-page";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { use, useState, useCallback } from "react";
-import Link from "next/link";
 import { StaffLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,6 @@ import {
   type Vertical,
 } from "@/lib/api/hooks/use-verticals";
 import {
-  ArrowLeft,
   Plus,
   Pencil,
   Trash2,
@@ -166,8 +165,8 @@ function VerticalItem({
 }
 
 function VerticalsContent({ cohortId }: { cohortId: string }) {
-  const { data: cohort, isLoading: cohortLoading } = useCohort(cohortId);
-  const { data: verticals, isLoading: verticalsLoading } = useVerticals(cohortId);
+  const { data: cohort, isLoading: cohortLoading, error: cohortError, refetch: refetchCohort } = useCohort(cohortId);
+  const { data: verticals, isLoading: verticalsLoading, error: verticalsError, refetch: refetchVerticals } = useVerticals(cohortId);
   const createMutation = useCreateVertical();
   const updateMutation = useUpdateVertical();
   const deleteMutation = useDeleteVertical();
@@ -263,26 +262,23 @@ function VerticalsContent({ cohortId }: { cohortId: string }) {
     setShowDeleteDialog(false);
   };
 
-  const isLoading = cohortLoading || verticalsLoading;
-
-  if (isLoading) {
+  if (cohortLoading || !cohort) {
     return (
       <StaffLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        <div className="space-y-4">
+          <PortalBackLink href="/staff/cohorts">Back to cohorts</PortalBackLink>
+          <PortalRecordState record="cohort" loading={cohortLoading} error={cohortError} retry={refetchCohort} />
         </div>
       </StaffLayout>
     );
   }
 
-  if (!cohort) {
+  if (verticalsLoading || verticalsError) {
     return (
       <StaffLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Cohort not found</p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link href="/staff/cohorts">Back to Cohorts</Link>
-          </Button>
+        <div className="space-y-4">
+          <PortalBackLink href={`/staff/cohorts/${cohortId}`}>Back to cohort</PortalBackLink>
+          <PortalRecordState record="vertical list" loading={verticalsLoading} error={verticalsError} retry={refetchVerticals} />
         </div>
       </StaffLayout>
     );
@@ -296,15 +292,11 @@ function VerticalsContent({ cohortId }: { cohortId: string }) {
     <StaffLayout>
       <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-start justify-between">
+        <PortalBackLink href={`/staff/cohorts/${cohortId}`}>Back to cohort</PortalBackLink>
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-4">
-            <Button asChild variant="ghost" size="icon">
-              <Link href={`/staff/cohorts/${cohortId}`}>
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Manage Verticals</h1>
+              <h1 className="staff-page-title">Manage Verticals</h1>
               <p className="text-muted-foreground">{cohort.name}</p>
             </div>
           </div>

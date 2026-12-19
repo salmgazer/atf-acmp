@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useForm, useFieldArray } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  ArrowLeft,
   Bot,
   User,
   Loader2,
@@ -18,7 +17,10 @@ import {
   Video,
   CheckCircle,
   AlertCircle,
+  MoveHorizontal,
+  CircleHelp,
 } from "lucide-react";
+import { PortalBackLink, PortalPageHeader, PortalRecordState } from "@/components/ui/portal-page";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -26,6 +28,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Slider } from "@/components/ui/slider";
+import { useAuthStore } from "@/lib/stores/auth-store";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -38,7 +42,6 @@ import {
 import {
   useEvaluation,
   useSubmitHumanScore,
-  Evaluation,
 } from "@/lib/api/hooks/use-evaluations";
 
 interface HumanScoringFormProps {
@@ -52,6 +55,8 @@ interface FormValues {
     score: number;
     maxScore: number;
     comment: string;
+    useHuman: boolean;
+    weight: number;
   }>;
   feedback: string;
 }
@@ -59,8 +64,20 @@ interface FormValues {
 export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { data: evaluation, isLoading } = useEvaluation(evaluationId);
+  const { data: evaluation, isLoading, error: loadError, refetch } = useEvaluation(evaluationId);
   const { mutateAsync: submitScore, isPending: isSubmitting } = useSubmitHumanScore();
+  const userId = useAuthStore(state => state.user?.id);
+  const hintKey = `acmp:human-score-guidance:v1:${userId || "staff"}`;
+  const [showScoreHint, setShowScoreHint] = useState(false);
+  const initializedEvaluation = useRef<string | null>(null);
+  useEffect(() => {
+    try { setShowScoreHint(localStorage.getItem(hintKey) !== "seen"); }
+    catch { setShowScoreHint(true); }
+  }, [hintKey]);
+  function changeScoreHint(open: boolean) {
+    setShowScoreHint(open);
+    if (!open) { try { localStorage.setItem(hintKey, "seen"); } catch { /* The guidance still works without storage. */ } }
+  }
   const [error, setError] = useState<string | null>(null);
 
   const {
@@ -82,43 +99,31 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     name: "scores",
   });
 
-  // Initialize form from AI scores or existing human scores
+  // Initialize once per record. Background activity/spend updates must not
+  // overwrite a reviewer's scores, comments or feedback.
   useEffect(() => {
-    if (evaluation) {
-      if (evaluation.humanScores && evaluation.humanScores.length > 0) {
-        // Use existing human scores
-        setValue(
-          "scores",
-          evaluation.humanScores.map((s) => ({
-            ...s,
-            comment: s.comment || "",
-          }))
-        );
-        setValue("feedback", evaluation.humanFeedback || "");
-      } else if (evaluation.aiScores && evaluation.aiScores.length > 0) {
-        // Initialize from AI scores
-        setValue(
-          "scores",
-          evaluation.aiScores.map((s) => ({
-            criterionId: s.criterionId,
-            criterionName: s.criterionName,
-            score: s.score,
-            maxScore: s.maxScore,
-            comment: "",
-          }))
-        );
-      }
-    }
-  }, [evaluation, setValue]);
+    if (!evaluation || initializedEvaluation.current === evaluation.id) return;
+    initializedEvaluation.current = evaluation.id;
+    const criteria = evaluation.scoringRubric || (evaluation.aiScores || []).map(s => ({
+      id: s.criterionId, name: s.criterionName, maxScore: s.maxScore, weight: 100 / (evaluation.aiScores?.length || 1),
+    }));
+    reset({ scores: criteria.map(criterion => {
+      const human = evaluation.humanScores?.find(s => s.criterionId === criterion.id);
+      const ai = evaluation.aiScores?.find(s => s.criterionId === criterion.id);
+      return { criterionId: criterion.id, criterionName: criterion.name, maxScore: criterion.maxScore,
+        score: human?.score ?? ai?.score ?? 0, comment: human?.comment || "", weight: criterion.weight, useHuman: !!human || !ai };
+    }), feedback: evaluation.humanFeedback || "" });
+  }, [evaluation, reset]);
 
   const scores = watch("scores");
 
-  // Calculate human overall score
-  const calculateHumanScore = (): number => {
-    if (scores.length === 0) return 0;
-    const total = scores.reduce((sum, s) => sum + s.score, 0);
-    const max = scores.reduce((sum, s) => sum + s.maxScore, 0);
-    return max > 0 ? Math.round((total / max) * 100) : 0;
+  // The preview uses rubric weights, with human precedence per criterion.
+  const calculateHumanScore = (): number => !scores.some(s => s.useHuman) && evaluation?.aiOverallScore != null
+    ? Number(evaluation.aiOverallScore)
+    : Math.round(scores.reduce((sum, s) => sum + (s.maxScore > 0 ? s.score / s.maxScore * s.weight : 0), 0) * 100) / 100;
+  const changeScore = (index: number, value: number) => {
+    setValue(`scores.${index}.score`, value, { shouldDirty: true });
+    setValue(`scores.${index}.useHuman`, true, { shouldDirty: true });
   };
 
   const onSubmit = async (data: FormValues) => {
@@ -126,7 +131,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     try {
       await submitScore({
         evaluationId,
-        scores: data.scores.map((s) => ({
+        scores: data.scores.filter(s => s.useHuman).map((s) => ({
           criterionId: s.criterionId,
           criterionName: s.criterionName,
           score: s.score,
@@ -143,51 +148,31 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     }
   };
 
-  if (isLoading) {
+  const evaluationHref = `/staff/evaluations/${evaluationId}`;
+  if (isLoading || !evaluation) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <div className="space-y-4">
+        <PortalBackLink href="/staff/evaluations">Back to evaluations</PortalBackLink>
+        <PortalRecordState record="evaluation" loading={isLoading} error={loadError} retry={refetch} />
       </div>
     );
   }
 
-  if (!evaluation) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center py-12">
-          <AlertCircle className="h-12 w-12 text-destructive mb-4" />
-          <h3 className="text-lg font-medium">Evaluation not found</h3>
-          <Button onClick={() => router.push("/staff/evaluations")} className="mt-4">
-            Back to Evaluations
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
   const humanScore = calculateHumanScore();
-  const aiScore = evaluation.aiOverallScore ? Math.round(evaluation.aiOverallScore) : null;
+  const aiScore = evaluation.aiOverallScore != null ? Math.round(evaluation.aiOverallScore) : null;
 
 
   return (
     <TooltipProvider>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => router.push("/staff/evaluations")}>
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <div>
-              <h1 className="text-2xl font-bold">
-                {evaluation.team?.name || "Team"} - Human Scoring
-              </h1>
-              <p className="text-muted-foreground">
-                Stage {evaluation.stage?.number}: {evaluation.stage?.name}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-4">
+        <PortalBackLink href={evaluationHref}>Back to evaluation</PortalBackLink>
+        {evaluation.isPublished && <p role="note" className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 text-sm">This evaluation is published. Saving updates the scores visible to the team immediately. Each staff override replaces the AI score for that criterion. Proposal approval decisions are managed separately.</p>}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <PortalPageHeader
+            title={`${evaluation.team?.name || "Team"} - Human Scoring`}
+            description={evaluation.stage ? `Stage ${evaluation.stage.number} · ${evaluation.stage.name}` : undefined}
+          />
+          <div className="flex flex-wrap items-center gap-5 rounded-xl border bg-card p-3">
             {/* AI Score */}
             {aiScore !== null && (
               <div className="text-center">
@@ -204,11 +189,20 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                 <User className="h-5 w-5" />
                 {humanScore}%
               </div>
-              <div className="text-xs text-muted-foreground">Your Score</div>
+              <div className="text-xs text-muted-foreground">Final score preview</div>
             </div>
+                    <Popover open={showScoreHint} onOpenChange={changeScoreHint}>
+                      <PopoverTrigger asChild><Button type="button" size="sm" variant="outline"><CircleHelp aria-hidden className="size-4" /> How to score</Button></PopoverTrigger>
+                      <PopoverContent side="bottom" align="end" onOpenAutoFocus={event => event.preventDefault()} className="max-w-[calc(100vw-2rem)] text-sm">
+                        <p className="font-semibold">Drag the blue handle to score</p>
+                        <p className="mt-2 text-muted-foreground">Move it left or right, tap the track, or enter a number. You can also focus the handle and use the arrow keys.</p>
+                        <Button type="button" size="sm" className="mt-3" onClick={() => changeScoreHint(false)}>Got it</Button>
+                      </PopoverContent>
+                    </Popover>
           </div>
         </div>
 
+        {evaluation.scoringError && <Alert variant="destructive"><AlertDescription>{evaluation.scoringError}</AlertDescription></Alert>}
         {/* Error Alert */}
         {error && (
           <Alert variant="destructive">
@@ -235,32 +229,25 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                 <CardTitle className="text-base">Submission Details</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm">View submission documents</span>
-                  <Button variant="ghost" size="sm" asChild>
-                    <a href="#" target="_blank">
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </Button>
+                <div className="space-y-2">
+                  <p className="flex items-center gap-2 text-sm font-medium"><FileText aria-hidden className="h-4 w-4 text-muted-foreground" /> Submission documents</p>
+                  {evaluation.submission?.fileUrls?.length ? evaluation.submission.fileUrls.map((file, index) =>
+                    <SubmissionResource key={`${file.url}-${index}`} label={file.name || "Submission document"} url={file.url} />
+                  ) : <p className="text-xs text-muted-foreground">No documents submitted.</p>}
                 </div>
-                <div className="flex items-center gap-2">
-                  <Github className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm">GitHub Repository</span>
-                  <Button variant="ghost" size="sm" asChild>
-                    <a href="#" target="_blank">
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </Button>
+                <Separator />
+                <div className="space-y-2">
+                  <p className="flex items-center gap-2 text-sm font-medium"><Github aria-hidden className="h-4 w-4 text-muted-foreground" /> GitHub repository</p>
+                  <SubmissionResource label="Open GitHub repository" url={evaluation.submission?.githubUrl} />
                 </div>
-                <div className="flex items-center gap-2">
-                  <Video className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm">Video Submission</span>
-                  <Button variant="ghost" size="sm" asChild>
-                    <a href="#" target="_blank">
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </Button>
+                {evaluation.stage?.workflowKey === "warmup" && <div className="space-y-2">
+                  <p className="text-sm font-medium">Deployed app</p>
+                  <SubmissionResource label="Open deployed app" url={evaluation.submission?.deploymentUrl} />
+                </div>}
+                <Separator />
+                <div className="space-y-2">
+                  <p className="flex items-center gap-2 text-sm font-medium"><Video aria-hidden className="h-4 w-4 text-muted-foreground" /> Video submission</p>
+                  <SubmissionResource label="Open video submission" url={evaluation.submission?.videoUrl} />
                 </div>
               </CardContent>
             </Card>
@@ -316,12 +303,12 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
               {/* Scoring Criteria */}
               <Card>
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Star className="h-5 w-5" />
-                    Evaluation Criteria
-                  </CardTitle>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <CardTitle className="flex items-center gap-2"><Star aria-hidden className="h-5 w-5" /> Evaluation Criteria</CardTitle>
+
+                  </div>
                   <CardDescription>
-                    Score each criterion. AI scores shown for reference.
+                    Changing a score uses your human score for that criterion. Other criteria keep their AI score. Select “Use AI score” to remove an override.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
@@ -343,7 +330,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                             <div className="flex items-center gap-4">
                               {aiCriterion && (
                                 <Tooltip>
-                                  <TooltipTrigger>
+                                  <TooltipTrigger type="button" aria-label={`AI explanation for ${field.criterionName}`}>
                                     <Badge variant="outline" className="text-purple-600">
                                       <Bot className="mr-1 h-3 w-3" />
                                       {aiCriterion.score}/{aiCriterion.maxScore}
@@ -355,22 +342,43 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                                   </TooltipContent>
                                 </Tooltip>
                               )}
-                              <span className="text-2xl font-bold text-primary">
-                                {currentScore}/{maxScore}
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <Input type="number" aria-label={`Numeric score for ${field.criterionName}`} min={0} max={maxScore} step={1}
+                                  value={currentScore} className="h-10 w-16 text-center font-semibold tabular-nums"
+                                  onChange={event => changeScore(index, Math.min(maxScore, Math.max(0, Math.round(Number(event.target.value) || 0))))} />
+                                <span className="text-sm text-muted-foreground">/ {maxScore}</span>
+                              </div>
                             </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Badge variant="outline" className={scores[index]?.useHuman ? "text-blue-600" : "text-purple-600"}>
+                              {scores[index]?.useHuman ? "Human score will be published" : "AI score will be published"}
+                            </Badge>
+                            {aiCriterion && <Button type="button" size="sm" variant="ghost"
+                              aria-label={`${scores[index]?.useHuman ? "Use AI score" : "Use human score"} for ${field.criterionName}`}
+                              onClick={() => {
+                                const useHuman = !scores[index]?.useHuman;
+                                setValue(`scores.${index}.useHuman`, useHuman, { shouldDirty: true });
+                                if (!useHuman) setValue(`scores.${index}.score`, aiCriterion.score, { shouldDirty: true });
+                              }}>{scores[index]?.useHuman ? "Use AI score" : "Use human score"}</Button>}
                           </div>
 
                           {/* Score Slider */}
                           <div className="px-2">
                             <Slider
+                              data-testid={`score-slider-${field.criterionId}`}
                               value={[currentScore]}
+                              thumbLabel={`Your score for ${field.criterionName}`}
+                              thumbClassName="flex size-9 cursor-ew-resize items-center justify-center rounded-xl border-blue-600 bg-blue-600 text-white shadow-md ring-4 ring-blue-500/15 hover:bg-blue-700 focus-visible:ring-blue-500"
+                              thumbContent={<MoveHorizontal aria-hidden className="size-4" />}
+                              trackClassName="h-2.5 bg-blue-100 dark:bg-blue-950"
+                              rangeClassName="bg-blue-600"
+                              className="cursor-pointer py-4"
                               min={0}
                               max={maxScore}
                               step={1}
-                              onValueChange={([value]) =>
-                                setValue(`scores.${index}.score`, value)
-                              }
+                              onValueChange={([value]) => changeScore(index, value)}
                             />
                             <div className="flex justify-between mt-1">
                               <span className="text-xs text-muted-foreground">0</span>
@@ -383,13 +391,19 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                             <div className="flex items-center gap-2 text-sm">
                               <span className="text-muted-foreground">AI:</span>
                               <Progress
+                                aria-label={`AI score for ${field.criterionName}`}
+                                aria-valuetext={`${aiCriterion.score} out of ${aiCriterion.maxScore}`}
                                 value={(aiCriterion.score / aiCriterion.maxScore) * 100}
-                                className="h-2 flex-1 bg-purple-100"
+                                className="h-2 flex-1"
+                                indicatorClassName="bg-emerald-600 dark:bg-emerald-400"
                               />
                               <span className="text-muted-foreground">You:</span>
                               <Progress
+                                aria-label={`Your score for ${field.criterionName}`}
+                                aria-valuetext={`${currentScore} out of ${maxScore}`}
                                 value={(currentScore / maxScore) * 100}
                                 className="h-2 flex-1"
+                                indicatorClassName="bg-blue-600 dark:bg-blue-400"
                               />
                             </div>
                           )}
@@ -397,7 +411,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                           {/* Comment */}
                           <Textarea
                             placeholder={`Add comments for ${field.criterionName} (optional)`}
-                            {...register(`scores.${index}.comment`)}
+                            {...register(`scores.${index}.comment`, { onChange: () => setValue(`scores.${index}.useHuman`, true, { shouldDirty: true }) })}
                             rows={2}
                           />
                         </div>
@@ -433,7 +447,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={isSubmitting}>
+                <Button type="submit" disabled={isSubmitting || !!evaluation.scoringError}>
                   {isSubmitting ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (
@@ -448,4 +462,16 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
       </div>
     </TooltipProvider>
   );
+}
+
+
+function SubmissionResource({ label, url }: { label: string; url?: string }) {
+  let href: string | null = null;
+  try {
+    const parsed = new URL(url || "");
+    if (["https:", "http:"].includes(parsed.protocol) && !parsed.username && !parsed.password) href = parsed.href;
+  } catch { /* Missing or invalid links must never navigate back to the current page. */ }
+  return href ? <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-start justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-500/10 hover:underline dark:text-blue-300">
+    <span className="break-words [overflow-wrap:anywhere]">{label}</span><ExternalLink aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+  </a> : <p className="text-xs text-muted-foreground">{url ? "Link unavailable." : "Not submitted."}</p>;
 }

@@ -12,6 +12,7 @@ import { Submission, SubmissionStatus, Stage } from "@/database/entities/stage.e
 import { Team } from "@/database/entities/team.entity";
 import { GeminiService } from "./gemini.service";
 import { GitHubService } from "@/modules/github/github.service";
+import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
 import { EVALUATION_STEPS } from "./evaluation.constants";
 import { createMockRepository } from "../../../test/utils/test-utils";
 
@@ -96,6 +97,7 @@ describe("EvaluationProcessor", () => {
   beforeEach(async () => {
     evaluationRepo = createMockRepository();
     evaluationJobRepo = createMockRepository();
+    evaluationJobRepo.manager.findOne = jest.fn().mockResolvedValue({ id: "global", isActive: true, cohortId: "cohort-1", stageId: "stage-1" });
     evaluationJobRepo.findOne.mockResolvedValue({ id: "job-1", status: EvaluationJobStatus.PENDING });
     submissionRepo = createMockRepository();
     teamRepo = createMockRepository();
@@ -133,6 +135,7 @@ describe("EvaluationProcessor", () => {
         { provide: getRepositoryToken(Stage), useValue: stageRepo },
         { provide: GeminiService, useValue: geminiService },
         { provide: GitHubService, useValue: githubService },
+        { provide: NotificationTriggersService, useValue: {} },
       ],
     }).compile();
 
@@ -150,6 +153,23 @@ describe("EvaluationProcessor", () => {
   } as Job<EvaluationJobData>);
 
   describe("process", () => {
+    it("holds a proposal when only warmup is active without using an attempt or AI", async () => {
+      evaluationJobRepo.manager.findOne = jest.fn().mockResolvedValue({ isActive: true, cohortId: "cohort-1", stageId: "warmup-stage" });
+      const job = Object.assign(createMockJob(mockJobData), { moveToDelayed: jest.fn(), updateData: jest.fn() });
+      await expect(processor.process(job, "worker-token")).rejects.toThrow("bullmq:movedToDelayed");
+      expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "worker-token");
+      expect(geminiService.evaluateSubmission).not.toHaveBeenCalled();
+      expect(evaluationRepo.save).not.toHaveBeenCalled();
+      expect(evaluationJobRepo.update).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ attempts: expect.any(Number) }));
+    });
+
+    it("requires explicit activation even if Redis is running", async () => {
+      evaluationJobRepo.manager.findOne = jest.fn().mockResolvedValue(null);
+      const job = Object.assign(createMockJob(mockJobData), { moveToDelayed: jest.fn(), updateData: jest.fn() });
+      await expect(processor.process(job)).rejects.toThrow("bullmq:movedToDelayed");
+      expect(geminiService.evaluateSubmission).not.toHaveBeenCalled();
+    });
+
     it("does not process a cancelled job", async () => {
       evaluationJobRepo.findOne.mockResolvedValue({ status: EvaluationJobStatus.CANCELLED });
       await processor.process(createMockJob(mockJobData));
@@ -459,7 +479,8 @@ describe("EvaluationProcessor", () => {
         expect.objectContaining({
           criteria: stageWithCriteria.evaluationCriteria,
         }),
-        expect.objectContaining({ sampleCode: expect.any(Array) })
+        expect.objectContaining({ sampleCode: expect.any(Array) }),
+        undefined
       );
     });
 
@@ -488,7 +509,8 @@ describe("EvaluationProcessor", () => {
             expect.objectContaining({ id: "impact" }),
           ]),
         }),
-        expect.objectContaining({ sampleCode: expect.any(Array) })
+        expect.objectContaining({ sampleCode: expect.any(Array) }),
+        undefined
       );
     });
   });

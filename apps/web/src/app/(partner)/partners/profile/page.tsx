@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
+import Image from "next/image";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -11,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
-import { Badge } from "@/components/ui/badge";
+import { PortalPageHeader, PortalPageState } from "@/components/ui/portal-page";
 import { PhoneInput } from "@/components/ui/phone-input";
 import {
   useCurrentPartner,
@@ -22,7 +23,6 @@ import {
   Building2,
   Upload,
   Loader2,
-  Camera,
   Globe,
   Mail,
   Phone,
@@ -120,7 +120,7 @@ const statusConfig = {
 };
 
 function ProfileContent() {
-  const { data: organization, isLoading } = useCurrentPartner();
+  const { data: organization, isLoading, isError, refetch } = useCurrentPartner();
   const updateMutation = useUpdatePartner();
   const uploadLogoMutation = useUploadPartnerLogo();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -176,7 +176,7 @@ function ProfileContent() {
         id: organization.id,
         file,
       });
-    } catch (error) {
+    } catch {
       // Error handled by mutation
     } finally {
       setIsUploading(false);
@@ -190,32 +190,23 @@ function ProfileContent() {
   const onSubmit = async (data: ProfileFormData) => {
     if (!organization) return;
 
-    await updateMutation.mutateAsync({
-      id: organization.id,
-      data: {
-        ...data,
-        website: data.website || undefined,
-      },
-    });
-    reset(data);
+    try {
+      await updateMutation.mutateAsync({
+        id: organization.id,
+        data: { ...data, website: data.website || undefined },
+      });
+      reset(data);
+      void refetch();
+    } catch {
+      // Keep the form values so the user can correct or retry the update.
+    }
   };
 
-  if (isLoading) {
+  if (isLoading || isError || !organization) {
     return (
       <PartnerLayout>
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </PartnerLayout>
-    );
-  }
-
-  if (!organization) {
-    return (
-      <PartnerLayout>
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <p className="text-destructive">Partner not found</p>
-        </div>
+        {isLoading ? <PortalPageState loading title="Loading partner profile…" /> :
+          <PortalPageState title="Couldn’t load your partner profile" icon={Building2} retry={() => void refetch()} />}
       </PartnerLayout>
     );
   }
@@ -226,59 +217,31 @@ function ProfileContent() {
   return (
     <PartnerLayout>
       <div className="space-y-6">
-        {/* Header */}
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Partner Profile</h1>
-          <p className="text-muted-foreground">
-            Manage your organization&apos;s information and settings.
-          </p>
-        </div>
+        <PortalPageHeader title="Partner Profile" description="Manage your organization’s details and contact information." action={
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${status.color}`}>
+            <StatusIcon aria-hidden className="size-4" /> {status.label}
+          </span>
+        } />
 
-        {/* Status Banner */}
-        <div className={`rounded-lg p-4 ${status.color}`}>
-          <div className="flex items-center gap-2">
-            <StatusIcon className="h-5 w-5" />
-            <span className="font-medium">Status: {status.label}</span>
-          </div>
-          {organization.status === "rejected" && organization.rejectionReason && (
-            <p className="mt-2 text-sm">Reason: {organization.rejectionReason}</p>
-          )}
-        </div>
+        {organization.status === "rejected" && organization.rejectionReason && (
+          <p className={`break-words rounded-xl p-4 text-sm ${status.color}`}>{organization.rejectionReason}</p>
+        )}
 
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(15rem,1fr)_minmax(0,2.5fr)]">
           {/* Logo Section */}
-          <div className="lg:col-span-1">
-            <div className="rounded-lg border bg-card p-6">
-              <h2 className="font-semibold mb-4">Partner Logo</h2>
-              <div className="flex flex-col items-center">
-                <div
-                  className="relative w-32 h-32 rounded-lg border-2 border-dashed border-muted-foreground/25 flex items-center justify-center bg-muted/50 cursor-pointer hover:border-primary/50 transition-colors overflow-hidden group"
-                  onClick={handleLogoClick}
-                >
+          <div className="min-w-0">
+            <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+              <h2 className="mb-4 font-bold tracking-tight">Partner Logo</h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted/50">
                   {organization.logoUrl ? (
-                    <>
-                      <img
-                        src={organization.logoUrl}
-                        alt={organization.name}
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <Camera className="h-6 w-6 text-white" />
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-center">
-                      {isUploading ? (
-                        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                      ) : (
-                        <>
-                          <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
-                          <p className="mt-2 text-xs text-muted-foreground">Click to upload</p>
-                        </>
-                      )}
-                    </div>
-                  )}
+                    <Image src={organization.logoUrl} alt={organization.name} fill unoptimized sizes="80px" className="object-contain" />
+                  ) : <Building2 aria-hidden className="size-7 text-muted-foreground" />}
                 </div>
+                <Button variant="outline" size="sm" onClick={handleLogoClick} disabled={isUploading || updateMutation.isPending}>
+                  {isUploading ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : <Upload aria-hidden className="size-4" />}
+                  {isUploading ? "Uploading…" : organization.logoUrl ? "Change logo" : "Upload logo"}
+                </Button>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -286,7 +249,7 @@ function ProfileContent() {
                   className="hidden"
                   onChange={handleLogoChange}
                 />
-                <p className="mt-3 text-xs text-muted-foreground text-center">
+                <p className="w-full text-xs leading-relaxed text-muted-foreground">
                   Recommended: 200x200px, PNG or JPG, max 5MB
                 </p>
               </div>
@@ -296,17 +259,17 @@ function ProfileContent() {
               {/* Quick Info */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 text-sm">
-                  <Mail className="h-4 w-4 text-muted-foreground" />
-                  <span className="truncate">{organization.email}</span>
+                  <Mail aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 break-all">{organization.email}</span>
                 </div>
                 {organization.website && (
                   <div className="flex items-center gap-2 text-sm">
-                    <Globe className="h-4 w-4 text-muted-foreground" />
+                    <Globe aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <a
                       href={organization.website}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-primary hover:underline truncate"
+                      className="min-w-0 break-all text-primary hover:underline"
                     >
                       {organization.website}
                     </a>
@@ -314,19 +277,19 @@ function ProfileContent() {
                 )}
                 {organization.country && (
                   <div className="flex items-center gap-2 text-sm">
-                    <MapPin className="h-4 w-4 text-muted-foreground" />
+                    <MapPin aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <span>{organization.country}</span>
                   </div>
                 )}
                 {organization.contactPerson && (
                   <div className="flex items-center gap-2 text-sm">
-                    <User className="h-4 w-4 text-muted-foreground" />
+                    <User aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <span>{organization.contactPerson}</span>
                   </div>
                 )}
                 {organization.contactPhone && (
                   <div className="flex items-center gap-2 text-sm">
-                    <Phone className="h-4 w-4 text-muted-foreground" />
+                    <Phone aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <span>{organization.contactPhone}</span>
                   </div>
                 )}
@@ -335,9 +298,9 @@ function ProfileContent() {
           </div>
 
           {/* Profile Form */}
-          <div className="lg:col-span-2">
-            <form onSubmit={handleSubmit(onSubmit)} className="rounded-lg border bg-card p-6">
-              <h2 className="font-semibold mb-6">Partner Details</h2>
+          <div className="min-w-0">
+            <form onSubmit={handleSubmit(onSubmit)} className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+              <h2 className="mb-4 text-lg font-bold tracking-tight">Partner Details</h2>
 
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -439,7 +402,7 @@ function ProfileContent() {
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-3 pt-4">
+                <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
                   <Button
                     type="button"
                     variant="outline"
@@ -450,10 +413,10 @@ function ProfileContent() {
                   </Button>
                   <Button
                     type="submit"
-                    disabled={!isDirty || updateMutation.isPending}
+                    disabled={!isDirty || updateMutation.isPending || isUploading}
                   >
                     {updateMutation.isPending && (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
                     )}
                     Save Changes
                   </Button>

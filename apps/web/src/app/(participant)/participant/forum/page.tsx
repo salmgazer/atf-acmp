@@ -1,50 +1,25 @@
 "use client";
 
+import { MessageSquare } from "lucide-react";
 import { ParticipantLayout } from "@/components/layouts";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { CategoryList } from "@/components/forum";
+import { ParticipantPageHeader, ParticipantPageState } from "@/components/participants/participant-page";
 import { useCurrentParticipant } from "@/lib/api/hooks/use-participants";
-import { Loader2, MessageSquare } from "lucide-react";
 
 function ForumContent() {
-  const { data: participant, isLoading } = useCurrentParticipant();
-
-  if (isLoading || !participant) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const { data: participant, isLoading, refetch } = useCurrentParticipant();
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <div className="flex items-center gap-2">
-          <MessageSquare className="h-6 w-6 text-primary" />
-          <h1 className="text-xl font-bold">Discussion Forum</h1>
-        </div>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Connect with other participants, ask questions, and share ideas
-        </p>
-      </div>
-
-      {/* Categories */}
-      <CategoryList
-        cohortId={participant.cohortId}
-        basePath="/participant/forum"
-      />
+    <div className="space-y-5 pb-6">
+      <ParticipantPageHeader title="Discussion Forum" description="Browse conversations and ask other participants for help." />
+      {isLoading ? <ParticipantPageState loading title="Loading the forum…" />
+        : !participant ? <ParticipantPageState icon={MessageSquare} title="Could not open the forum" retry={() => void refetch()} />
+        : <CategoryList cohortId={participant.cohortId} basePath="/participant/forum" />}
     </div>
   );
 }
 
 export default function ParticipantForumPage() {
-  return (
-    <ProtectedRoute portal="participant">
-      <ParticipantLayout>
-        <ForumContent />
-      </ParticipantLayout>
-    </ProtectedRoute>
-  );
+  return <ProtectedRoute portal="participant"><ParticipantLayout><ForumContent /></ParticipantLayout></ProtectedRoute>;
 }

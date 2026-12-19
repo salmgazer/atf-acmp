@@ -1,3 +1,4 @@
+import { WARMUP_RUBRIC } from "./warmup-rubric";
 jest.mock("@nestjs/schedule", () => ({ Interval: () => () => undefined }));
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
@@ -57,7 +58,7 @@ describe("EvaluationsService", () => {
     teamId: "team-1",
     stageId: "stage-1",
     cohortId: "cohort-1",
-    aiScores: [{ criteriaId: "c1", score: 8, maxScore: 10 }],
+    aiScores: [{ criterionId: "c1", criterionName: "Criterion 1", score: 8, maxScore: 10 }],
     aiOverallScore: 80,
     aiEvaluatedAt: new Date(),
     stage: { evaluationCriteria: [{ id: "c1", name: "Criterion 1", maxScore: 10, weight: 100 }] },
@@ -71,11 +72,20 @@ describe("EvaluationsService", () => {
   };
 
   beforeEach(async () => {
+    delete (mockEvaluation as any).scoringRubric;
     mockEvaluation.stage = { evaluationCriteria: [{ id: "c1", name: "Criterion 1", maxScore: 10, weight: 100 }] };
     evaluationRepo = createMockRepository();
+    const defaultQb = createMockQueryBuilder();
+    defaultQb.getExists = jest.fn().mockResolvedValue(true);
+    evaluationRepo.createQueryBuilder.mockReturnValue(defaultQb);
     stageRepo = createMockRepository();
     stageRepo.findOne.mockResolvedValue({ id: "stage-1", cohortId: "cohort-1", isActive: true, requiresAiEvaluation: true, approvalMode: "auto", evaluationCriteria: [{ id: "c1", maxScore: 10, weight: 100 }] });
     evaluationJobRepo = createMockRepository();
+    Object.assign(evaluationJobRepo.manager, {
+      findOneBy: jest.fn().mockResolvedValue({ id: "global", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }),
+      upsert: jest.fn(), update: jest.fn(),
+    });
+    (evaluationJobRepo.manager.existsBy as jest.Mock).mockResolvedValue(true);
     submissionRepo = createMockRepository();
     teamRepo = createMockRepository();
     teamRepo.findOne.mockResolvedValue(mockTeam);
@@ -199,7 +209,7 @@ describe("EvaluationsService", () => {
       await expect(service.triggerSingleEvaluation({ teamId: "team-1", stageId: "stage-1" })).rejects.toThrow("Redis unavailable");
       const saved = evaluationJobRepo.save.mock.calls[0][0] as any;
       expect(saved.bullJobId).toBe(saved.id);
-      expect(evaluationJobRepo.update).toHaveBeenCalledWith(saved.id, expect.objectContaining({ status: EvaluationJobStatus.PENDING }));
+      expect(evaluationJobRepo.update).toHaveBeenCalledWith({ id: saved.id, status: EvaluationJobStatus.PENDING }, { error: "Queue enqueue failed: Redis unavailable" });
     });
     it("recovers a pending database job missing from Redis", async () => {
       evaluationJobRepo.find.mockResolvedValue([{ ...mockEvaluationJob }]);
@@ -264,22 +274,23 @@ describe("EvaluationsService", () => {
   });
 
   describe("retryFailedJob", () => {
-    it("should retry a failed job", async () => {
-      const failedJob = {
-        ...mockEvaluationJob,
-        status: EvaluationJobStatus.FAILED,
-        canRetry: jest.fn().mockReturnValue(true),
-      };
-      evaluationJobRepo.findOne.mockResolvedValue(failedJob);
-      evaluationJobRepo.save.mockResolvedValue({
-        ...failedJob,
-        status: EvaluationJobStatus.PENDING,
-      });
-
+    it.each([EvaluationJobStatus.FAILED, EvaluationJobStatus.CANCELLED])("re-enqueues exhausted %s jobs without erasing history", async status => {
+      const previous = { ...mockEvaluationJob, status, attempts: 3, maxAttempts: 3, error: "Previous failure", createdAt: new Date() };
+      const manager = { query: jest.fn(), existsBy: jest.fn().mockResolvedValue(true),
+        findOne: jest.fn().mockResolvedValue(previous),
+        findOneBy: jest.fn(async entity => entity === EvaluationJob ? previous : entity === Team ? mockTeam : entity === Stage
+          ? { id: "stage-1", isActive: true, requiresAiEvaluation: true } : entity === Submission ? mockSubmission : null),
+        create: jest.fn((_entity, data) => data), save: jest.fn(async (_entity, data) => data) };
+      evaluationJobRepo.manager.transaction = jest.fn(cb => cb(manager)) as any;
+      evaluationJobRepo.findOne.mockImplementation(async options => options.where && !Array.isArray(options.where) && options.where.status ? manager.save.mock.results[0]?.value : previous);
       const result = await service.retryFailedJob("job-1");
-
       expect(result.status).toBe(EvaluationJobStatus.PENDING);
-      expect(mockQueue.add).toHaveBeenCalled();
+      expect(result.id).not.toBe(previous.id);
+      expect(result.attempts).toBe(0);
+      expect(result.maxAttempts).toBe(3);
+      expect(previous.status).toBe(status);
+      expect(previous.error).toBe("Previous failure");
+      expect(mockQueue.add).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ evaluationJobId: result.id }), expect.objectContaining({ attempts: 3 }));
     });
 
     it("should throw NotFoundException if job not found", async () => {
@@ -293,9 +304,10 @@ describe("EvaluationsService", () => {
     it("should throw BadRequestException if job cannot be retried", async () => {
       const nonRetryableJob = {
         ...mockEvaluationJob,
-        canRetry: jest.fn().mockReturnValue(false),
+        status: EvaluationJobStatus.PROCESSING,
       };
       evaluationJobRepo.findOne.mockResolvedValue(nonRetryableJob);
+      evaluationJobRepo.manager.transaction = jest.fn(cb => cb({ query: jest.fn(), findOneBy: jest.fn().mockResolvedValue(nonRetryableJob) })) as any;
 
       await expect(service.retryFailedJob("job-1")).rejects.toThrow(
         BadRequestException
@@ -339,6 +351,28 @@ describe("EvaluationsService", () => {
   });
 
   describe("getEvaluations", () => {
+    it("returns current proposal decisions in one bounded query without exposing proposal contents", async () => {
+      const qb = createMockQueryBuilder();
+      const proposal = { ...mockEvaluation, proposalContext: { submissionId: "proposal-1" } };
+      qb.getManyAndCount.mockResolvedValue([[proposal], 1]);
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      submissionRepo.find.mockResolvedValue([{ id: "proposal-1", status: SubmissionStatus.APPROVED }]);
+      const result = await service.getEvaluations({ page: 1, limit: 25 });
+      expect(result.data[0]).toMatchObject({ proposalDecision: { submissionId: "proposal-1", status: "approved" } });
+      expect(submissionRepo.find).toHaveBeenCalledTimes(1);
+      expect(submissionRepo.find).toHaveBeenCalledWith(expect.objectContaining({ select: { id: true, status: true } }));
+    });
+
+    it.each([true, false])("includes proposals when filtering score publication=%s", async isPublished => {
+      const qb = createMockQueryBuilder();
+      qb.getManyAndCount.mockResolvedValue([[], 0]);
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      await service.getEvaluations({ isPublished });
+      expect(qb.andWhere).not.toHaveBeenCalledWith("stage.workflow_key IS DISTINCT FROM 'proposal'");
+      expect(qb.andWhere).toHaveBeenCalledWith("evaluation.isPublished = :isPublished", { isPublished });
+      expect(submissionRepo.find).not.toHaveBeenCalled();
+    });
+
     it("should return paginated evaluations", async () => {
       const mockQueryBuilder = createMockQueryBuilder();
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[mockEvaluation], 1]);
@@ -382,12 +416,51 @@ describe("EvaluationsService", () => {
   });
 
   describe("getEvaluation", () => {
+    it("returns the warmup submission's documents, repository, deployment and video rather than the team's build repository", async () => {
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "warmup" }, team: { githubRepoUrl: "https://github.com/synthetic/build" } });
+      const submission = { id: "warmup-submission", fileUrls: [{ name: "Evidence.pdf", url: "https://files.example.test/evidence.pdf" }],
+        githubUrl: "https://github.com/synthetic/warmup", videoUrl: "https://files.example.test/demo.mp4", content: { deploymentUrl: "https://warmup.example.test" } };
+      submissionRepo.findOne.mockResolvedValue(submission);
+      expect((await service.getEvaluation("eval-1")).submission).toEqual({
+        id: submission.id, status: undefined, fileUrls: submission.fileUrls, githubUrl: submission.githubUrl,
+        videoUrl: submission.videoUrl, deploymentUrl: submission.content.deploymentUrl,
+      });
+      expect(submissionRepo.findOne).toHaveBeenCalledWith({ where: { teamId: mockEvaluation.teamId, stageId: mockEvaluation.stageId } });
+    });
+
+    it("uses the team repository for build submissions and leaves missing files absent", async () => {
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "build" }, team: { githubRepoUrl: "https://github.com/synthetic/build" } });
+      submissionRepo.findOne.mockResolvedValue({ id: "build-submission", content: {} });
+      expect((await service.getEvaluation("eval-1")).submission).toMatchObject({ fileUrls: [], githubUrl: "https://github.com/synthetic/build" });
+    });
+
+    it("returns the current brief and proposal decision for evaluation detail navigation", async () => {
+      const qb = { ...createMockQueryBuilder(), getExists: jest.fn().mockResolvedValue(true) };
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "proposal" },
+        team: { brief: { id: "brief-1", title: "Community health", contactEmail: "private@example.test" } },
+        proposalContext: { submissionId: "proposal-1", submissionVersion: 2, briefId: "brief-1" } });
+      submissionRepo.findOne.mockResolvedValue({ id: "proposal-1", status: SubmissionStatus.APPROVED });
+      const result = await service.getEvaluation("eval-1");
+      expect(result.brief).toEqual({ id: "brief-1", title: "Community health" });
+      expect(result.submission).toMatchObject({ id: "proposal-1", status: "approved" });
+      expect(evaluationRepo.findOne).toHaveBeenCalledWith({ where: { id: "eval-1" }, relations: ["team", "team.brief", "stage"] });
+    });
+
+    it("keeps obsolete proposal evaluations inaccessible on the dedicated detail page", async () => {
+      const qb = { ...createMockQueryBuilder(), getExists: jest.fn().mockResolvedValue(false) };
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "proposal" } });
+      await expect(service.getEvaluation("eval-1")).rejects.toThrow("This review belongs to a previous proposal version");
+    });
+
     it("should return evaluation by id", async () => {
       evaluationRepo.findOne.mockResolvedValue(mockEvaluation);
 
       const result = await service.getEvaluation("eval-1");
 
       expect(result.id).toBe("eval-1");
+      expect(result.brief).toBeNull();
     });
 
     it("should throw NotFoundException if not found", async () => {
@@ -401,7 +474,7 @@ describe("EvaluationsService", () => {
 
   describe("getEvaluationForTeam", () => {
     it("should return evaluation for team and stage", async () => {
-      evaluationRepo.findOne.mockResolvedValue(mockEvaluation);
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, isPublished: true });
 
       const result = await service.getEvaluationForTeam("team-1", "stage-1");
 
@@ -463,6 +536,7 @@ describe("EvaluationsService", () => {
 
   describe("getQueueStatus", () => {
     it("should return queue status", async () => {
+      mockQueue.getPrioritizedCount = jest.fn().mockResolvedValue(0);
       const result = await service.getQueueStatus();
 
       expect(result.waiting).toBe(5);
@@ -481,8 +555,10 @@ describe("EvaluationsService", () => {
     });
 
     it("should resume the queue", async () => {
-      await service.resumeQueue();
+      evaluationJobRepo.find.mockResolvedValue([]);
+      await service.resumeQueue({ cohortId: "cohort-1", stageId: "stage-1" });
       expect(mockQueue.resume).toHaveBeenCalled();
+      expect(evaluationJobRepo.manager.upsert).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ isActive: true, cohortId: "cohort-1", stageId: "stage-1" }), ["id"]);
     });
   });
 
@@ -540,7 +616,7 @@ describe("EvaluationsService", () => {
       expect(result.humanFeedback).toBe("Great work!");
       expect(result.humanEvaluatorId).toBe("evaluator-1");
       expect(result.humanEvaluatedAt).toBeDefined();
-      expect(evalWithCalc.calculateFinalScore).toHaveBeenCalled();
+      expect(result.finalScore).toBe(90);
     });
 
     it("should throw NotFoundException if evaluation not found", async () => {
@@ -558,6 +634,7 @@ describe("EvaluationsService", () => {
     it("should calculate weighted human score correctly", async () => {
       const evalWithCalc = {
         ...mockEvaluation,
+        aiScores: [{ criterionId: "c1", criterionName: "Criterion 1", score: 8, maxScore: 10 }, { criterionId: "c2", criterionName: "Criterion 2", score: 8, maxScore: 10 }],
         stage: { evaluationCriteria: [{ id: "c1", name: "Criterion 1", maxScore: 10, weight: 50 }, { id: "c2", name: "Criterion 2", maxScore: 10, weight: 50 }] },
         calculateFinalScore: jest.fn().mockReturnValue(85),
       };
@@ -581,17 +658,54 @@ describe("EvaluationsService", () => {
     });
   });
 
+  describe("warmup human overrides", () => {
+    const aiScores = WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, maxScore: c.maxScore, score: 3 }));
+    beforeEach(() => {
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "warmup", evaluationCriteria: null }, aiScores, aiOverallScore: 100 });
+      evaluationRepo.save.mockImplementation(async e => e);
+    });
+    it("accepts all seven real warmup criteria despite missing stage rubric", async () => {
+      const result = await service.submitHumanScore("eval-1", { scores: aiScores.map(s => ({ ...s, score: 2 })) }, "reviewer");
+      expect(result.finalScore).toBe(66.67);
+      expect(result.scoringRubric).toHaveLength(7);
+    });
+    it("uses a zero human override and retains other AI criteria with correct weights", async () => {
+      const result = await service.submitHumanScore("eval-1", { scores: [{ ...aiScores[3], score: 0, criterionName: "Forged name" }] }, "reviewer");
+      expect(result.finalScore).toBe(80);
+      expect(result.humanOverallScore).toBe(80);
+      expect(result.humanScores).toEqual([expect.objectContaining({ criterionId: "items", criterionName: "Item management", score: 0 })]);
+    });
+    it.each([
+      [{ ...aiScores[0] }, { ...aiScores[0] }],
+      [{ ...aiScores[0], criterionId: "unknown" }],
+      [{ ...aiScores[0], maxScore: 5 }],
+      [{ ...aiScores[0], score: 4 }],
+    ])("rejects invalid override sets without saving", async (...scores) => {
+      await expect(service.submitHumanScore("eval-1", { scores }, "reviewer")).rejects.toThrow();
+      expect(evaluationRepo.save).not.toHaveBeenCalled();
+    });
+    it("clears overrides explicitly and restores the AI result", async () => {
+      const result = await service.submitHumanScore("eval-1", { scores: [] }, "reviewer");
+      expect(result.finalScore).toBe(100);
+      expect(result.humanScores).toEqual([]);
+      expect(result.humanOverallScore).toBeNull();
+    });
+  });
+
   describe("publishEvaluations", () => {
-    it("should publish multiple evaluations", async () => {
-      evaluationRepo.update.mockResolvedValue({ affected: 3, raw: {}, generatedMaps: [] });
-
-      const result = await service.publishEvaluations(["e1", "e2", "e3"]);
-
-      expect(result).toBe(3);
-      expect(evaluationRepo.update).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ isPublished: true })
-      );
+    it("publishes human overrides with AI fallback and retains untouched AI totals", async () => {
+      const aiOnly = { ...mockEvaluation, id: "e1" };
+      const reviewed = { ...mockEvaluation, id: "e2", humanScores: [{ criterionId: "c1", criterionName: "Criterion 1", score: 0, maxScore: 10 }] };
+      const qb = createMockQueryBuilder();
+      qb.getMany.mockResolvedValue([aiOnly, reviewed]);
+      evaluationRepo.createQueryBuilder.mockReturnValue(qb);
+      evaluationRepo.save.mockImplementation(async e => e);
+      teamMemberRepo.find.mockResolvedValue([]);
+      expect(await service.publishEvaluations(["e1", "e2"])).toBe(2);
+      expect(evaluationRepo.save).toHaveBeenCalledWith([
+        expect.objectContaining({ id: "e1", isPublished: true, finalScore: 80 }),
+        expect.objectContaining({ id: "e2", isPublished: true, finalScore: 0 }),
+      ]);
     });
   });
 
@@ -610,18 +724,10 @@ describe("EvaluationsService", () => {
   });
 
   describe("updateAIWeight", () => {
-    it("should update AI weight and recalculate final score", async () => {
-      const evalWithCalc = {
-        ...mockEvaluation,
-        calculateFinalScore: jest.fn().mockReturnValue(78),
-      };
-      evaluationRepo.findOne.mockResolvedValue(evalWithCalc);
-      evaluationRepo.save.mockImplementation((e) => Promise.resolve(e));
-
-      const result = await service.updateAIWeight("eval-1", 0.5);
-
-      expect(result.aiWeight).toBe(0.5);
-      expect(evalWithCalc.calculateFinalScore).toHaveBeenCalled();
+    it("rejects the retired AI/human blending control", async () => {
+      evaluationRepo.findOne.mockResolvedValue(mockEvaluation);
+      await expect(service.updateAIWeight("eval-1", 0.5)).rejects.toThrow("blending is no longer supported");
+      expect(evaluationRepo.save).not.toHaveBeenCalled();
     });
 
     it("should throw NotFoundException if evaluation not found", async () => {

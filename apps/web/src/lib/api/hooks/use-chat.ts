@@ -46,6 +46,11 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+interface ChannelMessages {
+  messages: ChatMessage[];
+  hasMore: boolean;
+}
+
 export interface ReactionGroup {
   emoji: string;
   count: number;
@@ -120,10 +125,7 @@ export function useChannelMessages(
       if (options.limit) params.set("limit", String(options.limit));
       if (options.before) params.set("before", options.before);
 
-      return api.get<{
-        messages: ChatMessage[];
-        hasMore: boolean;
-      }>(`/chat/channels/${channelId}/messages?${params}`);
+      return api.get<ChannelMessages>(`/chat/channels/${channelId}/messages?${params}`);
     },
     enabled: !!channelId,
     staleTime: 0, // Always refetch messages when channel is visited
@@ -285,10 +287,14 @@ export function useChatSocket(options: UseChatSocketOptions) {
       setError(err.message);
     });
 
-    socket.on("new_message", ({ channelId, message }) => {
-      // Update cache
-      queryClient.setQueryData(chatKeys.messages(channelId), (old: any) => {
-        if (!old) return old;
+    socket.on("new_message", ({ channelId, message }: { channelId: string; message: ChatMessage }) => {
+      // Message queries include their paging options after the channel key.
+      // Update loaded latest-message lists, leaving older history pages intact.
+      queryClient.setQueriesData<ChannelMessages>({
+        queryKey: chatKeys.messages(channelId),
+        predicate: (query) => !(query.queryKey[3] as { before?: string } | undefined)?.before,
+      }, (old) => {
+        if (!old || old.messages.some(({ id }) => id === message.id)) return old;
         return {
           ...old,
           messages: [...old.messages, message],
@@ -299,23 +305,23 @@ export function useChatSocket(options: UseChatSocketOptions) {
       callbacksRef.current.onNewMessage?.(channelId, message);
     });
 
-    socket.on("message_edited", ({ channelId, message }) => {
-      queryClient.setQueryData(chatKeys.messages(channelId), (old: any) => {
+    socket.on("message_edited", ({ channelId, message }: { channelId: string; message: ChatMessage }) => {
+      queryClient.setQueriesData<ChannelMessages>({ queryKey: chatKeys.messages(channelId) }, (old) => {
         if (!old) return old;
         return {
           ...old,
-          messages: old.messages.map((m: ChatMessage) => (m.id === message.id ? message : m)),
+          messages: old.messages.map((m) => (m.id === message.id ? { ...m, ...message } : m)),
         };
       });
       callbacksRef.current.onMessageEdited?.(channelId, message);
     });
 
-    socket.on("message_deleted", ({ channelId, messageId }) => {
-      queryClient.setQueryData(chatKeys.messages(channelId), (old: any) => {
+    socket.on("message_deleted", ({ channelId, messageId }: { channelId: string; messageId: string }) => {
+      queryClient.setQueriesData<ChannelMessages>({ queryKey: chatKeys.messages(channelId) }, (old) => {
         if (!old) return old;
         return {
           ...old,
-          messages: old.messages.map((m: ChatMessage) =>
+          messages: old.messages.map((m) =>
             m.id === messageId ? { ...m, isDeleted: true, content: "[Message deleted]" } : m
           ),
         };

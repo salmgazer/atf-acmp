@@ -76,7 +76,7 @@ function AnnouncementsContent() {
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-4">
-      <div><h1 className="text-2xl font-bold">Announcements</h1><p className="text-muted-foreground mt-1">Official ATF updates. Published announcements appear on the Announcements page and notify the selected audience.</p></div>
+      <div><h1 className="staff-page-title">Announcements</h1><p className="text-muted-foreground mt-1">Official ATF updates. Published announcements appear on the Announcements page and notify the selected audience.</p></div>
       <StaffOnly permission="manage"><Button disabled={!cohortId} onClick={() => edit(null)}><Plus className="mr-2 h-4 w-4" />New announcement</Button></StaffOnly>
     </div>
     <p className="text-sm text-muted-foreground">The Announcements chat channel remains open for community conversations.</p>

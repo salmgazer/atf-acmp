@@ -212,6 +212,7 @@ export class FileUrlDto {
 }
 
 export class SaveSubmissionDraftDto {
+  @IsOptional() @QueryIsInt() @Min(0) expectedVersion?: number;
   @IsUUID()
   stageId: string;
 
@@ -231,6 +232,7 @@ export class SaveSubmissionDraftDto {
 }
 
 export class SubmitSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(0) expectedVersion?: number;
   @IsUUID()
   stageId: string;
 
@@ -250,6 +252,7 @@ export class SubmitSubmissionDto {
 }
 
 export class EvaluateSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
   @IsOptional() @IsObject() criterionScores?: Record<string, number>;
   @IsOptional()
   @IsNumber()
@@ -398,6 +401,11 @@ export class SubmissionStatsDto {
 // ============ Approval DTOs ============
 
 export class ApproveSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  warmupChecks?: string[];
   @IsOptional()
   @IsString()
   @MaxLength(2000)
@@ -405,6 +413,7 @@ export class ApproveSubmissionDto {
 }
 
 export class RejectSubmissionDto {
+  @IsOptional() @QueryIsInt() @Min(1) expectedVersion?: number;
   @IsString()
   @MaxLength(2000)
   rejectionReason: string;

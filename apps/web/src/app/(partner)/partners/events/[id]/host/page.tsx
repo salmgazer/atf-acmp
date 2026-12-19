@@ -1,11 +1,11 @@
 "use client";
 
 import { use, useState } from "react";
-import Link from "next/link";
 import { Loader2, Video } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { PartnerLayout } from "@/components/layouts";
 import { Button } from "@/components/ui/button";
+import { PortalBackLink, PortalPageHeader } from "@/components/ui/portal-page";
 import { hostBriefEvent } from "@/lib/api/hooks/use-brief-events";
 
 export default function PartnerEventHostPage({ params }: { params: Promise<{ id: string }> }) {
@@ -15,18 +15,18 @@ export default function PartnerEventHostPage({ params }: { params: Promise<{ id:
   return (
     <ProtectedRoute portal="partner">
       <PartnerLayout>
-        <section className="mx-auto max-w-xl space-y-5 rounded-lg border bg-card p-6">
-          <h1 className="text-2xl font-semibold">Host your brief event</h1>
-          <p className="text-muted-foreground">Sign in with the email address that received the host invitation. Start as host opens Zoom with host controls so you can run the meeting without ATF staff attending.</p>
-          <p className="text-sm text-muted-foreground">Only the brief’s current designated host can use this invitation. If the host contact has changed, use the new contact’s account.</p>
+        <section className="mx-auto max-w-xl space-y-5 rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+          <PortalBackLink href="/partners/briefs">Back to your briefs</PortalBackLink>
+          <span className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary"><Video aria-hidden className="size-5" /></span>
+          <PortalPageHeader title="Host your brief event" description="Start the meeting in Zoom with host controls." />
+          <p className="text-sm leading-relaxed text-muted-foreground">Use the account of the brief’s current designated host to open this invitation.</p>
           <Button disabled={starting} onClick={async () => {
             setStarting(true);
             try { await hostBriefEvent(id); } finally { setStarting(false); }
           }}>
-            {starting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Video className="mr-2 h-4 w-4" />}
-            Start as host
+            {starting ? <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" /> : <Video className="mr-2 h-4 w-4" />}
+            {starting ? "Opening Zoom…" : "Start as host"}
           </Button>
-          <p><Link href="/partners/briefs" className="text-sm text-primary underline">Back to your briefs</Link></p>
         </section>
       </PartnerLayout>
     </ProtectedRoute>

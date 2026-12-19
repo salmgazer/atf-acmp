@@ -106,7 +106,7 @@ export function OpportunityStep({
     <div className="space-y-8">
       {/* Header */}
       <div>
-        <h2 className="text-2xl font-semibold text-foreground">AI Opportunity Brief</h2>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">AI Opportunity Brief</h1>
         <p className="mt-1 text-muted-foreground">
           Describe a challenge or opportunity where AI might help. You can add up to 3 briefs.
         </p>
@@ -119,7 +119,7 @@ export function OpportunityStep({
             <button
               key={index}
               onClick={() => setActiveIndex(index)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              className={`rounded-lg px-3 py-2 text-sm font-semibold motion-safe:transition-colors ${
                 activeIndex === index
                   ? "bg-primary text-primary-foreground"
                   : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
@@ -134,7 +134,7 @@ export function OpportunityStep({
       {/* Opportunity Form */}
       <div className="space-y-6">
         {/* Title */}
-        <div className="rounded-xl border border-border bg-card p-6">
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
           <div className="flex items-center gap-2 mb-4">
             <Lightbulb className="h-5 w-5 text-[#E8913A]" />
             <h3 className="font-medium text-foreground">The Opportunity</h3>
@@ -173,7 +173,7 @@ export function OpportunityStep({
         </div>
 
         {/* Impact */}
-        <div className="rounded-xl border border-border bg-card p-6">
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
           <div className="flex items-center gap-2 mb-4">
             <Users className="h-5 w-5 text-[#17A589]" />
             <h3 className="font-medium text-foreground">Expected Impact</h3>
@@ -214,7 +214,7 @@ export function OpportunityStep({
         </div>
 
         {/* Data */}
-        <div className="rounded-xl border border-border bg-card p-6">
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
           <div className="flex items-center gap-2 mb-4">
             <Database className="h-5 w-5 text-primary" />
             <h3 className="font-medium text-foreground">Data Availability</h3>
@@ -253,7 +253,7 @@ export function OpportunityStep({
         </div>
 
         {/* Brief Main Contact (Optional) */}
-        <div className="rounded-xl border border-border bg-card p-6">
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
           <h3 className="font-medium text-foreground mb-4">
             Brief Main Contact (Optional)
           </h3>
@@ -319,7 +319,7 @@ export function OpportunityStep({
       </div>
 
       {/* Add/Remove Opportunity */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3">
         {opportunities.length < 3 && (
           <Button variant="outline" onClick={handleAddOpportunity} className="gap-2">
             <Plus className="h-4 w-4" />

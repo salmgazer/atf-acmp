@@ -247,9 +247,10 @@ export const invitationKeys = {
 
 // Hooks - Teams
 
-export function useTeams(params?: TeamQueryParams) {
+export function useTeams(params?: TeamQueryParams, enabled = true) {
   return useQuery({
     queryKey: teamKeys.list(params),
+    enabled,
     queryFn: async () => {
       const searchParams = new URLSearchParams();
       if (params?.page) searchParams.set("page", String(params.page));
@@ -388,7 +389,8 @@ export function useJoinTeamByCode() {
       queryClient.invalidateQueries({ queryKey: teamKeys.my(variables.participantId) });
       toast.success(`Request sent to ${data.name}. Waiting for team lead approval.`);
     },
-    onError: (error: Error) => {
+    onError: (error: Error & { statusCode?: number }) => {
+      if ([400, 403, 404, 409].includes(error.statusCode || 0)) queryClient.invalidateQueries({ queryKey: teamKeys.all });
       toast.error(error.message || "Failed to join team");
     },
   });

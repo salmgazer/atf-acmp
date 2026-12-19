@@ -1,3 +1,5 @@
+import { finalEvaluationScore } from "../../common/services/evaluation-scoring";
+import type { RubricCriterion } from "../../common/services/rubric-scoring";
 import {
   Entity,
   Column,
@@ -10,6 +12,7 @@ import { BaseEntity } from "./base.entity";
 import { Team } from "./team.entity";
 import { Stage } from "./stage.entity";
 import { Cohort } from "./cohort.entity";
+import type { ProposalEvaluationContext } from "@acmp/shared";
 
 export enum EvaluationJobStatus {
   PENDING = "pending",
@@ -62,6 +65,12 @@ export interface EvaluationMetrics {
 @Index(["cohortId", "stageId"])
 @Unique(["teamId", "stageId"])
 export class Evaluation extends BaseEntity {
+  @Column({ name: "proposal_context", type: "jsonb", nullable: true })
+  proposalContext?: ProposalEvaluationContext;
+
+  @Column({ name: "evidence_limitations", type: "jsonb", nullable: true })
+  evidenceLimitations?: string[];
+
   @Column({ name: "team_id" })
   teamId: string;
 
@@ -82,6 +91,9 @@ export class Evaluation extends BaseEntity {
   @ManyToOne(() => Cohort)
   @JoinColumn({ name: "cohort_id" })
   cohort: Cohort;
+
+  @Column({ name: "scoring_rubric", type: "jsonb", nullable: true })
+  scoringRubric?: RubricCriterion[];
 
   @Column({ name: "ai_scores", type: "jsonb", nullable: true })
   aiScores?: AIScoreResult[];
@@ -111,7 +123,7 @@ export class Evaluation extends BaseEntity {
   finalScore?: number;
 
   @Column({ name: "ai_weight", type: "decimal", precision: 3, scale: 2, default: () => "0.4" })
-  aiWeight: number; // Default 40% AI, 60% human
+  aiWeight: number; // Legacy column retained for historical compatibility; no longer used.
 
   @Column({ name: "metrics", type: "jsonb", nullable: true })
   metrics?: EvaluationMetrics;
@@ -131,29 +143,11 @@ export class Evaluation extends BaseEntity {
   @Column({ name: "published_at", type: "timestamp", nullable: true })
   publishedAt?: Date;
 
-  /**
-   * Calculate final weighted score
-   */
+  /** Human overrides take precedence for each criterion; remaining scores use AI. */
   calculateFinalScore(): number | null {
-    if (this.aiOverallScore == null && this.humanOverallScore == null) {
-      return null;
-    }
-
-    if (this.humanOverallScore == null) {
-      return Number(this.aiOverallScore);
-    }
-
-    if (this.aiOverallScore == null) {
-      return Number(this.humanOverallScore);
-    }
-
-    const aiWeight = Number(this.aiWeight);
-    const humanWeight = 1 - aiWeight;
-    return (
-      Number(this.aiOverallScore) * aiWeight +
-      Number(this.humanOverallScore) * humanWeight
-    );
+    return finalEvaluationScore(this);
   }
+
 }
 
 @Entity("evaluation_jobs")
@@ -162,6 +156,12 @@ export class Evaluation extends BaseEntity {
 @Index(["createdAt"])
 @Index("evaluation_one_active_job", ["teamId", "stageId"], { unique: true, where: "status IN ('pending', 'processing') AND deleted_at IS NULL" })
 export class EvaluationJob extends BaseEntity {
+  @Column({ name: "submission_context", type: "jsonb", nullable: true })
+  submissionContext?: { submissionId: string; submissionVersion: number };
+
+  @Column({ name: "proposal_context", type: "jsonb", nullable: true })
+  proposalContext?: ProposalEvaluationContext;
+
   @Column({ name: "team_id" })
   teamId: string;
 

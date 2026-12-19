@@ -8,6 +8,10 @@ import {
   IsBoolean,
   IsArray,
   IsEnum,
+  IsIn,
+  ArrayNotEmpty,
+  ArrayMaxSize,
+  ArrayUnique,
   IsDateString,
   ValidateNested,
   Min,
@@ -19,12 +23,16 @@ import { EvaluationJobStatus } from "@/database/entities/evaluation.entity";
 
 // ============ Trigger DTOs ============
 
-export class TriggerEvaluationDto {
+export class EvaluationStageScopeDto {
   @IsUUID()
   cohortId: string;
 
   @IsUUID()
   stageId: string;
+}
+
+export class TriggerEvaluationDto extends EvaluationStageScopeDto {
+  @IsOptional() @IsBoolean() activate?: boolean;
 
   @IsOptional()
   @IsArray()
@@ -38,6 +46,17 @@ export class TriggerSingleEvaluationDto {
 
   @IsUUID()
   stageId: string;
+}
+
+export class RequeueEvaluationJobsDto {
+  @IsUUID() cohortId: string;
+  @IsUUID() stageId: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsIn([EvaluationJobStatus.FAILED, EvaluationJobStatus.CANCELLED], { each: true })
+  statuses?: EvaluationJobStatus[];
 }
 
 // ============ Human Scoring DTOs ============
@@ -77,6 +96,11 @@ export class SubmitHumanScoreDto {
 // ============ Query DTOs ============
 
 export class EvaluationQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
+
   @IsOptional()
   @IsUUID()
   cohortId?: string;
@@ -118,6 +142,11 @@ export class EvaluationQueryDto {
 
 export class JobQueryDto {
   @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
+
+  @IsOptional()
   @IsUUID()
   cohortId?: string;
 
@@ -157,6 +186,9 @@ export class UpdateAIWeightDto {
 
 export class PublishEvaluationsDto {
   @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @ArrayMaxSize(500)
   @IsUUID("4", { each: true })
   evaluationIds: string[];
 }
@@ -164,6 +196,7 @@ export class PublishEvaluationsDto {
 // ============ Response Types ============
 
 export interface QueueStatusResponse {
+  activeScope: { cohortId: string; stageId: string; stageName: string; stageNumber: number } | null;
   waiting: number;
   active: number;
   completed: number;
@@ -179,4 +212,18 @@ export interface EvaluationStatsResponse {
   failed: number;
   averageScore: number;
   averageProcessingTime: number;
+}
+
+export class EvaluationSpendQueryDto {
+  @IsOptional() @IsUUID() cohortId?: string;
+  @IsOptional() @IsUUID() stageId?: string;
+}
+
+export class EvaluationSpendBreakdownDto {
+  @IsUUID() cohortId: string;
+  @IsOptional() @IsUUID() stageId?: string;
+  @IsOptional() @IsString() @MaxLength(200) search?: string;
+  @IsOptional() @IsIn(["started", "received", "failed"]) status?: string;
+  @IsOptional() @Type(() => Number) @QueryIsInt() @QueryMin(1) @QueryMax(1000000) page?: number;
+  @IsOptional() @Type(() => Number) @QueryIsInt() @QueryMin(1) @QueryMax(100) limit?: number;
 }
