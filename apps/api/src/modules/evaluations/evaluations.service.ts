@@ -775,7 +775,7 @@ export class EvaluationsService {
       const teamMemberRepo = this.teamMemberRepo.manager.connection?.getRepository(TeamMember) || this.teamMemberRepo;
       // Get published evaluations with stage info
       const evaluations = await evaluationRepo.find({
-        where: { id: In(evaluationIds) },
+        where: { id: In(evaluationIds), isPublished: true },
         relations: ["stage"],
       });
 
@@ -798,29 +798,31 @@ export class EvaluationsService {
         membersByTeam.get(member.teamId)!.push(`participant:${member.participantId}`);
       }
 
-      // Send notification to each team's members
+      // A stage can contain hundreds of teams. Batch its audience instead of
+      // waiting for one provider request per team in the publication response.
+      const audiences = new Map<string, { name: string; members: Set<string>; evaluations: string[] }>();
       for (const evaluation of evaluations) {
-        const participantIds = membersByTeam.get(evaluation.teamId) || [];
-        if (participantIds.length === 0) continue;
-
-        const stageName = evaluation.stage?.name || "Stage";
-
-        this.logger.log(
-          `[PUSH] Sending evaluation published notification to ${participantIds.length} members for team ${evaluation.teamId}`
-        );
-
-        await this.oneSignalService.sendToExternalUserIds(participantIds, {
-          title: "📊 Evaluation Published",
-          body: `Your submission for ${stageName} has been evaluated! Check your results.`,
-          data: {
-            type: "evaluation_published",
-            evaluationId: evaluation.id,
-            stageId: evaluation.stageId,
-            stageName,
-          },
-          url: "/participant/submissions",
-        });
+        const members = membersByTeam.get(evaluation.teamId) || [];
+        if (!members.length) continue;
+        const audience = audiences.get(evaluation.stageId) || { name: evaluation.stage?.name || "Stage", members: new Set<string>(), evaluations: [] };
+        members.forEach(id => audience.members.add(id));
+        audience.evaluations.push(evaluation.id);
+        audiences.set(evaluation.stageId, audience);
       }
+      const deliveries: Promise<unknown>[] = [];
+      for (const [stageId, audience] of audiences) {
+        const members = [...audience.members];
+        for (let offset = 0; offset < members.length; offset += 1000) {
+          deliveries.push(this.oneSignalService.sendToExternalUserIds(members.slice(offset, offset + 1000), {
+            title: "📊 Evaluation Published",
+            body: `Your submission for ${audience.name} has been evaluated! Check your results.`,
+            data: { type: "evaluation_published", stageId, stageName: audience.name,
+              ...(audience.evaluations.length === 1 ? { evaluationId: audience.evaluations[0] } : {}) },
+            url: "/participant/submissions",
+          }));
+        }
+      }
+      await Promise.all(deliveries);
     } catch (error) {
       this.logger.error(`Failed to send evaluation published notifications: ${error.message}`);
     }
