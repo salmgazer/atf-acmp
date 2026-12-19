@@ -10,6 +10,7 @@ import {
   IsEnum,
   IsIn,
   ArrayNotEmpty,
+  ArrayMaxSize,
   ArrayUnique,
   IsDateString,
   ValidateNested,
@@ -185,6 +186,9 @@ export class UpdateAIWeightDto {
 
 export class PublishEvaluationsDto {
   @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @ArrayMaxSize(500)
   @IsUUID("4", { each: true })
   evaluationIds: string[];
 }

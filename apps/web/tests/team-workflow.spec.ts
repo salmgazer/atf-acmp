@@ -797,3 +797,23 @@ test("a returned MVP shows the requested corrections and opens its materials for
   await expect(page.getByRole("button", { name: "Submit MVP", exact: true })).toBeEnabled();
   await expect(page.getByLabel("MP4 demo video", { exact: false })).toBeEnabled();
 });
+
+for (const key of ["proposal", "warmup"]) test(`participants can read published ${key} scores including staff corrections`, async ({ page, context }) => {
+  const state = await setup(page, context, { warmup: key === "warmup" });
+  let published = true;
+  await page.route(`**/api/evaluations/my/workflow-stage-${key}`, route => route.fulfill({ json: published ? {
+    id: "published-assessment", isPublished: true, finalScore: 66.67, aiOverallScore: 80,
+    aiFeedback: "Original AI feedback", humanFeedback: "Staff verified the deployment",
+    effectiveScores: [{ criterionId: "synthetic", criterionName: "Synthetic criterion", score: 2, maxScore: 5, source: "human", weight: 100, comment: "Corrected evidence" }],
+  } : null }));
+  await page.goto(`/participant/submissions/workflow-stage-${key}`);
+  const results = page.getByRole("region", { name: "Published evaluation", exact: true });
+  await expect(results).toContainText("66.7%");
+  await expect(results).toContainText("Staff verified the deployment");
+  await expect(results).toContainText("2/5 · Staff reviewed");
+  await expect(results).toContainText("Corrected evidence");
+  published = false;
+  await page.reload();
+  await expect(results).toHaveCount(0);
+  expect(state.writes).toEqual([]);
+});

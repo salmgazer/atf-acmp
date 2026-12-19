@@ -166,6 +166,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     <TooltipProvider>
       <div className="space-y-6">
         <PortalBackLink href={evaluationHref}>Back to evaluation</PortalBackLink>
+        {evaluation.isPublished && <p role="note" className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 text-sm">This evaluation is published. Saving updates the scores visible to the team immediately. Each staff override replaces the AI score for that criterion. Proposal approval decisions are managed separately.</p>}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <PortalPageHeader
             title={`${evaluation.team?.name || "Team"} - Human Scoring`}

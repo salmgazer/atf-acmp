@@ -125,6 +125,20 @@ export class EvaluationsController {
 
   // ============ Job Management ============
 
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER)
+  @Get("publication/readiness")
+  @ApiOperation({ summary: "Count all current assessments ready to publish for a cohort stage" })
+  getPublicationReadiness(@Query() scope: EvaluationStageScopeDto) {
+    return this.evaluationsService.getPublicationReadiness(scope);
+  }
+
+  @Post("publish/stage")
+  @Audit({ action: AuditAction.STATUS_CHANGE, entityType: "Evaluation", getDescription: result => `Published ${result?.published ?? 0} ready stage evaluations` })
+  @ApiOperation({ summary: "Publish all ready assessments in one cohort stage across every page" })
+  publishStageEvaluations(@Body() scope: EvaluationStageScopeDto) {
+    return this.evaluationsService.publishStageEvaluations(scope);
+  }
+
   @Post("jobs/requeue")
   @Audit({ action: AuditAction.CREATE, entityType: "EvaluationJob", getDescription: () => "Re-enqueued eligible failed or cancelled evaluation jobs" })
   @ApiOperation({ summary: "Re-enqueue failed or cancelled jobs for one cohort and stage, retaining attempt history" })
@@ -255,7 +269,7 @@ export class EvaluationsController {
   @ApiResponse({ status: 200, description: "Evaluations published" })
   async publishEvaluations(@Body() dto: PublishEvaluationsDto) {
     const count = await this.evaluationsService.publishEvaluations(dto.evaluationIds);
-    return { message: `Published ${count} evaluations` };
+    return { published: count, message: `Published ${count} evaluations` };
   }
 
   @Post("unpublish")

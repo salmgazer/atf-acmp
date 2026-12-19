@@ -29,7 +29,7 @@ export default function EvaluationDetailPage({ params }: PageProps) {
             title={evaluation ? `${isProposal ? "Proposal evaluation" : "Evaluation"} — ${evaluation.team?.name || "Team"}` : "Evaluation details"}
             description={evaluation?.stage ? `Stage ${evaluation.stage.number} · ${evaluation.stage.name}` : undefined}
             action={evaluation && (
-              !isProposal && <StaffOnly permission="review">
+              <StaffOnly permission="review">
                 <Button asChild>
                   <Link href={`/staff/evaluations/${id}/score`}><Edit aria-hidden /> Human Score</Link>
                 </Button>

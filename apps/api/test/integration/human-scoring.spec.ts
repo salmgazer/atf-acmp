@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import * as path from "path";
 import { HumanCriterionOverrides1797508800000 } from "@/database/migrations/1797508800000-HumanCriterionOverrides";
 import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
-import { Stage, StageType, Submission } from "@/database/entities/stage.entity";
+import { Stage, StageType, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
 import { Team, TeamMember } from "@/database/entities/team.entity";
 import { Evaluation, EvaluationJob } from "@/database/entities/evaluation.entity";
 import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
@@ -20,9 +20,10 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     await db.runMigrations();
     service = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), {} as any, {} as any);
     const cohort = await db.getRepository(Cohort).save({ name: `Scoring regression ${randomUUID()}`, status: CohortStatus.ACTIVE });
-    const stage = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "warmup", number: 4, name: "Warmup", type: StageType.MIXED, deadline: new Date("2040-01-01") });
+    const stage = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "warmup", number: 4, name: "Warmup", type: StageType.MIXED, requiresAiEvaluation: true, isActive: true, deadline: new Date("2040-01-01") });
     const team = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, inviteCode: randomUUID().slice(0, 8) });
-    evaluation = await db.getRepository(Evaluation).save(db.getRepository(Evaluation).create({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, aiOverallScore: 100, finalScore: 100,
+    await db.getRepository(Submission).save({ teamId: team.id, stageId: stage.id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date("2026-12-18T10:00Z"), content: {} });
+    evaluation = await db.getRepository(Evaluation).save(db.getRepository(Evaluation).create({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, aiOverallScore: 100, finalScore: 100, aiEvaluatedAt: new Date("2026-12-18T11:00Z"),
       aiScores: WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, score: 3, maxScore: 3, explanation: "Synthetic evidence", confidence: 1 })) }));
   }, 120000);
   afterAll(async () => { if (db?.isInitialized) await db.destroy(); });

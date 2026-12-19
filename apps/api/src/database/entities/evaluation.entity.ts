@@ -156,6 +156,9 @@ export class Evaluation extends BaseEntity {
 @Index(["createdAt"])
 @Index("evaluation_one_active_job", ["teamId", "stageId"], { unique: true, where: "status IN ('pending', 'processing') AND deleted_at IS NULL" })
 export class EvaluationJob extends BaseEntity {
+  @Column({ name: "submission_context", type: "jsonb", nullable: true })
+  submissionContext?: { submissionId: string; submissionVersion: number };
+
   @Column({ name: "proposal_context", type: "jsonb", nullable: true })
   proposalContext?: ProposalEvaluationContext;
 
