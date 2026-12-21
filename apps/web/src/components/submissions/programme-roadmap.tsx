@@ -30,7 +30,7 @@ export function workflowStepState(step: WorkflowStep, progress: TeamWorkflowProg
   else if (step.status === "unavailable") label = "Temporarily unavailable";
   else if (locked) label = "Upcoming · Locked";
   else if (step.status === "changes_requested") label = "Changes requested";
-  else if (step.key === "warmup" && step.status === "awaiting_review") label = progress.warmup?.jobStatus === "processing" ? "AI evaluation in progress" : "Awaiting result publication";
+  else if (step.key === "warmup" && step.status === "awaiting_review") label = progress.warmup?.jobStatus === "processing" ? "Evaluation in progress" : "Awaiting result publication";
   else if (awaitingRegistration) label = "Team registration required";
   else if (awaitingAssignment) label = "Awaiting brief assignment";
   else if (step.key === "proposal" && step.status === "awaiting_review") label = "Awaiting approval";

@@ -343,7 +343,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
           <TabsContent value="evaluations" className="mt-0 border-t focus-visible:ring-inset">
             {(proposalSelected || evaluations.some(isProposalEvaluation)) && <div role="note" className="space-y-1 border-b bg-muted/30 px-4 py-3 text-sm sm:px-5">
               <p className="font-semibold">Proposal decisions</p>
-              <p className="text-muted-foreground">Publish completed proposal assessments with AI scores alone, or add staff overrides. Publishing shares scores; approval decisions remain separate. <Link className="font-medium text-primary underline underline-offset-4" href="/staff/submissions/review">Open submissions review</Link></p>
+              <p className="text-muted-foreground">Publish completed proposal assessments with AI scores alone, or add staff overrides. Publishing releases the decision, scores and feedback to the team. <Link className="font-medium text-primary underline underline-offset-4" href="/staff/submissions/review">Open submissions review</Link></p>
             </div>}
             {canManage && <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 px-4 py-3 sm:px-5">
               <div><p className="text-sm font-semibold">Publish a stage</p><p className="text-xs text-muted-foreground">{selectedStageId ? `${publicationReadiness.data?.ready ?? "…"} assessments ready across all pages. Search and table filters do not limit this action.` : "Select a stage to publish all its ready assessments."}</p></div>
@@ -469,7 +469,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
               <p className="text-xs text-muted-foreground mt-1">
                 {proposalSelected
                   ? selectedStage?.automaticProposalReview
-                    ? "AI approves eligible teams that score at least 3 out of 5 on all six criteria. Other teams receive feedback and a request to revise."
+                    ? "Assessments remain private until published. Publishing approves eligible teams scoring at least 3 out of 5 on all six criteria, or releases feedback requesting changes."
                     : "AI reviews the current proposal and readable evidence against the approved brief. Staff make the approval decision."
                   : "The evaluator reviews the submitted evidence using the selected stage’s criteria."}
               </p>

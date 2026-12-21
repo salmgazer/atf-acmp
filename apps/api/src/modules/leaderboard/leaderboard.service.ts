@@ -165,12 +165,14 @@ export class LeaderboardService {
     });
 
     // Get evaluations for contributing stages
-    const evaluations = contributingStageIds.length ? await this.evaluationRepo
+    const storedEvaluations = contributingStageIds.length ? await this.evaluationRepo
       .createQueryBuilder("eval")
       .where("eval.teamId IN (:...teamIds)", { teamIds })
       .andWhere("eval.stageId IN (:...stageIds)", { stageIds: contributingStageIds })
-      .andWhere("eval.isPublished = :isPublished", { isPublished: true })
+      .andWhere("eval.publishedResult IS NOT NULL")
       .getMany() : [];
+
+    const evaluations = storedEvaluations.map(e => ({ ...e, ...e.publishedResult }));
 
     // Build team scores
     const teamScores: TeamScore[] = [];

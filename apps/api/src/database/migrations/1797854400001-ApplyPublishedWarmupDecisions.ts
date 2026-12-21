@@ -10,6 +10,9 @@ import { proposalSubmittedAt } from "../../common/services/team-workflow";
 export class ApplyPublishedWarmupDecisions1797854400001 implements MigrationInterface {
   name = "ApplyPublishedWarmupDecisions1797854400001";
   async up(runner: QueryRunner): Promise<void> {
+    // This data migration uses current entity mappings when replayed on a fresh database.
+    // The later publication migration repeats this additive DDL for already-upgraded databases.
+    await runner.query("ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS published_result jsonb");
     const candidates = await runner.manager.getRepository(Evaluation).createQueryBuilder("e")
       .innerJoin("e.stage", "stage", "stage.workflow_key='warmup' AND stage.is_active=true")
       .innerJoin("e.team", "team", "team.registered_at IS NOT NULL AND team.status <> 'disqualified' AND team.deleted_at IS NULL")
