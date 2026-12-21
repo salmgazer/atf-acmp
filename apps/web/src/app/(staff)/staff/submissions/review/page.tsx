@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { usePrepareWarmupHumanReview } from "@/lib/api/hooks/use-evaluations";
 import { ProgrammeFields } from "@/components/submissions/programme-fields";
 import { PROPOSAL_FIELDS, WARMUP_REVIEW_CHECKS } from "@acmp/shared";
 import { StaffOnly } from "@/components/auth/staff-only";
@@ -81,12 +83,14 @@ function WarmupReviewEvidence({ submission }: { submission: AdminSubmission }) {
       </div>
       {result?.qualityScore != null && <p className="font-medium">AI quality score {result.qualityScore}%</p>}
       {result?.summary && <p className="whitespace-pre-wrap">{result.summary}</p>}
-      {result?.passed && <p>Passed live verification.</p>}
+      {result?.passed && <p>Warmup passed.</p>}
     </section>
   );
 }
 
 export default function SubmissionsReviewPage() {
+  const router = useRouter();
+  const prepareWarmup = usePrepareWarmupHumanReview();
   const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
   const [selectedStageId, setSelectedStageId] = useState<string>("");
@@ -133,7 +137,12 @@ export default function SubmissionsReviewPage() {
   const approveMutation = useApproveSubmission();
   const rejectMutation = useRejectSubmission();
 
-  const handleApproveClick = (submission: AdminSubmission) => {
+  const handleApproveClick = async (submission: AdminSubmission) => {
+    if (submission.stage?.workflowKey === "warmup") {
+      try { const evaluation = await prepareWarmup.mutateAsync(submission.id); router.push(`/staff/evaluations/${evaluation.id}/score`); }
+      catch { /* The mutation displays the error. */ }
+      return;
+    }
     setSelectedSubmission(submission);
     setApprovalNotes("");
     setWarmupChecks([]);
@@ -252,7 +261,7 @@ export default function SubmissionsReviewPage() {
       header: "Status",
       render: (_: unknown, row: AdminSubmission) => (
         <div className="flex items-center gap-2">
-          {row.feedback?.warmup?.awaitingLiveReview ? <Badge variant="secondary">Awaiting live verification</Badge> : getStatusBadge(row.status)}
+          {(row.feedback?.warmup?.awaitingLiveReview || row.feedback?.warmup?.awaitingPublication) ? <Badge variant="secondary">Awaiting assessment publication</Badge> : getStatusBadge(row.status)}
           {row.feedback?.proposalDecisionSource === "ai" && <Badge variant="outline">AI decision</Badge>}
           {row.isLate && (
             <Badge variant="outline" className="text-orange-600 border-orange-300">Late</Badge>
@@ -265,7 +274,7 @@ export default function SubmissionsReviewPage() {
       header: "Actions",
       align: "right" as const,
       render: (_: unknown, row: AdminSubmission) => {
-        const canReview = row.stage?.workflowKey === "warmup" ? row.feedback?.warmup?.awaitingLiveReview : row.status === "pending_approval" || row.status === "late";
+        const canReview = row.stage?.workflowKey === "warmup" ? row.status !== "draft" && !!row.submittedAt : row.status === "pending_approval" || row.status === "late";
         return (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -284,12 +293,12 @@ export default function SubmissionsReviewPage() {
                   <DropdownMenuSeparator />
                   <StaffOnly permission="review"><DropdownMenuItem onClick={() => handleApproveClick(row)}>
                     <CheckCircle2 className="mr-2 h-4 w-4 text-green-600" />
-                    {row.stage?.workflowKey === "warmup" ? "Verify warmup" : "Approve"}
+                    {row.stage?.workflowKey === "warmup" ? "Human scoring" : "Approve"}
                   </DropdownMenuItem></StaffOnly>
-                  <StaffOnly permission="review"><DropdownMenuItem onClick={() => handleRejectClick(row)}>
+                  {row.stage?.workflowKey !== "warmup" && <StaffOnly permission="review"><DropdownMenuItem onClick={() => handleRejectClick(row)}>
                     <XCircle className="mr-2 h-4 w-4 text-red-600" />
-                    {row.stage?.workflowKey === "warmup" ? "Request changes" : "Reject"}
-                  </DropdownMenuItem></StaffOnly>
+                    Reject
+                  </DropdownMenuItem></StaffOnly>}
                 </>
               )}
             </DropdownMenuContent>
@@ -721,7 +730,8 @@ export default function SubmissionsReviewPage() {
               <Button variant="outline" onClick={() => setViewDialogOpen(false)}>
                 Close
               </Button>
-              {selectedSubmission && (isWarmup ? selectedSubmission.feedback?.warmup?.awaitingLiveReview : selectedSubmission.status === "pending_approval" || selectedSubmission.status === "late") && (
+              {selectedSubmission && isWarmup && selectedSubmission.status !== "draft" && <StaffOnly permission="review"><Button disabled={prepareWarmup.isPending} onClick={() => handleApproveClick(selectedSubmission)}>Human scoring</Button></StaffOnly>}
+              {selectedSubmission && !isWarmup && (selectedSubmission.status === "pending_approval" || selectedSubmission.status === "late") && (
                 <div className="flex gap-2">
                   <StaffOnly permission="review"><Button
                     variant="outline"

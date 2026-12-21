@@ -135,8 +135,8 @@ export class EvaluationsController {
   @Post("publish/stage")
   @Audit({ action: AuditAction.STATUS_CHANGE, entityType: "Evaluation", getDescription: result => `Published ${result?.published ?? 0} ready stage evaluations` })
   @ApiOperation({ summary: "Publish all ready assessments in one cohort stage across every page" })
-  publishStageEvaluations(@Body() scope: EvaluationStageScopeDto) {
-    return this.evaluationsService.publishStageEvaluations(scope);
+  publishStageEvaluations(@Body() scope: EvaluationStageScopeDto, @CurrentUser("id") publisherId: string) {
+    return this.evaluationsService.publishStageEvaluations(scope, publisherId);
   }
 
   @Post("jobs/requeue")
@@ -222,6 +222,14 @@ export class EvaluationsController {
   // ============ Human Scoring ============
 
   @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR)
+  @Post("warmup/:submissionId/human-review")
+  @Audit({ action: AuditAction.UPDATE, entityType: "Evaluation", getEntityId: result => result?.id,
+    getDescription: () => "Prepared warmup human scoring" })
+  prepareWarmupHumanReview(@Param("submissionId", ParseUUIDPipe) id: string) {
+    return this.evaluationsService.prepareWarmupHumanReview(id);
+  }
+
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR)
   @Post(":id/human-score")
   @Audit({
     action: AuditAction.UPDATE,
@@ -267,8 +275,8 @@ export class EvaluationsController {
   })
   @ApiOperation({ summary: "Publish evaluations to make them visible to teams" })
   @ApiResponse({ status: 200, description: "Evaluations published" })
-  async publishEvaluations(@Body() dto: PublishEvaluationsDto) {
-    const count = await this.evaluationsService.publishEvaluations(dto.evaluationIds);
+  async publishEvaluations(@Body() dto: PublishEvaluationsDto, @CurrentUser("id") publisherId: string) {
+    const count = await this.evaluationsService.publishEvaluations(dto.evaluationIds, publisherId);
     return { published: count, message: `Published ${count} evaluations` };
   }
 

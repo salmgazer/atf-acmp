@@ -1,4 +1,5 @@
 import { WARMUP_RUBRIC } from "./warmup-rubric";
+import { warmupConfigHash } from "@/common/services/team-workflow";
 jest.mock("@nestjs/schedule", () => ({ Interval: () => () => undefined }));
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
@@ -667,7 +668,8 @@ describe("EvaluationsService", () => {
   describe("warmup human overrides", () => {
     const aiScores = WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, maxScore: c.maxScore, score: 3 }));
     beforeEach(() => {
-      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "warmup", evaluationCriteria: null }, aiScores, aiOverallScore: 100 });
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, stage: { workflowKey: "warmup", evaluationCriteria: null },
+        warmupContext: { configHash: warmupConfigHash({} as any) }, aiScores, aiOverallScore: 100 });
       evaluationRepo.save.mockImplementation(async e => e);
     });
     it("accepts all seven real warmup criteria despite missing stage rubric", async () => {

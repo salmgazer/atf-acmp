@@ -21,18 +21,21 @@ import { EvaluationQueueControl } from "@/database/entities/evaluation-queue-con
 import { ParticipantsService } from "@/modules/participants/participants.service";
 import { SubmissionsService } from "@/modules/submissions/submissions.service";
 import { TeamWorkflowService } from "@/modules/team-workflow/team-workflow.service";
+import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
+import { WarmupEvaluationContext1797854400000 } from "@/database/migrations/1797854400000-WarmupEvaluationContext";
+import { ApplyPublishedWarmupDecisions1797854400001 } from "@/database/migrations/1797854400001-ApplyPublishedWarmupDecisions";
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed, assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
-import { isQualifiedBuilder, WARMUP_REVIEW_CHECKS } from "@acmp/shared";
+import { isQualifiedBuilder } from "@acmp/shared";
 jest.mock("@/modules/evaluations/warmup-deployment", () => ({ ...jest.requireActual("@/modules/evaluations/warmup-deployment"), inspectWarmupDeployment: jest.fn() }));
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 (databaseUrl ? describe : describe.skip)("Builder confirmation and warmup gates with PostgreSQL", () => {
   let db: DataSource, cohort: Cohort, team: Team, lead: Participant, warmup: Stage, proposalStage: Stage, proposal: Submission;
-  let participants: ParticipantsService, submissions: SubmissionsService, workflow: TeamWorkflowService, processor: EvaluationProcessor;
+  let participants: ParticipantsService, submissions: SubmissionsService, workflow: TeamWorkflowService, processor: EvaluationProcessor, evaluations: EvaluationsService;
   const ai = { isAvailable: () => true, evaluateSubmission: jest.fn() };
   beforeAll(async () => {
     const url = new URL(databaseUrl!);
@@ -41,6 +44,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     participants = Object.assign(Object.create(ParticipantsService.prototype), { participantRepository: db.getRepository(Participant), preferenceRepository: db.getRepository(ParticipantPreference) });
     submissions = new SubmissionsService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(SubmissionHistory), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(User), {} as any, { validateSubmissionDocuments: async (f: unknown) => f, validateSubmissionVideo: async () => {} } as any);
     workflow = new TeamWorkflowService(db.getRepository(Team), {} as any, {} as any);
+    evaluations = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), {} as any, { sendToExternalUserIds: jest.fn() } as any);
     processor = new EvaluationProcessor(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(Stage), ai as any, {} as any, {} as any, {} as any);
   }, 120000);
   afterAll(async () => { if (db?.isInitialized) await db.destroy(); });
@@ -77,14 +81,16 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   async function reviewerId() { return (await db.getRepository(User).save({ email: `${randomUUID()}@example.test`, firstName: "Synthetic", lastName: "Reviewer", passwordHash: "unused", role: Role.PROGRAM_MANAGER, isActive: true })).id; }
   const answers = () => ({ preferredLanguage: "Other", otherLanguage: "Elixir", languageProficiency: "Beginner", developmentExperience: true, testingExperience: true, deploymentExperience: true });
   const payload = () => ({ stageId: warmup.id, content: { deploymentUrl: "https://warmup.example.test/", repositoryUrl: "https://github.com/example/warmup", testAccountShared: true } });
-  const completeChecklist = WARMUP_REVIEW_CHECKS.map(check => check.id);
   async function evaluate(verify = true) {
     const job = await db.getRepository(EvaluationJob).findOneOrFail({ where: { teamId: team.id }, order: { createdAt: "DESC" } });
     await processor.process({ id: job.id, data: { teamId: team.id, stageId: warmup.id, cohortId: cohort.id, evaluationJobId: job.id }, attemptsMade: 0, opts: { attempts: 1 } } as any);
     const reviewed = await db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
-    return verify && reviewed.status === SubmissionStatus.PENDING_APPROVAL
-      ? submissions.approveSubmission(reviewed.id, randomUUID(), { expectedVersion: reviewed.version, warmupChecks: completeChecklist })
-      : reviewed;
+    if (verify && reviewed.status === SubmissionStatus.PENDING_APPROVAL) {
+      const evaluation = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+      await evaluations.publishEvaluations([evaluation.id], await reviewerId());
+      return db.getRepository(Submission).findOneByOrFail({ id: reviewed.id });
+    }
+    return reviewed;
   }
   async function passedButUnstarted() {
     await submissions.submit(lead.id, payload());
@@ -195,20 +201,20 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(0);
   });
   it("durably queues AI review, ignores client pass claims, and unlocks building after an approved proposal and successful warmup", async () => {
-    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Complete Team warmup and pass verification to unlock the Build phase");
+    await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Complete Team warmup with a published passing assessment to unlock the Build phase");
     const input = payload(); Object.assign(input.content, { passed: true, evaluation: { passed: true } });
     const submitted = await submissions.submit(lead.id, input);
     expect(submitted.content).not.toHaveProperty("passed");
     expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(1);
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Team warmup");
     const review = await evaluate(false);
-    expect(review).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: true, qualityScore: 66.67 } } });
+    expect(review).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: true, qualityScore: 66.67 } } });
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Team warmup");
-    const reviewer = randomUUID();
-    await expect(submissions.approveSubmission(review.id, reviewer, { expectedVersion: review.version, warmupChecks: completeChecklist.slice(1) })).rejects.toThrow("Verify every required");
-    await expect(submissions.approveSubmission(review.id, reviewer, { expectedVersion: review.version + 1, warmupChecks: completeChecklist })).rejects.toThrow("changed");
-    const result = await submissions.approveSubmission(review.id, reviewer, { expectedVersion: review.version, warmupChecks: completeChecklist });
-    expect(result).toMatchObject({ status: "evaluated", approvedBy: reviewer, feedback: { warmup: { passed: true, awaitingLiveReview: false, qualityScore: 66.67, verifiedChecks: completeChecklist } } });
+    const reviewer = await reviewerId();
+    const evaluation = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    expect(await evaluations.publishEvaluations([evaluation.id], reviewer)).toBe(1);
+    const result = await db.getRepository(Submission).findOneByOrFail({ id: review.id });
+    expect(result).toMatchObject({ status: "evaluated", approvedBy: reviewer, feedback: { warmup: { passed: true, awaitingLiveReview: false, qualityScore: 66.67, decisionSource: "ai" } } });
     await expect(assertProposalPassed(db.manager, team)).resolves.toBeUndefined();
     await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
     const progress = await workflow.progress(team.id);
@@ -223,11 +229,124 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const submitted = await submissions.submit(lead.id, input);
     const pending = await evaluate(false);
     expect(pending.id).toBe(submitted.id);
-    expect(pending).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: true } } });
+    expect(pending).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: true } } });
     expect(pending.feedback?.warmup?.qualityScore).toBeUndefined();
     expect(ai.evaluateSubmission).not.toHaveBeenCalled();
-    const returned = await submissions.rejectSubmission(pending.id, await reviewerId(), { expectedVersion: pending.version, rejectionReason: "List data did not appear in a separate session." });
-    expect(returned).toMatchObject({ status: "rejected", rejectionReason: "List data did not appear in a separate session.", feedback: { warmup: { awaitingLiveReview: false, passed: false } } });
+    const evaluation = await evaluations.prepareWarmupHumanReview(pending.id);
+    await expect(evaluations.submitHumanScore(evaluation.id, { scores: [{ criterionId: "items", criterionName: "Items", score: 0, maxScore: 3 }] }, await reviewerId())).rejects.toThrow("no AI score");
+    await evaluations.submitHumanScore(evaluation.id, { scores: WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, score: 2, maxScore: 3 })) }, await reviewerId());
+    await evaluations.publishEvaluations([evaluation.id], await reviewerId());
+    const returned = await db.getRepository(Submission).findOneByOrFail({ id: pending.id });
+    expect(returned).toMatchObject({ status: "evaluated", feedback: { warmup: { passed: true, decisionSource: "human", qualityScore: 66.67 } } });
+
+  });
+
+  it("requires every criterion, applies human precedence only on publication, and permits a later correction", async () => {
+    const scores = WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, score: c.id === "items" ? 1 : 3,
+      maxScore: 3, confidence: 1, explanation: "Synthetic criterion evidence" }));
+    ai.evaluateSubmission.mockResolvedValueOnce({ scores, overallScore: scoreAgainstRubric(WARMUP_RUBRIC.criteria, scores), feedback: "Items need improvement", strengths: [], improvements: [] });
+    await submissions.submit(lead.id, payload());
+    await evaluate(false);
+    const evaluation = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    const reviewer = await reviewerId();
+    await evaluations.publishEvaluations([evaluation.id], reviewer);
+    expect((await workflow.progress(team.id)).steps[3]).toMatchObject({ status: "changes_requested", completed: false });
+    expect((await workflow.progress(team.id)).steps[5].status).toBe("locked");
+    await evaluations.submitHumanScore(evaluation.id, { scores: [{ criterionId: "items", criterionName: "Items", score: 2, maxScore: 3 }] }, reviewer);
+    expect((await db.getRepository(Evaluation).findOneByOrFail({ id: evaluation.id })).isPublished).toBe(false);
+    expect((await workflow.progress(team.id)).steps[3].completed).toBe(false);
+    await evaluations.publishEvaluations([evaluation.id], reviewer);
+    const firstPass = await db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    expect(firstPass.feedback?.warmup).toMatchObject({ passed: true, decisionSource: "mixed", qualityScore: 93.33 });
+    await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
+    const content = firstPass.content;
+    await evaluations.submitHumanScore(evaluation.id, { scores: [{ criterionId: "items", criterionName: "Items", score: 0, maxScore: 3 }] }, reviewer);
+    // A saved draft must not silently revoke the published stage decision.
+    await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
+    await evaluations.publishEvaluations([evaluation.id], reviewer);
+    await expect(assertChallengeStarted(db.manager, team.id)).rejects.toThrow("warmup");
+    expect((await db.getRepository(Submission).findOneByOrFail({ id: firstPass.id })).content).toEqual(content);
+    await evaluations.submitHumanScore(evaluation.id, { scores: [{ criterionId: "items", criterionName: "Items", score: 3, maxScore: 3 }] }, reviewer);
+    await evaluations.publishEvaluations([evaluation.id], reviewer);
+    await expect(assertChallengeStarted(db.manager, team.id)).resolves.toBeUndefined();
+    expect((await db.getRepository(Submission).findOneByOrFail({ id: firstPass.id })).score).toBe("100.00");
+  });
+
+  it("does not publish old warmup evidence after a revision or exercise change", async () => {
+    await submissions.submit(lead.id, payload());
+    await evaluate(false);
+    const evaluation = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    await db.getRepository(Stage).update(warmup.id, { instructions: "New exercise requirements" });
+    expect(await evaluations.getPublicationReadiness({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ ready: 0 });
+    expect(await evaluations.publishEvaluations([evaluation.id])).toBe(0);
+    await expect(evaluations.submitHumanScore(evaluation.id, { scores: [] }, await reviewerId())).rejects.toThrow("exercise changed");
+    await db.getRepository(Stage).update(warmup.id, { instructions: warmup.instructions ?? null as any });
+    await submissions.saveDraft(lead.id, revisedPayload());
+    expect(await evaluations.publishEvaluations([evaluation.id])).toBe(0);
+    await expect(evaluations.submitHumanScore(evaluation.id, { scores: [] }, await reviewerId())).rejects.toThrow("current submission");
+  });
+
+  it("rejects an assessment from an earlier assignment even when the same brief is assigned again", async () => {
+    await submissions.submit(lead.id, payload());
+    await evaluate(false);
+    const review = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    await db.getRepository(Team).update(team.id, { briefId: null as any });
+    await db.getRepository(Team).update(team.id, { briefId: team.briefId });
+    expect((await activation()).briefAssignmentId).not.toBe(review.warmupContext!.briefAssignmentId);
+    expect(await evaluations.publishEvaluations([review.id])).toBe(0);
+    await expect(evaluations.submitHumanScore(review.id, { scores: [] }, await reviewerId())).rejects.toThrow("current submission");
+  });
+
+  it("backfills only provable current assessment snapshots and never publishes them", async () => {
+    await submissions.submit(lead.id, payload());
+    const submitted = await evaluate(false);
+    const review = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    const migration = new WarmupEvaluationContext1797854400000();
+    // The fresh-database harness covers the DDL; exercise its real backfill against legacy rows.
+    const runBackfill = () => migration.up({ query: (sql: string) => sql.startsWith("ALTER TABLE") ? Promise.resolve() : db.query(sql) } as any);
+    await db.getRepository(Evaluation).update(review.id, { warmupContext: null });
+    await runBackfill();
+    expect((await db.getRepository(Evaluation).findOneByOrFail({ id: review.id })).warmupContext).toEqual(review.warmupContext);
+    expect((await db.getRepository(Evaluation).findOneByOrFail({ id: review.id })).isPublished).toBe(false);
+    await db.getRepository(Submission).update(submitted.id, { version: submitted.version + 1 });
+    await db.getRepository(Evaluation).update(review.id, { warmupContext: null });
+    await runBackfill();
+    expect((await db.getRepository(Evaluation).findOneByOrFail({ id: review.id })).warmupContext).toBeNull();
+  });
+
+  it("lets staff start human-only review without activating AI and protects an assessment already running", async () => {
+    const submitted = await submissions.submit(lead.id, payload());
+    const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id });
+    await db.getRepository(EvaluationJob).update(job.id, { status: "processing" as any });
+    await expect(evaluations.prepareWarmupHumanReview(submitted.id)).rejects.toThrow("running warmup");
+    await db.getRepository(EvaluationJob).update(job.id, { status: "pending" as any });
+    const review = await evaluations.prepareWarmupHumanReview(submitted.id);
+    expect(review.aiEvaluatedAt).toBeNull();
+    expect(await evaluations.getEvaluation(review.id)).toMatchObject({ scoringRubric: expect.arrayContaining([expect.objectContaining({ id: "items" })]), effectiveScores: [] });
+    expect((await evaluations.getEvaluation(review.id) as any).scoringError).toBeUndefined();
+    expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: job.id })).status).toBe("cancelled");
+    await evaluations.submitHumanScore(review.id, { scores: WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, maxScore: 3, score: 2 })) }, await reviewerId());
+    expect(await evaluations.publishStageEvaluations({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ published: 1 });
+    expect((await workflow.progress(team.id)).steps[3].completed).toBe(true);
+    expect(ai.evaluateSubmission).not.toHaveBeenCalled();
+  });
+
+  it("upgrades already published warmup results once, preserving unpublished results for staff", async () => {
+    await submissions.submit(lead.id, payload());
+    const pending = await evaluate(false);
+    const review = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    await db.getRepository(Submission).update(pending.id, { feedback: { warmup: { ...pending.feedback!.warmup!, awaitingLiveReview: true, awaitingPublication: false } } });
+    const migration = new ApplyPublishedWarmupDecisions1797854400001();
+    const run = () => db.transaction(manager => migration.up({ manager, query: manager.query.bind(manager) } as any));
+    await run();
+    expect((await db.getRepository(Submission).findOneByOrFail({ id: pending.id })).status).toBe("pending_approval");
+    await db.getRepository(Evaluation).update(review.id, { isPublished: true, publishedAt: new Date() });
+    await run();
+    expect((await db.getRepository(Submission).findOneByOrFail({ id: pending.id })).feedback?.warmup?.passed).toBe(true);
+    const audits = await db.getRepository(AuditLog).countBy({ entityId: pending.id, description: "Applied published warmup assessment" });
+    expect(audits).toBe(1);
+    await run();
+    expect(await db.getRepository(AuditLog).countBy({ entityId: pending.id, description: "Applied published warmup assessment" })).toBe(1);
   });
 
   it("evaluates warmup before proposal approval and learning completion, then starts the build clock once both pass", async () => {
@@ -304,11 +423,15 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const revised = await submissions.submit(lead.id, payload()); expect(revised.version).toBe(rejected.version + 1); expect(revised.feedback).toBeNull();
     expect((await evaluate()).feedback?.warmup?.passed).toBe(true);
   });
-  it.each(["submission", "configuration", "brief"])("discards AI results if the %s changes while evaluation is running", async change => {
+  it.each(["submission", "configuration", "brief", "brief assignment"])("discards AI results if the %s changes while evaluation is running", async change => {
     await submissions.submit(lead.id, payload());
     ai.evaluateSubmission.mockImplementationOnce(async () => {
       if (change === "submission") await db.getRepository(Submission).increment({ teamId: team.id, stageId: warmup.id }, "version", 1);
       if (change === "configuration") await db.getRepository(Stage).update(warmup.id, { instructions: "Revised exercise" });
+      if (change === "brief assignment") {
+        await db.getRepository(Team).update(team.id, { briefId: null as any });
+        await db.getRepository(Team).update(team.id, { briefId: team.briefId });
+      }
       if (change === "brief") await db.getRepository(Team).update(team.id, { briefId: null as any });
       return { scores: [{ score: 1 }], feedback: "Passed" };
     });
@@ -352,7 +475,11 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     if (change === "certificate") await db.getRepository(Participant).update(lead.id, { learningCertificateId: null as any });
     if (change === "proposal") await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.REJECTED });
     if (change === "configuration") await db.getRepository(Stage).update(warmup.id, { requirements: { exerciseUrl: "https://atf.example.test/new-exercise" } });
-    if (change === "brief") await db.getRepository(Team).update(team.id, { briefId: null as any });
+    if (change === "brief assignment") {
+        await db.getRepository(Team).update(team.id, { briefId: null as any });
+        await db.getRepository(Team).update(team.id, { briefId: team.briefId });
+      }
+      if (change === "brief") await db.getRepository(Team).update(team.id, { briefId: null as any });
     if (change === "opt_out") await db.getRepository(Participant).update(lead.id, { programmeOptedOut: true });
     if (change === "disqualified") await db.getRepository(Team).update(team.id, { status: TeamStatus.DISQUALIFIED });
     if (change === "archived") await db.getRepository(Cohort).update(cohort.id, { status: CohortStatus.ARCHIVED });

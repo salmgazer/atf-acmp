@@ -60,11 +60,24 @@ export interface EvaluationMetrics {
   estimatedCost?: number;
 }
 
+export interface WarmupEvaluationContext {
+  submissionId: string;
+  submissionVersion: number;
+  briefId: string;
+  briefAssignmentId: string;
+  configHash: string;
+  deploymentUrl: string;
+  repositoryUrl: string;
+}
+
 @Entity("evaluations")
 @Index(["teamId", "stageId"])
 @Index(["cohortId", "stageId"])
 @Unique(["teamId", "stageId"])
 export class Evaluation extends BaseEntity {
+  @Column({ name: "warmup_context", type: "jsonb", nullable: true })
+  warmupContext?: WarmupEvaluationContext;
+
   @Column({ name: "proposal_context", type: "jsonb", nullable: true })
   proposalContext?: ProposalEvaluationContext;
 
