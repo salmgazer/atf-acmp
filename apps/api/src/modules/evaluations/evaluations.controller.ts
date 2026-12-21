@@ -1,3 +1,4 @@
+import { participantEvaluationView } from "@/common/services/evaluation-publication";
 import {
   Controller,
   Get,
@@ -321,6 +322,6 @@ export class ParticipantEvaluationsController {
       return null;
     }
 
-    return evaluation;
+    return participantEvaluationView(evaluation);
   }
 }

@@ -1,3 +1,4 @@
+import { publicReviewText } from "@/common/services/public-review-text";
 import { isParticipantView } from "@/auth/participant-view-context";
 import {
   Injectable,
@@ -117,7 +118,7 @@ export class NotificationsService {
     return saved;
   }
 
-  async createBulk(dto: BulkNotificationDto): Promise<number> {
+  async createBulk(dto: BulkNotificationDto, options: { sendPush?: boolean } = {}): Promise<number> {
     let created = 0;
 
     for (const recipientId of dto.recipientIds) {
@@ -131,7 +132,7 @@ export class NotificationsService {
           data: dto.data,
           actionUrl: dto.actionUrl,
           priority: dto.priority,
-        });
+        }, options);
         created++;
       } catch (error) {
         this.logger.warn(
@@ -389,13 +390,14 @@ export class NotificationsService {
   // ============ Helpers ============
 
   private mapToResponse(notification: Notification): NotificationResponseDto {
+    const assessment = [NotificationType.SUBMISSION_APPROVED, NotificationType.SUBMISSION_REJECTED, NotificationType.EVALUATION_COMPLETE].includes(notification.type);
     return {
       id: notification.id,
       type: notification.type,
       title: notification.title,
-      body: notification.body,
-      summary: notification.summary,
-      data: notification.data,
+      body: assessment ? publicReviewText(notification.body)! : notification.body,
+      summary: assessment ? publicReviewText(notification.summary) as string : notification.summary,
+      data: assessment && notification.data ? { ...notification.data, ...(notification.data.rejectionReason && { rejectionReason: publicReviewText(notification.data.rejectionReason) }) } : notification.data,
       actionUrl: notification.actionUrl,
       iconName: notification.iconName,
       isRead: notification.isRead,

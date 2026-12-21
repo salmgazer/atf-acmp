@@ -475,11 +475,17 @@ export function useUnpublishEvaluations() {
 
 // ============ Participant Hook ============
 
+export interface ParticipantEvaluation {
+  id: string; stageId: string; teamId: string; isPublished: boolean; publishedAt?: string;
+  overallScore?: number; feedback?: string;
+  criteria: { criterionId: string; criterionName: string; score: number; maxScore: number; feedback?: string }[];
+}
+
 export function useMyEvaluation(stageId: string | null) {
   return useQuery({
     queryKey: evaluationKeys.my(stageId || ""),
     queryFn: async () => {
-      return api.get<Evaluation | null>(`/evaluations/my/${stageId}`);
+      return api.get<ParticipantEvaluation | null>(`/evaluations/my/${stageId}`);
     },
     enabled: !!stageId,
   });

@@ -1,3 +1,4 @@
+import { submissionDecisionReleased } from "./evaluation-publication";
 import { evaluateTeamRules, isLearningCertificationIssue, TEAM_WORKFLOW_STEPS } from "@acmp/shared";
 import { isParticipantView } from "@/auth/participant-view-context";
 import { EntityManager } from "typeorm";
@@ -5,7 +6,7 @@ import { BadRequestException } from "@nestjs/common";
 import { Cohort } from "@/database/entities/cohort.entity";
 import { Participant, ParticipantStatus } from "@/database/entities/participant.entity";
 import { Team, TeamMemberStatus } from "@/database/entities/team.entity";
-import { Stage, Submission, SubmissionStatus, TeamStageTiming } from "@/database/entities/stage.entity";
+import { Stage, Submission, TeamStageTiming } from "@/database/entities/stage.entity";
 import { proposalApprovedAt, proposalSubmittedAt, warmupIsPassed } from "./team-workflow";
 import { rollingSchedule, ScheduleRecord } from "./rolling-stage-schedule";
 
@@ -45,8 +46,8 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const proposal = submission("proposal"), warmup = submission("warmup"), final = submission("build");
     const problemChosen = !!current.registeredAt && !!current.briefId && current.brief?.status === "approved";
     const submittedAt = proposalSubmittedAt(proposal, current);
-    const approvedAt = proposalApprovedAt(proposal, current);
-    const warmupPassedAt = warmupIsPassed(warmup, byKey("warmup"), current) ? warmup!.evaluatedAt! : null;
+    const approvedAt = byKey("proposal") && await submissionDecisionReleased(db, byKey("proposal")!, current, proposal) ? proposalApprovedAt(proposal, current) : null;
+    const warmupPassedAt = byKey("warmup") && await submissionDecisionReleased(db, byKey("warmup")!, current, warmup) && warmupIsPassed(warmup, byKey("warmup"), current) ? warmup!.evaluatedAt! : null;
     const later = (...dates: Array<Date | null | undefined>) => new Date(Math.max(...dates.filter((date): date is Date => !!date).map(date => new Date(date).getTime())));
     const learningReadyAt = learningComplete ? later(
       ...members.map(member => member.learningCompletedAt),

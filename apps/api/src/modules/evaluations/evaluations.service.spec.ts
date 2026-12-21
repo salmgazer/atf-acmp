@@ -478,7 +478,9 @@ describe("EvaluationsService", () => {
 
   describe("getEvaluationForTeam", () => {
     it("should return evaluation for team and stage", async () => {
-      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, isPublished: true });
+      evaluationRepo.findOne.mockResolvedValue({ ...mockEvaluation, isPublished: true, publishedResult: { ...mockEvaluation, submissionResult: { id: "s1", version: 1 } } });
+      submissionRepo.findOneBy.mockResolvedValue({ id: "s1", version: 1 });
+      teamRepo.findOneBy.mockResolvedValue(mockTeam);
 
       const result = await service.getEvaluationForTeam("team-1", "stage-1");
 
@@ -731,6 +733,7 @@ describe("EvaluationsService", () => {
       qb.getMany.mockResolvedValue([aiOnly, reviewed]);
       evaluationRepo.createQueryBuilder.mockReturnValue(qb);
       evaluationRepo.save.mockImplementation(async e => e);
+      (submissionRepo as any).findOneByOrFail = jest.fn().mockResolvedValue(mockSubmission);
       teamMemberRepo.find.mockResolvedValue([]);
       expect(await service.publishEvaluations(["e1", "e2"])).toBe(2);
       expect(evaluationRepo.save).toHaveBeenCalledWith([
@@ -742,15 +745,13 @@ describe("EvaluationsService", () => {
 
   describe("unpublishEvaluations", () => {
     it("should unpublish multiple evaluations", async () => {
-      evaluationRepo.update.mockResolvedValue({ affected: 2, raw: {}, generatedMaps: [] });
+      evaluationRepo.find.mockResolvedValue([{ id: "e1" }, { id: "e2" }]);
+      submissionRepo.findOneBy.mockResolvedValue(null);
 
       const result = await service.unpublishEvaluations(["e1", "e2"]);
 
       expect(result).toBe(2);
-      expect(evaluationRepo.update).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ isPublished: false })
-      );
+      expect(evaluationRepo.save).toHaveBeenCalledWith(expect.objectContaining({ isPublished: false, publishedResult: null }));
     });
   });
 

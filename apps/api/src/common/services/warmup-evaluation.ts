@@ -1,3 +1,4 @@
+import { snapshotEvaluation } from "./evaluation-publication";
 import { BadRequestException } from "@nestjs/common";
 import { Stage, Submission, SubmissionStatus } from "../../database/entities/stage.entity";
 import { Team } from "../../database/entities/team.entity";
@@ -93,6 +94,8 @@ export async function applyPublishedWarmupDecision(manager: EntityManager, evalu
     metadata: { source: "warmup_publication", evaluationId: evaluation.id, teamId: team.id,
       submissionVersion: submission.version, scoreSource: decision.source, minimumCriterionScore: WARMUP_MINIMUM_CRITERION_SCORE },
   }));
+  evaluation.publishedResult = snapshotEvaluation(evaluation, submission);
+  await manager.update("Evaluation", evaluation.id, { publishedResult: evaluation.publishedResult });
   await reconcileTeamBuildActivation(manager, team.id, "warmup_publication");
   return submission;
 }

@@ -104,12 +104,12 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
         ) : <p role="status">ATF will share the exercise link here. Submissions open once it is configured.</p>}
         {stage.data.instructions && <p className="whitespace-pre-wrap text-sm">{stage.data.instructions}</p>}
         <p className="text-sm text-muted-foreground">Submit a public HTTPS app and a repository that ATF can access. Include a README with what you built, the stack, hosting, local setup and any known issues.</p>
-        <p className="text-sm text-muted-foreground">AI or ATF reviewers assess the seven warmup criteria. Your team passes when every published criterion scores at least 2/3. A separate live review is optional.</p>
+        <p className="text-sm text-muted-foreground">Your submission is assessed against the seven warmup criteria. Your team passes when every published criterion scores at least 2/3. A separate live review is optional.</p>
       </section>
       {status && (
         <p role="status">
           {status === "pending_approval" ? "Awaiting result publication" :
-            ["submitted", "late"].includes(status) ? "Submitted — awaiting AI evaluation. You can leave this page and return later." :
+            ["submitted", "late"].includes(status) ? "Submitted — awaiting evaluation. You can leave this page and return later." :
             status === "rejected" ? "Changes requested" : status === "evaluated" ? "Evaluation complete" : "Draft"}
         </p>
       )}
@@ -124,9 +124,9 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
         <p role="alert" className="rounded-lg bg-muted p-4">{current.rejectionReason}</p>
       )}
       {submitted && ["failed", "cancelled"].includes(workflow.data?.warmup?.jobStatus || "") && (
-        <p role="alert" className="rounded-lg border border-amber-500 p-4 text-sm">AI evaluation could not finish. Your submission is saved. Contact staff to retry the evaluation.</p>
+        <p role="alert" className="rounded-lg border border-amber-500 p-4 text-sm">Your evaluation is awaiting review. Your submission is saved. Contact staff to retry the evaluation.</p>
       )}
-      {evaluating && <p role="status" className="text-sm">AI evaluation is in progress. Editing is locked until it finishes. Your unsaved changes are preserved.</p>}
+      {evaluating && <p role="status" className="text-sm">Evaluation is in progress. Editing is locked until it finishes. Your unsaved changes are preserved.</p>}
       {submitted && canRevise && !editing && (
         <Button type="button" variant="outline" onClick={() => { setError(""); setEditing(true); }}>Edit warmup submission</Button>
       )}
