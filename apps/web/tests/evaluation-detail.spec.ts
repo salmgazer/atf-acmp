@@ -111,7 +111,7 @@ test("proposal table action opens evaluation details rather than the submission 
   expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
 });
 
-for (const [status, label] of [["approved", "Approved"], ["rejected", "Changes requested"], ["pending_approval", "Awaiting decision"]]) {
+for (const [status, label] of [["approved", "Approved"], ["rejected", "Changes requested"], ["pending_approval", "Awaiting publication"]]) {
   test(`proposal table and detail show ${label} with independent publication controls`, async ({ page, context }) => {
     const state = await setup(page, context, true);
     state.state.evaluation.submission.status = status;
@@ -120,7 +120,7 @@ for (const [status, label] of [["approved", "Approved"], ["rejected", "Changes r
     await expect(row.getByText(label, { exact: true })).toBeVisible();
     await expect(row.getByRole("checkbox")).toBeEnabled();
     await expect(row.getByText("Pending", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("note")).toContainText("Publishing shares scores; approval decisions remain separate.");
+    await expect(page.getByRole("note")).toContainText("Publishing releases the decision, scores and feedback to the team.");
     await page.getByLabel("Stage", { exact: true }).click();
     await page.getByRole("option", { name: "Stage 3: Submit a proposal", exact: true }).click();
     await expect(page.getByLabel("Publication", { exact: true })).toBeVisible();
@@ -129,7 +129,7 @@ for (const [status, label] of [["approved", "Approved"], ["rejected", "Changes r
     await page.getByRole("menuitem", { name: "View Details", exact: true }).click();
     await expect(page.getByText(label, { exact: true })).toBeVisible();
     await expect(page.getByText("Publication Status", { exact: true })).toBeVisible();
-    await expect(page.getByText("Publishing shares scores with the team and does not change the approval decision.", { exact: false })).toBeVisible();
+    await expect(page.getByText("Publishing releases the proposal decision, scores and feedback to the team.", { exact: false })).toBeVisible();
     expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
   });
 }

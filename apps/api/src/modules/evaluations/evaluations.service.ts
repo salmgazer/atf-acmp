@@ -1,3 +1,6 @@
+import { releasedEvaluation, releasedForSubmission, snapshotEvaluation } from "@/common/services/evaluation-publication";
+import { applyPublishedProposalDecision } from "@/common/services/proposal-publication";
+import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
 import { redactEvaluationLog } from "./evaluation-job-log";
 import { CURRENT_EVALUATION_JOB } from "./current-job";
 import { EvaluationQueueControl, evaluationScopeIsActive } from "@/database/entities/evaluation-queue-control.entity";
@@ -78,6 +81,7 @@ export class EvaluationsService {
     private evaluationQueue: Queue<EvaluationJobData>,
     private oneSignalService: OneSignalService,
     @Optional() private readonly telemetry?: EvaluationTelemetryService,
+    @Optional() private readonly notificationTriggers?: NotificationTriggersService,
   ) {}
 
   // ============ Trigger Methods ============
@@ -152,7 +156,7 @@ export class EvaluationsService {
     if (!context || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status)) return;
     if (!await manager.existsBy(Brief, { id: context.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED })) return;
     const existing = await manager.findOneBy(Evaluation, { teamId: team.id, stageId: stage.id });
-    if (existing?.aiEvaluatedAt && sameProposalEvaluation(context, existing.proposalContext) && !stage.requirements?.proposalAiAutoApproval) return;
+    if (existing?.aiEvaluatedAt && sameProposalEvaluation(context, existing.proposalContext)) return;
     const pending = await manager.findOneBy(EvaluationJob, { teamId: team.id, stageId: stage.id,
       status: In([EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING]) });
     if (pending && sameProposalEvaluation(context, pending.proposalContext)) return;
@@ -175,7 +179,7 @@ export class EvaluationsService {
     ]);
     const current = sameProposalEvaluation(context, evaluation?.proposalContext) ? evaluation : null;
     return { evaluation: current, job: job ? { status: job.status, progress: job.progress } : null,
-      canQueue: (!current || !!submission.stage.requirements?.proposalAiAutoApproval) && !submission.approvedAt && PROPOSAL_REVIEW_STATUSES.includes(submission.status) &&
+      canQueue: !current && !submission.approvedAt && PROPOSAL_REVIEW_STATUSES.includes(submission.status) &&
         (!job || ![EvaluationJobStatus.PENDING, EvaluationJobStatus.PROCESSING].includes(job.status)) };
   }
 
@@ -245,7 +249,7 @@ export class EvaluationsService {
         const context = proposalEvaluationContext(submission.stage!, submission.team!, submission);
         if (!context) continue;
         const job = await latestProposalEvaluationJob(this.evaluationJobRepo.manager, submission.teamId, submission.stageId, context);
-        if (!job || (job.status === EvaluationJobStatus.COMPLETED && submission.stage?.requirements?.proposalAiAutoApproval && submission.feedback?.proposalDecisionSource !== "ai")) await this.queueExistingProposal(submission.teamId, submission.stageId);
+        if (!job || job.status === EvaluationJobStatus.COMPLETED) await this.queueExistingProposal(submission.teamId, submission.stageId);
       }
       this.proposalCursor = records.length === 100 ? records.at(-1)!.id : null;
     } catch (error) { this.logger.error("Proposal review backfill failed: " + (error as Error).message); }
@@ -483,10 +487,13 @@ export class EvaluationsService {
       where: { teamId, stageId },
       relations: ["stage"],
     });
-    if (!evaluation || !evaluation.isPublished) return null;
-    if (["proposal", "warmup"].includes(evaluation.stage?.workflowKey || "") && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id: evaluation.id }).getExists()) return null;
-    if (evaluation.stage?.workflowKey === "warmup" && (!evaluation.warmupContext || !warmupConfigIsCurrent(evaluation.warmupContext.configHash, evaluation.stage))) return null;
-    return Object.assign(evaluation, evaluationScoreView(evaluation));
+    if (!evaluation) return null;
+    const released = releasedEvaluation(evaluation);
+    if (!released) return null;
+    const submission = await this.submissionRepo.findOneBy({ teamId, stageId });
+    const team = await this.teamRepo.findOneBy({ id: teamId });
+    if (!submission || !releasedForSubmission(evaluation, submission, team, evaluation.stage)) return null;
+    return Object.assign(released, evaluationScoreView(released));
   }
 
   async getJobs(query: JobQueryDto): Promise<{
@@ -821,7 +828,12 @@ export class EvaluationsService {
       evaluation.finalScore = score;
       evaluation.isPublished = true;
       evaluation.publishedAt = now;
-      if (evaluation.stage?.workflowKey === "warmup") await applyPublishedWarmupDecision(this.evaluationRepo.manager, evaluation, publisherId);
+      const releasedSubmission = evaluation.stage?.workflowKey === "warmup"
+        ? await applyPublishedWarmupDecision(this.evaluationRepo.manager, evaluation, publisherId)
+        : evaluation.stage?.workflowKey === "proposal"
+          ? await applyPublishedProposalDecision(this.evaluationRepo.manager, evaluation, publisherId)
+          : await this.submissionRepo.findOneByOrFail({ teamId: evaluation.teamId, stageId: evaluation.stageId });
+      evaluation.publishedResult = snapshotEvaluation(evaluation, releasedSubmission);
       selected.push(evaluation);
     }
     if (!selected.length) return 0;
@@ -854,6 +866,21 @@ export class EvaluationsService {
       const teamMembers = await teamMemberRepo.find({
         where: { teamId: In(teamIds), status: TeamMemberStatus.CONFIRMED },
       });
+
+      // Keep decision notices in-app; push delivery remains batched below.
+      // Bound concurrency so a whole-stage publication does not serialize thousands of writes.
+      if (this.notificationTriggers) for (let offset = 0; offset < evaluations.length; offset += 8) {
+        await Promise.all(evaluations.slice(offset, offset + 8).map(async evaluation => {
+          if (!["proposal", "warmup"].includes(evaluation.stage?.workflowKey || "")) return;
+          const result = evaluation.publishedResult?.submissionResult;
+          if (!result) return;
+          const notice = { teamMemberIds: teamMembers.filter(m => m.teamId === evaluation.teamId).map(m => m.participantId),
+            teamId: evaluation.teamId, stageName: evaluation.stage?.name || "Stage" };
+          if (!notice.teamMemberIds.length) return;
+          if ([SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED].includes(result.status)) await this.notificationTriggers!.onSubmissionApproved(notice, { sendPush: false });
+          else if (result.status === SubmissionStatus.REJECTED) await this.notificationTriggers!.onSubmissionRejected({ ...notice, rejectionReason: result.rejectionReason || "Review the published assessment." }, { sendPush: false });
+        }));
+      }
 
       // Group members by team
       const membersByTeam = new Map<string, string[]>();
@@ -894,12 +921,24 @@ export class EvaluationsService {
     }
   }
 
+  @Transactional("withdraw-evaluations")
   async unpublishEvaluations(evaluationIds: string[]): Promise<number> {
-    const result = await this.evaluationRepo.update(
-      { id: In(evaluationIds) },
-      { isPublished: false, publishedAt: undefined } as any,
-    );
-    return result.affected || 0;
+    await this.lockEvaluationTeams(evaluationIds);
+    const evaluations = await this.evaluationRepo.find({ where: { id: In(evaluationIds) }, relations: ["stage"] });
+    for (const evaluation of evaluations) {
+      const submission = await this.submissionRepo.findOneBy({ teamId: evaluation.teamId, stageId: evaluation.stageId });
+      if (submission && evaluation.publishedResult && releasedForSubmission(evaluation, submission, await this.teamRepo.findOneBy({ id: evaluation.teamId }), evaluation.stage)) {
+        await this.evaluationRepo.manager.query(`INSERT INTO audit_logs(action,entity_type,entity_id,description,before,metadata)
+          VALUES ('update','Evaluation',$1,'Withdrew published assessment',$2::jsonb,$3::jsonb)`,
+          [evaluation.id, JSON.stringify(evaluation.publishedResult), JSON.stringify({ source: "publication_withdrawal" })]);
+        Object.assign(submission, { status: SubmissionStatus.PENDING_APPROVAL, score: null, feedback: null, evaluationNotes: null,
+          evaluatedAt: null, approvedAt: null, approvalNotes: null, rejectedAt: null, rejectionReason: null });
+        await this.submissionRepo.save(submission);
+      }
+      Object.assign(evaluation, { isPublished: false, publishedAt: null, publishedResult: null });
+      await this.evaluationRepo.save(evaluation);
+    }
+    return evaluations.length;
   }
 
   async updateAIWeight(evaluationId: string, aiWeight: number): Promise<Evaluation> {

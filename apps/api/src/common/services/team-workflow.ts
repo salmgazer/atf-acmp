@@ -1,3 +1,4 @@
+import { submissionDecisionReleased } from "./evaluation-publication";
 import { createHash } from "crypto";
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { EntityManager } from "typeorm";
@@ -42,6 +43,7 @@ export async function assertProposalPassed(manager: EntityManager, team: Team) {
   const stage = await manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
   if (!stage) return; // Historical cohorts without the fixed workflow retain their existing access.
   const proposal = await manager.findOne(Submission, { where: { teamId: team.id, stageId: stage.id } });
+  if (proposalApprovedAt(proposal, team) && !await submissionDecisionReleased(manager, stage, team, proposal)) throw new ForbiddenException("Your proposal is awaiting result publication before building can start");
   const warmupStage = await manager.findOne(Stage, { where: { cohortId: team.cohortId, workflowKey: "warmup", isActive: true } });
   if (!warmupStage) {
     if (!proposalApprovedAt(proposal, team)) throw new ForbiddenException("ATF must approve the proposal for your current brief before building starts");
@@ -50,7 +52,7 @@ export async function assertProposalPassed(manager: EntityManager, team: Team) {
   if (!proposalSubmittedAt(proposal, team)) throw new ForbiddenException("Submit the proposal for your current brief before building starts");
   if (!proposalApprovedAt(proposal, team)) throw new ForbiddenException("Your proposal is awaiting approval before building can start");
   const warmup = await manager.findOne(Submission, { where: { teamId: team.id, stageId: warmupStage.id } });
-  if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup with a published passing assessment to unlock the Build phase");
+  if (!warmupIsPassed(warmup, warmupStage, team) || !await submissionDecisionReleased(manager, warmupStage, team, warmup)) throw new ForbiddenException("Complete Team warmup with a published passing assessment to unlock the Build phase");
 }
 
 export const warmupConfigIsCurrent = (hash: string, stage: Stage) => hash === warmupConfigHash(stage) || !!stage.requirements?.warmupAcceptedConfigHashes?.includes(hash);

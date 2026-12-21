@@ -1,3 +1,4 @@
+import { publicStageView } from "@/common/services/public-review-text";
 import {
   Controller,
   Get,
@@ -46,6 +47,11 @@ import { Audit } from "@/common/decorators/audit.decorator";
 import { AuditInterceptor } from "@/common/interceptors/audit.interceptor";
 import { AuditAction } from "@/database/entities/audit-log.entity";
 
+function publicStage(stage: any, user: any) {
+  if ([Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER].includes(user?.role)) return stage;
+  return publicStageView(stage);
+}
+
 @ApiTags("stages")
 @Controller("stages")
 @UseGuards(JwtAuthGuard)
@@ -59,7 +65,7 @@ export class StagesController {
   async getStages(@Query() query: StageQueryDto, @Request() req?: any) {
     const stages = await this.submissionsService.personalizeStages(await this.submissionsService.getStages(query), req?.user);
     return stages.map((stage) => ({
-      ...stage,
+      ...publicStage(stage, req?.user),
       deadline: stage.teamTiming ? stage.teamTiming.dueAt : stage.deadline,
       isOpen: stage.isOpen(),
       isPastDeadline: stage.isPastDeadline(),
@@ -74,7 +80,7 @@ export class StagesController {
   async getStage(@Param("id", ParseUUIDPipe) id: string, @Request() req?: any) {
     const [stage] = await this.submissionsService.personalizeStages([await this.submissionsService.getStage(id)], req?.user);
     return {
-      ...stage,
+      ...publicStage(stage, req?.user),
       deadline: stage.teamTiming ? stage.teamTiming.dueAt : stage.deadline,
       isOpen: stage.isOpen(),
       isPastDeadline: stage.isPastDeadline(),
@@ -123,7 +129,7 @@ export class SubmissionsController {
   @ApiResponse({ status: 201, description: "Draft saved" })
   async saveDraft(@Request() req: any, @Body() dto: SaveSubmissionDraftDto) {
     const participantId = req.user.participantId;
-    return this.submissionsService.saveDraft(participantId, dto);
+    return this.submissionsService.participantView(await this.submissionsService.saveDraft(participantId, dto));
   }
 
   @Post("submit")
@@ -132,15 +138,16 @@ export class SubmissionsController {
   @ApiResponse({ status: 400, description: "Stage closed or deadline passed" })
   async submit(@Request() req: any, @Body() dto: SubmitSubmissionDto) {
     const participantId = req.user.participantId;
-    return this.submissionsService.submit(participantId, dto);
+    return this.submissionsService.participantView(await this.submissionsService.submit(participantId, dto));
   }
 
   @Get(":id")
   @ApiOperation({ summary: "Get a submission by ID" })
   @ApiParam({ name: "id", description: "Submission ID" })
   @ApiResponse({ status: 200, description: "Submission details" })
-  async getSubmission(@Param("id", ParseUUIDPipe) id: string) {
-    return this.submissionsService.getSubmission(id);
+  async getSubmission(@Param("id", ParseUUIDPipe) id: string, @Request() req: any) {
+    const submission = await this.submissionsService.getSubmission(id);
+    return [Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR, Role.VIEWER].includes(req.user.role) ? submission : this.submissionsService.participantView(submission);
   }
 
   @Get(":id/history")

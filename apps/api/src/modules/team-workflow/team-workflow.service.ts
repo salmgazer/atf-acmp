@@ -1,4 +1,5 @@
-import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
+import { participantSubmissionView, submissionDecisionReleased } from "@/common/services/evaluation-publication";
+import { applyTeamStageTiming } from "@/common/services/team-stage-timing";
 import { mentorAccessForTeam } from "@/common/services/mentor-access";
 import { EvaluationJob } from "@/database/entities/evaluation.entity";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
@@ -76,10 +77,14 @@ export class TeamWorkflowService {
           timing: rolling ? { mode: "rolling" as const, startedAt: null, dueAt: null, completedAt: null, allowedDays: stage?.allowedDays || null, previousStageId: stage?.previousStageId || null, previousStageName: stages.find(item => item.id === stage?.previousStageId)?.name || null, unlocked: step.key === "team" && !!participant?.cohort?.formationOpen } : undefined };
       }), canEdit: false, canSubmitOwnBrief: false };
     }
-    return { ...await this.progress(member.teamId), canEdit: [TeamRole.LEAD, TeamRole.CO_LEAD].includes(member.role), canSubmitOwnBrief: member.role === TeamRole.LEAD };
+    const progress = await this.progress(member.teamId, true);
+    const { automaticProposalReview: _automatic, proposal, ...publicProgress } = progress;
+    const { aiReviewStatus, decisionSource: _source, ...publicProposal } = proposal || {};
+    return { ...publicProgress, proposal: proposal ? { ...publicProposal, reviewStatus: aiReviewStatus } : null,
+      canEdit: [TeamRole.LEAD, TeamRole.CO_LEAD].includes(member.role), canSubmitOwnBrief: member.role === TeamRole.LEAD };
   }
 
-  async progress(teamId: string) {
+  async progress(teamId: string, participant = false) {
     const { team, members, report, stageTimings: timing } = await teamRuleContext(this.manager, teamId);
     const buildActivation = await teamBuildActivation(this.manager, { team, report });
     const stages = await this.manager.find(Stage, { where: { cohortId: team.cohortId }, order: { number: "ASC" } });
@@ -90,7 +95,8 @@ export class TeamWorkflowService {
         if (due && due > stage.deadline) stage.deadline = due;
       }
     }
-    const submissions = await this.manager.find(Submission, { where: { teamId } });
+    const storedSubmissions = await this.manager.find(Submission, { where: { teamId } });
+    const submissions = participant ? await Promise.all(storedSubmissions.map(s => participantSubmissionView(this.manager, s))) as Submission[] : storedSubmissions;
     const proposalStage = stages.find(stage => stage.workflowKey === "proposal");
     const proposal = submissions.find(submission => submission.stageId === proposalStage?.id);
     const proposalContext = proposal && !proposal.approvedAt && proposalStage && team.brief?.status === BriefStatus.APPROVED
@@ -104,14 +110,14 @@ export class TeamWorkflowService {
       && [TeamStatus.FORMING, TeamStatus.ACTIVE].includes(team.status) && members.some(member => !!member.preference?.briefRankings?.length);
     const automaticProposalReview = !!proposalStage?.requirements?.proposalAiAutoApproval;
     const submitted = !!proposalSubmittedAt(proposal, team);
-    const approved = !!proposalApprovedAt(proposal, team);
+    const approved = !!proposalApprovedAt(proposal, team) && !!proposalStage && await submissionDecisionReleased(this.manager, proposalStage, team, proposal);
     const proposalAwaitingApproval = submitted && !approved && proposal?.status !== SubmissionStatus.REJECTED;
     const learningComplete = members.length > 0 && !report.challengeIssues.some(isLearningCertificationIssue);
     const warmupStage = stages.find(stage => stage.workflowKey === "warmup");
     const warmup = submissions.find(submission => submission.stageId === warmupStage?.id);
     const warmupJob = warmup && await this.manager.findOne(EvaluationJob, { where: { teamId, stageId: warmupStage!.id }, order: { createdAt: "DESC" } });
     const warmupReady = problemChosen && submitted;
-    const warmupPassed = warmupStage ? warmupReady && warmupIsPassed(warmup, warmupStage, team) : approved;
+    const warmupPassed = warmupStage ? warmupReady && warmupIsPassed(warmup, warmupStage, team) && await submissionDecisionReleased(this.manager, warmupStage, team, warmup) : approved;
     const proposalComplete = warmupReady && approved;
     const completed = [true, problemChosen, proposalComplete, warmupPassed, warmupPassed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });

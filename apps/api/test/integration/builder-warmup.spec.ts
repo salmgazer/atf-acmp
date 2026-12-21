@@ -27,6 +27,7 @@ import { ApplyPublishedWarmupDecisions1797854400001 } from "@/database/migration
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
+import { snapshotEvaluation } from "@/common/services/evaluation-publication";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed, assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
@@ -69,6 +70,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await db.getRepository(Cohort).update(cohort.id, { teamJoiningStageId: stages[0].id, learningCertificationStageId: stages[2].id });
     const brief = await db.getRepository(Brief).save({ title: "Synthetic challenge", description: "Test problem", problemStatement: "Synthetic problem statement", expectedOutcomes: "A working demonstration", dataDescription: "Synthetic data", cohortId: cohort.id, problemCountry: "Ghana", status: BriefStatus.APPROVED });
     team = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, inviteCode: randomUUID(), briefId: brief.id, competitionCountry: "Ghana", registeredAt: new Date() });
+    team = await db.getRepository(Team).findOneByOrFail({ id: team.id });
     for (const i of [0, 1, 2]) {
       const p = await db.getRepository(Participant).save({ participantId: randomUUID(), email: `${randomUUID()}@example.test`, firstName: "Synthetic", lastName: "Learner", cohortId: cohort.id, country: "Ghana", fieldOfStudy: i === 1 ? "Medicine" : "Computer Science", status: ParticipantStatus.ASSIGNED, mustChangePassword: false, onboardingComplete: true, learningHalfwayReached: true, learningFinishedAllLessons: true, learningCertificateIssued: true, learningCertificateId: randomUUID(), learningCertificateDate: "2026-11-01", preferredLanguage: "TypeScript", languageProficiency: "Beginner", developmentExperience: i === 0, testingExperience: i === 0, deploymentExperience: i === 0, builderConfirm: false });
       if (!i) lead = p;
@@ -169,8 +171,8 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id });
     const result = ai.evaluateSubmission.getMockImplementation()!;
     ai.evaluateSubmission.mockImplementationOnce(async (...args: unknown[]) => {
-      await expect(submissions.saveDraft(lead.id, revisedPayload())).rejects.toThrow("AI evaluation is in progress");
-      await expect(submissions.submit(lead.id, revisedPayload())).rejects.toThrow("AI evaluation is in progress");
+      await expect(submissions.saveDraft(lead.id, revisedPayload())).rejects.toThrow("Evaluation is in progress");
+      await expect(submissions.submit(lead.id, revisedPayload())).rejects.toThrow("Evaluation is in progress");
       const visible = await submissions.getTeamSubmissionForStage(lead.id, warmup.id);
       expect(visible?.evaluationStatus).toBe("processing");
       return result(...args);
@@ -383,6 +385,9 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 
     const approvedAt = new Date();
     await db.getRepository(Submission).update(proposal.id, { status: SubmissionStatus.APPROVED, approvedAt });
+    const approvedSubmission = await db.getRepository(Submission).findOneByOrFail({ id: proposal.id });
+    const released = await db.getRepository(Evaluation).save({ teamId: team.id, cohortId: cohort.id, stageId: proposalStage.id, isPublished: true, publishedAt: approvedAt });
+    await db.getRepository(Evaluation).update(released.id, { publishedResult: snapshotEvaluation(released, approvedSubmission) });
     expect(await reconcileTeamBuildActivation(db.manager, team.id)).toBe(false);
     await expect(assertChallengeStarted(db.manager, team.id)).rejects.toThrow("learning certificate");
     expect((await workflow.progress(team.id)).steps[5]).toMatchObject({
@@ -417,7 +422,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("records a failed check with feedback and supports a revised submission without retaining its old result", async () => {
     (inspectWarmupDeployment as jest.Mock).mockRejectedValue(new WarmupEvidenceError("The deployment must serve a publicly accessible HTML web app (HTTP 200)"));
     await submissions.submit(lead.id, payload());
-    const rejected = await evaluate(); expect(rejected).toMatchObject({ status: "rejected", feedback: { warmup: { passed: false } } });
+    const rejected = await evaluate(false); expect(rejected).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false } } });
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Team warmup");
     (inspectWarmupDeployment as jest.Mock).mockResolvedValue({ url: "https://warmup.example.test/", html: "<html>Todo</html>" });
     const revised = await submissions.submit(lead.id, payload()); expect(revised.version).toBe(rejected.version + 1); expect(revised.feedback).toBeNull();

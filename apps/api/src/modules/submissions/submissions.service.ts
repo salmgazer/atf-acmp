@@ -1,3 +1,4 @@
+import { participantSubmissionView } from "@/common/services/evaluation-publication";
 import { grantStageCorrection, stageBriefContext } from "@/common/services/stage-corrections";
 import { warmupConfigHash } from "@/common/services/team-workflow";
 import { applyTeamStageTiming, resolveTeamStageTiming } from "@/common/services/team-stage-timing";
@@ -488,7 +489,7 @@ export class SubmissionsService {
 
   private async assertEvaluationIdle(teamId: string, stageId: string): Promise<void> {
     if (await this.submissionRepository.manager.existsBy(EvaluationJob, { teamId, stageId, status: EvaluationJobStatus.PROCESSING })) {
-      throw new ConflictException("AI evaluation is in progress. Wait for it to finish before editing or resubmitting.");
+      throw new ConflictException("Evaluation is in progress. Wait for it to finish before editing or resubmitting.");
     }
   }
 
@@ -646,17 +647,20 @@ export class SubmissionsService {
     return (await this.withEvaluationStatus(submission))!;
   }
 
+  async participantView(submission: Submission | null) {
+    return participantSubmissionView(this.submissionRepository.manager, submission);
+  }
+
   async getTeamSubmissions(participantId: string): Promise<Submission[]> {
     const team = await this.getTeamForParticipant(participantId);
     if (!team) {
       return [];
     }
 
-    return this.submissionRepository.find({
-      where: { teamId: team.id },
-      relations: ["stage"],
-      order: { createdAt: "DESC" },
+    const submissions = await this.submissionRepository.find({
+      where: { teamId: team.id }, relations: ["stage"], order: { createdAt: "DESC" },
     });
+    return Promise.all(submissions.map(s => participantSubmissionView(this.submissionRepository.manager, s))) as Promise<Submission[]>;
   }
 
   async getTeamSubmissionForStage(
@@ -668,9 +672,9 @@ export class SubmissionsService {
       return null;
     }
 
-    return this.withEvaluationStatus(await this.submissionRepository.findOne({
+    return this.participantView(await this.withEvaluationStatus(await this.submissionRepository.findOne({
       where: { teamId: team.id, stageId }, relations: ["stage"],
-    }));
+    })));
   }
 
   async getSubmissions(query: SubmissionQueryDto): Promise<{
@@ -814,6 +818,7 @@ export class SubmissionsService {
 
     // Allow approval for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
+    if (stage?.requiresAiEvaluation) throw new BadRequestException("Publish the evaluation to release its decision and feedback");
     if (stage?.workflowKey === "warmup") {
       const result = submission.feedback?.warmup;
       if (!stage.isActive || submission.status !== SubmissionStatus.PENDING_APPROVAL || !result?.awaitingLiveReview) {
@@ -886,6 +891,7 @@ export class SubmissionsService {
 
     // Allow rejection for pending_approval status, or late submissions on stages that require approval
     const stage = await this.stageRepository.findOne({ where: { id: submission.stageId } });
+    if (stage?.requiresAiEvaluation) throw new BadRequestException("Publish the evaluation to release its decision and feedback");
     if (stage?.workflowKey === "warmup") {
       const result = submission.feedback?.warmup;
       if (submission.status !== SubmissionStatus.PENDING_APPROVAL || !result?.awaitingLiveReview || dto.expectedVersion !== submission.version || !dto.rejectionReason.trim()) {

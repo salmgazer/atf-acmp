@@ -311,8 +311,8 @@ describe("EvaluationProcessor", () => {
       expect(evaluationRepo.save).not.toHaveBeenCalled();
     });
 
-    it("should update existing evaluation if found", async () => {
-      const existingEvaluation = { ...mockEvaluation };
+    it("keeps a rerun private while preserving the previously released snapshot", async () => {
+      const existingEvaluation = { ...mockEvaluation, isPublished: true, publishedResult: { finalScore: 65 } };
       submissionRepo.findOne.mockResolvedValue(mockSubmission);
       teamRepo.findOne.mockResolvedValue({ ...mockTeam, githubRepoUrl: mockSubmission.githubUrl });
       stageRepo.findOne.mockResolvedValue(mockStage);
@@ -325,7 +325,7 @@ describe("EvaluationProcessor", () => {
       await processor.process(job);
 
       expect(evaluationRepo.create).not.toHaveBeenCalled();
-      expect(evaluationRepo.save).toHaveBeenCalled();
+      expect(evaluationRepo.save).toHaveBeenCalledWith(expect.objectContaining({ isPublished: false, publishedResult: { finalScore: 65 } }));
     });
 
     it("should track processing time", async () => {

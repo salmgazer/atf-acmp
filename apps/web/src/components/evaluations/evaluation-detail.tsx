@@ -56,7 +56,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
           <span className="text-sm font-medium">Proposal decision</span>
           <ProposalDecisionBadge evaluation={evaluation} />
           <Badge variant="outline">{adequateCriteria}/{PROPOSAL_REVIEW_CRITERIA.length} AI criteria meet the pass mark</Badge>
-          <p className="w-full text-sm text-muted-foreground">Publish this assessment with AI scores alone or staff overrides. Publishing shares scores with the team and does not change the approval decision. Use the proposal submission to review that decision.</p>
+          <p className="w-full text-sm text-muted-foreground">Publish this assessment with AI scores alone or staff overrides. Publishing releases the proposal decision, scores and feedback to the team. Human scores override AI for the criteria staff review.</p>
         </CardContent>
       </Card>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">

@@ -57,7 +57,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   const closed = !!deadline && new Date(deadline).getTime() < now && !(kind === "brief" ? step?.allowLateSubmissions : stage.data?.allowLateSubmissions);
   const notYetOpen = !!(kind === "brief" ? step?.startDate : stage.data?.startDate) && new Date((kind === "brief" ? step?.startDate : stage.data?.startDate)!).getTime() > now;
   const canEdit = kind === "brief" ? workflow.data.canSubmitOwnBrief : workflow.data.canEdit;
-  const evaluating = existing.data?.evaluationStatus === "processing" || (kind === "proposal" && workflow.data.proposal?.aiReviewStatus === "processing");
+  const evaluating = existing.data?.evaluationStatus === "processing" || (kind === "proposal" && workflow.data.proposal?.reviewStatus === "processing");
   const canRevise = !view && canEdit && !closed && !notYetOpen && (kind === "brief" || !!stage.data?.isActive) && !evaluating;
   const readOnly = !canRevise || (submitted && !editing);
   const fields = kind === "brief" ? TEAM_BRIEF_FIELDS : PROPOSAL_FIELDS;
@@ -101,7 +101,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
     </div>}
     {notYetOpen && <p className="text-sm text-muted-foreground">This submission window has not opened yet.</p>}
     {closed && <p className="text-sm text-amber-600">The submission window is closed. Contact staff if changes are needed.</p>}
-    {evaluating && <p role="status" className="text-sm">AI evaluation is in progress. Editing is locked until it finishes. Your unsaved changes are preserved.</p>}
+    {evaluating && <p role="status" className="text-sm">Evaluation is in progress. Editing is locked until it finishes. Your unsaved changes are preserved.</p>}
     {kind !== "brief" && submitted && canRevise && !editing && <Button variant="outline" onClick={() => setEditing(true)}>Edit {kind === "proposal" ? "proposal" : "MVP submission"}</Button>}
     {submitted && editing && <p className="text-sm text-muted-foreground">Resubmitting replaces this version and starts a new review. Its previous approval and scores will no longer apply.</p>}
     {!canEdit && <p className="text-sm text-muted-foreground">{kind === "brief" ? "Only the team lead can edit this form." : "Only the team lead or co-lead can edit this form."}</p>}

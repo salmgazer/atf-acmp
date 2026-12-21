@@ -149,7 +149,7 @@ integration('PostgreSQL remediation regressions', () => {
     await db.getRepository(TeamMember).save({ teamId: t.id, participantId: p.id });
     const a = await db.getRepository(Stage).save({ name: 'Zero weight', number: 1, cohortId: c.id, deadline: new Date('2030-01-01'), weightPercentage: 0 });
     const b = await db.getRepository(Stage).save({ name: 'Contributing', number: 2, cohortId: c.id, deadline: new Date('2030-01-01'), weightPercentage: 100 });
-    await db.getRepository(Evaluation).save([{ teamId: t.id, stageId: a.id, cohortId: c.id, finalScore: 40, isPublished: true }, { teamId: t.id, stageId: b.id, cohortId: c.id, finalScore: 80, isPublished: true }]);
+    await db.getRepository(Evaluation).save([{ teamId: t.id, stageId: a.id, cohortId: c.id, finalScore: 40, isPublished: true, publishedResult: { teamId: t.id, stageId: a.id, finalScore: 40 } }, { teamId: t.id, stageId: b.id, cohortId: c.id, finalScore: 80, isPublished: true, publishedResult: { teamId: t.id, stageId: b.id, finalScore: 80 } }]);
     const service = new LeaderboardService(db.getRepository(Team), db.getRepository(Participant), db.getRepository(Evaluation), db.getRepository(Stage), db.getRepository(Cohort), db.getRepository('Vertical') as any, db.getRepository('Brief') as any);
     const overall = await service.getLeaderboard({ cohortId: c.id, country: 'GH' });
     expect(overall.entries).toHaveLength(1); expect(overall.entries[0].finalScore).toBe(80);
