@@ -26,6 +26,8 @@ import { Brief, BriefStatus } from "@/database/entities/brief.entity";
 import { isLearningCertificationIssue, PROPOSAL_FIELDS, PROPOSAL_REVIEW_CRITERIA, type ProposalEvaluationContext } from "@acmp/shared";
 import { PROPOSAL_EVALUATION_RUBRIC, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
 import { WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
+import { warmupEvaluationContext } from "@/common/services/warmup-evaluation";
+import type { WarmupEvaluationContext } from "@/database/entities/evaluation.entity";
 import { GeminiService, SubmissionData, CodeAnalysisData, GeminiEvaluationResult } from "./gemini.service";
 import { GitHubService } from "@/modules/github/github.service";
 import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
@@ -364,7 +366,7 @@ export class EvaluationProcessor extends WorkerHost {
       summary = error.message;
     }
     await this.commitWarmup(jobId, team, stage, submission, configHash, awaitingLiveReview, summary, result);
-    if (awaitingLiveReview) await this.activity(jobId, "verification", "Source and deployment evidence review finished. Live account and task actions still require verification.");
+    if (awaitingLiveReview) await this.activity(jobId, "review", "Assessment saved for publication. Staff may optionally override individual criteria before publishing.");
   }
 
   @Transactional("warmup-result")
@@ -378,11 +380,11 @@ export class EvaluationProcessor extends WorkerHost {
     const stage = await this.stageRepo.findOneByOrFail({ id: snapshotStage.id });
     const proposalStage = await this.stageRepo.findOne({ where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
     const proposal = proposalStage && await this.submissionRepo.findOne({ where: { teamId: team.id, stageId: proposalStage.id } });
-    if (!current || current.version !== snapshot.version || current.status !== snapshot.status || team.briefId !== snapshotTeam.briefId || team.status === "disqualified" ||
+    if (!current || current.version !== snapshot.version || current.status !== snapshot.status || team.briefId !== snapshotTeam.briefId || team.briefAssignmentId !== snapshotTeam.briefAssignmentId || team.status === "disqualified" ||
       !stage.isActive || !stage.requiresAiEvaluation || !warmupConfigIsCurrent(configHash, stage) || !proposalSubmittedAt(proposal, team)) {
       await this.evaluationJobRepo.update(jobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission, brief or configuration changed during evaluation" }); return;
     }
-    current.feedback = { warmup: { passed: false, awaitingLiveReview, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
+    current.feedback = { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: awaitingLiveReview, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
     current.evaluationNotes = summary;
     current.status = awaitingLiveReview ? SubmissionStatus.PENDING_APPROVAL : SubmissionStatus.REJECTED;
     if (!awaitingLiveReview) {
@@ -390,7 +392,7 @@ export class EvaluationProcessor extends WorkerHost {
       await grantStageCorrection(manager, team, stage);
     }
     await this.submissionRepo.save(current);
-    if (result) await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result, undefined, WARMUP_RUBRIC.criteria);
+    await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result, undefined, WARMUP_RUBRIC.criteria, warmupEvaluationContext(stage, team, current));
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });
   }
 
@@ -497,6 +499,7 @@ export class EvaluationProcessor extends WorkerHost {
     aiResult?: any,
     metrics?: any,
     rubric?: Stage["evaluationCriteria"],
+    warmupContext?: WarmupEvaluationContext,
   ): Promise<void> {
     // Find or create evaluation record
     await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE team_id=$1 AND stage_id=$2 FOR UPDATE", [teamId, stageId]);
@@ -510,6 +513,17 @@ export class EvaluationProcessor extends WorkerHost {
         stageId,
         cohortId,
       });
+    }
+
+    if (warmupContext) {
+      const sameContext = Object.entries(warmupContext).every(([key, value]) => evaluation.warmupContext?.[key as keyof WarmupEvaluationContext] === value);
+      if (!sameContext || !aiResult) {
+        Object.assign(evaluation, { humanScores: null, humanOverallScore: null, humanFeedback: null, humanEvaluatedAt: null, humanEvaluatorId: null });
+      }
+      if (!aiResult) Object.assign(evaluation, { aiScores: null, aiOverallScore: null, aiFeedback: null, aiEvaluatedAt: null, finalScore: null });
+      evaluation.warmupContext = warmupContext;
+      evaluation.scoringRubric = rubric;
+      evaluation.isPublished = false;
     }
 
     if (aiResult) {

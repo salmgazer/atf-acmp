@@ -537,7 +537,7 @@ function EvaluationsTable({
     }
   };
 
-  const publishable = evaluations.filter(evaluation => !evaluation.isPublished && evaluation.aiEvaluatedAt && evaluation.aiOverallScore != null);
+    const publishable = evaluations.filter(evaluation => !evaluation.isPublished && ((evaluation.aiEvaluatedAt && evaluation.aiOverallScore != null) || evaluation.humanEvaluatedAt));
   const allSelected = publishable.length > 0 && publishable.every(evaluation => selectedIds.includes(evaluation.id));
   const toggleAll = () => {
     if (allSelected) {

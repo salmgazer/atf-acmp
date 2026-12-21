@@ -104,11 +104,11 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
         ) : <p role="status">ATF will share the exercise link here. Submissions open once it is configured.</p>}
         {stage.data.instructions && <p className="whitespace-pre-wrap text-sm">{stage.data.instructions}</p>}
         <p className="text-sm text-muted-foreground">Submit a public HTTPS app and a repository that ATF can access. Include a README with what you built, the stack, hosting, local setup and any known issues.</p>
-        <p className="text-sm text-muted-foreground">AI reviews available source code for quality and feedback. ATF verifies the live features and required deliverables before marking the exercise as passed.</p>
+        <p className="text-sm text-muted-foreground">AI or ATF reviewers assess the seven warmup criteria. Your team passes when every published criterion scores at least 2/3. A separate live review is optional.</p>
       </section>
       {status && (
         <p role="status">
-          {status === "pending_approval" ? "Awaiting live verification" :
+          {status === "pending_approval" ? "Awaiting result publication" :
             ["submitted", "late"].includes(status) ? "Submitted — awaiting AI evaluation. You can leave this page and return later." :
             status === "rejected" ? "Changes requested" : status === "evaluated" ? "Evaluation complete" : "Draft"}
         </p>
@@ -116,7 +116,7 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
       {result && (
         <section className="space-y-2 rounded-lg bg-muted p-4" aria-label="Warmup evaluation">
           {result.passed && <p className="font-medium">Passed</p>}
-          {result.qualityScore != null && <p>AI quality score {Math.round(result.qualityScore)}%</p>}
+          {result.qualityScore != null && <p>Assessment score {Math.round(result.qualityScore)}%</p>}
           {result.summary && <p>{result.summary}</p>}
         </section>
       )}

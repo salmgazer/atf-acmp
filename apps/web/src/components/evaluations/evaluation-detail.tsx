@@ -148,15 +148,21 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
                 Not Published
               </Badge>
             )}
-            <StaffOnly permission="manage">{!evaluation.isPublished && <Button size="sm" disabled={!evaluation.aiEvaluatedAt || publish.isPending} onClick={() => publish.mutate([evaluation.id])}>Publish evaluation</Button>}</StaffOnly>
+            <StaffOnly permission="manage">{!evaluation.isPublished && <Button size="sm" disabled={(!evaluation.aiEvaluatedAt && !evaluation.humanEvaluatedAt) || !!evaluation.scoringError || publish.isPending} onClick={() => publish.mutate([evaluation.id])}>{evaluation.publishedAt ? "Republish evaluation" : "Publish evaluation"}</Button>}</StaffOnly>
           </div>
           {evaluation.publishedAt && (
             <p className="text-sm text-muted-foreground mt-2">
-              Published on {format(new Date(evaluation.publishedAt), "MMM d, yyyy 'at' h:mm a")}
+              {evaluation.isPublished ? "Published" : "Previously published"} on {format(new Date(evaluation.publishedAt), "MMM d, yyyy 'at' h:mm a")}
             </p>
           )}
         </CardContent>
       </Card>
+
+      {isWarmup && !legacyWarmup && <Card><CardContent className="space-y-2 pt-6 text-sm">
+        <p className="font-medium">Warmup pass rule: at least 2/3 on every criterion.</p>
+        <p className="text-muted-foreground">AI scores are sufficient. Human scores override AI only where provided. Publishing applies the pass or changes-requested decision; a separate live verification is optional.</p>
+        {!evaluation.isPublished && evaluation.publishedAt && <p className="text-muted-foreground">This revision is awaiting republishing. The previously applied stage decision stays in place until you republish.</p>}
+      </CardContent></Card>}
 
       {!!evaluation.evidenceLimitations?.length && <Card>
         <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Info aria-hidden className="size-4 text-amber-600" /> Evidence limitations</CardTitle></CardHeader>

@@ -50,7 +50,7 @@ export async function assertProposalPassed(manager: EntityManager, team: Team) {
   if (!proposalSubmittedAt(proposal, team)) throw new ForbiddenException("Submit the proposal for your current brief before building starts");
   if (!proposalApprovedAt(proposal, team)) throw new ForbiddenException("Your proposal is awaiting approval before building can start");
   const warmup = await manager.findOne(Submission, { where: { teamId: team.id, stageId: warmupStage.id } });
-  if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup and pass verification to unlock the Build phase");
+  if (!warmupIsPassed(warmup, warmupStage, team)) throw new ForbiddenException("Complete Team warmup with a published passing assessment to unlock the Build phase");
 }
 
 export const warmupConfigIsCurrent = (hash: string, stage: Stage) => hash === warmupConfigHash(stage) || !!stage.requirements?.warmupAcceptedConfigHashes?.includes(hash);

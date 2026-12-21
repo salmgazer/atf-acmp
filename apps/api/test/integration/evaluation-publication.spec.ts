@@ -10,6 +10,7 @@ import { Evaluation, EvaluationJob, EvaluationJobStatus } from "@/database/entit
 import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
 import { PROPOSAL_EVALUATION_RUBRIC, proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
+import { warmupEvaluationContext } from "@/common/services/warmup-evaluation";
 
 const url = process.env.ACMP_TEST_DATABASE_URL;
 (url ? describe : describe.skip)("Stage publication and post-publication overrides", () => {
@@ -32,10 +33,13 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     const savedTeam = await db.getRepository(Team).save({ cohortId: stage.cohortId, name: randomUUID(), inviteCode: randomUUID().slice(0, 8), briefId: brief.id, briefAssignmentId: randomUUID(), registeredAt: new Date("2026-12-17") });
     const team = await db.getRepository(Team).findOneByOrFail({ id: savedTeam.id });
     const submission = await db.getRepository(Submission).save({ teamId: team.id, stageId: stage.id, status: stage.workflowKey === "proposal" ? SubmissionStatus.PENDING_APPROVAL : SubmissionStatus.SUBMITTED,
-      content: { briefId: brief.id }, submittedAt: new Date("2026-12-18T10:00Z") });
+      content: { briefId: brief.id, deploymentUrl: "https://warmup.example.test/" }, githubUrl: "https://github.com/synthetic/warmup", submittedAt: new Date("2026-12-18T10:00Z") });
+    if (stage.workflowKey === "warmup") await db.getRepository(Submission).save({ teamId: team.id, stageId: proposal.id,
+      status: SubmissionStatus.APPROVED, content: { briefId: brief.id }, submittedAt: new Date("2026-12-18T09:00Z"), approvedAt: new Date("2026-12-18T09:30Z") });
     const rubric = stage.workflowKey === "proposal" ? PROPOSAL_EVALUATION_RUBRIC.criteria : WARMUP_RUBRIC.criteria;
     const evaluation = await db.getRepository(Evaluation).save({ teamId: team.id, stageId: stage.id, cohortId: stage.cohortId,
       proposalContext: stage.workflowKey === "proposal" ? proposalEvaluationContext(stage, team, submission) : undefined,
+      warmupContext: stage.workflowKey === "warmup" ? warmupEvaluationContext(stage, team, submission) : undefined,
       aiScores: rubric.map(c => ({ criterionId: c.id, criterionName: c.name, score: c.maxScore * 0.8, maxScore: c.maxScore, confidence: 0.9, explanation: "Synthetic evidence" })),
       scoringRubric: rubric, aiOverallScore: 80, aiEvaluatedAt: new Date("2026-12-18T11:00Z"), isPublished: false });
     return { team, submission, evaluation };
@@ -64,7 +68,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     for (const record of [invalid, stale, active]) expect((await db.getRepository(Evaluation).findOneByOrFail({ id: record.evaluation.id })).isPublished).toBe(false);
     expect(await service.publishStageEvaluations({ cohortId: cohort.id, stageId: proposal.id })).toEqual({ published: 0 });
   });
-  it.each(["proposal", "warmup"])("keeps a %s published while staff override one criterion or restore AI scores", async key => {
+  it.each(["proposal", "warmup"])("saves %s overrides as a draft and releases them only on republication", async key => {
     const stage = key === "proposal" ? proposal : warmup;
     const { team, evaluation } = await fixture(stage);
     await service.publishEvaluations([evaluation.id]);
@@ -72,12 +76,15 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     const first = evaluation.aiScores![0];
     await service.submitHumanScore(evaluation.id, { scores: [{ criterionId: first.criterionId, criterionName: first.criterionName, score: 0, maxScore: first.maxScore }], feedback: "Staff correction" }, randomUUID());
     const corrected = await db.getRepository(Evaluation).findOneByOrFail({ id: evaluation.id });
-    expect(corrected.isPublished).toBe(true); expect(corrected.publishedAt).toEqual(before.publishedAt);
+    expect(corrected.isPublished).toBe(false); expect(corrected.publishedAt).toEqual(before.publishedAt);
     expect(Number(corrected.finalScore)).toBeLessThan(80); expect(corrected.aiScores).toEqual(before.aiScores);
+    expect(await service.getEvaluationForTeam(team.id, stage.id)).toBeNull();
+    expect(await service.publishEvaluations([evaluation.id])).toBe(1);
     expect((await service.getEvaluationForTeam(team.id, stage.id))?.humanFeedback).toBe("Staff correction");
     await service.submitHumanScore(evaluation.id, { scores: [] }, randomUUID());
     const restored = await db.getRepository(Evaluation).findOneByOrFail({ id: evaluation.id });
-    expect(restored.isPublished).toBe(true); expect(Number(restored.finalScore)).toBe(80);
+    expect(restored.isPublished).toBe(false); expect(Number(restored.finalScore)).toBe(80);
+    expect(await service.publishEvaluations([evaluation.id])).toBe(1);
   });
   it("hides stale published proposals and blocks editing their scores", async () => {
     const { team, submission, evaluation } = await fixture();
