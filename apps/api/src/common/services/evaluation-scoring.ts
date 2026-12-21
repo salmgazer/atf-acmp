@@ -64,6 +64,8 @@ export function finalEvaluationScore(e: ScoredEvaluation): number | null {
 export function evaluationScoreView(e: ScoredEvaluation) {
   try {
     const scoringRubric = evaluationRubric(e);
+    // A new human-only assessment has a valid rubric but no scores yet.
+    if (!e.aiScores?.length && !e.humanScores?.length) return { scoringRubric, effectiveScores: [] };
     return { scoringRubric, effectiveScores: resolvedEvaluationScores(e, scoringRubric) };
   } catch (error) {
     // An old, unrecognised rubric must not break the results page or guess weights.

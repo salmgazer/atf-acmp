@@ -31,7 +31,7 @@ export interface Submission {
   evaluatedAt?: string;
   evaluationNotes?: string;
   feedback?: {
-    warmup?: { passed: boolean; awaitingLiveReview?: boolean; verifiedChecks?: string[]; qualityScore?: number; summary: string };
+    warmup?: { passed: boolean; awaitingLiveReview?: boolean; awaitingPublication?: boolean; decisionSource?: "ai" | "human" | "mixed"; verifiedChecks?: string[]; qualityScore?: number; summary: string };
     proposalScores?: Record<string, number>;
     proposalDecisionSource?: "ai";
     strengths?: string[];

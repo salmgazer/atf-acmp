@@ -9,6 +9,9 @@ import { afterCommit, Transactional } from "@/common/decorators/transactional.de
 import { Cohort, CohortStatus } from "@/database/entities/cohort.entity";
 import { Stage } from "@/database/entities/stage.entity";
 import { evaluationRubric, evaluationScoreView, finalEvaluationScore, resolvedEvaluationScores } from "@/common/services/evaluation-scoring";
+import { applyPublishedWarmupDecision, sameWarmupEvaluation, warmupEvaluationContext, warmupScoreDecision } from "@/common/services/warmup-evaluation";
+import { assertProposalReadyForWarmup, warmupConfigIsCurrent } from "@/common/services/team-workflow";
+import { WARMUP_RUBRIC } from "./warmup-rubric";
 import {
   Injectable,
   Optional,
@@ -430,7 +433,18 @@ export class EvaluationsService {
           AND s.content->>'briefId' = b.id::text
           AND team.brief_assignment_id::text = evaluation.proposal_context->>'briefAssignmentId'
           AND evaluation.proposal_context->>'rubricVersion' = :proposalRubricVersion
-      ))`, { proposalRubricVersion: String(PROPOSAL_REVIEW_RUBRIC_VERSION) });
+      ))`, { proposalRubricVersion: String(PROPOSAL_REVIEW_RUBRIC_VERSION) })
+      .andWhere(`(stage.workflow_key IS DISTINCT FROM 'warmup' OR evaluation.warmup_context IS NULL OR EXISTS (
+        SELECT 1 FROM submissions s JOIN briefs b ON b.id=team.brief_id AND b.deleted_at IS NULL AND b.status='approved'
+        WHERE s.id::text=evaluation.warmup_context->>'submissionId' AND s.deleted_at IS NULL
+          AND s.team_id=evaluation.team_id AND s.stage_id=evaluation.stage_id AND s.status <> 'draft'
+          AND s.submitted_at IS NOT NULL AND team.status <> 'disqualified'
+          AND s.version::text=evaluation.warmup_context->>'submissionVersion'
+          AND s.content->>'briefId'=b.id::text AND b.id::text=evaluation.warmup_context->>'briefId'
+          AND team.brief_assignment_id::text=evaluation.warmup_context->>'briefAssignmentId'
+          AND s.content->>'deploymentUrl'=evaluation.warmup_context->>'deploymentUrl'
+          AND s.github_url=evaluation.warmup_context->>'repositoryUrl'
+      ))`);
   }
 
   async getEvaluation(id: string): Promise<Evaluation & { spend: SpendSummary | null; latestJobId: string | null;
@@ -444,8 +458,8 @@ export class EvaluationsService {
     if (!evaluation) {
       throw new NotFoundException("Evaluation not found");
     }
-    if (evaluation.stage?.workflowKey === "proposal" && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id }).getExists()) {
-      throw new NotFoundException("This review belongs to a previous proposal version");
+    if (["proposal", "warmup"].includes(evaluation.stage?.workflowKey || "") && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id }).getExists()) {
+      throw new NotFoundException(`This review belongs to a previous ${evaluation.stage?.workflowKey === "proposal" ? "proposal" : "submission"} version`);
     }
 
     const scoreView = evaluationScoreView(evaluation.stage?.workflowKey === "proposal"
@@ -470,7 +484,8 @@ export class EvaluationsService {
       relations: ["stage"],
     });
     if (!evaluation || !evaluation.isPublished) return null;
-    if (evaluation.stage?.workflowKey === "proposal" && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id: evaluation.id }).getExists()) return null;
+    if (["proposal", "warmup"].includes(evaluation.stage?.workflowKey || "") && !await this.currentEvaluations().andWhere("evaluation.id = :id", { id: evaluation.id }).getExists()) return null;
+    if (evaluation.stage?.workflowKey === "warmup" && (!evaluation.warmupContext || !warmupConfigIsCurrent(evaluation.warmupContext.configHash, evaluation.stage))) return null;
     return Object.assign(evaluation, evaluationScoreView(evaluation));
   }
 
@@ -653,6 +668,33 @@ export class EvaluationsService {
 
   // ============ Human Scoring Methods ============
 
+  @Transactional("prepare-human-warmup")
+  async prepareWarmupHumanReview(submissionId: string): Promise<Evaluation> {
+    const initial = await this.submissionRepo.findOneBy({ id: submissionId });
+    if (!initial) throw new NotFoundException("Submission not found");
+    const manager = this.evaluationRepo.manager;
+    await manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [initial.teamId]);
+    const submission = await this.submissionRepo.findOneByOrFail({ id: submissionId });
+    const stage = await this.stageRepo.findOneByOrFail({ id: submission.stageId });
+    const team = await this.teamRepo.findOneOrFail({ where: { id: submission.teamId }, relations: ["brief", "cohort"] });
+    const context = warmupEvaluationContext(stage, team, submission);
+    if (!team.registeredAt || team.status === "disqualified" || team.brief?.status !== "approved" || team.brief.cohortId !== team.cohortId ||
+        ![CohortStatus.ACTIVE, CohortStatus.EVALUATION].includes(team.cohort.status)) throw new BadRequestException("The current team and approved brief must be active before scoring");
+    await assertProposalReadyForWarmup(manager, team);
+    if (await this.evaluationJobRepo.existsBy({ teamId: team.id, stageId: stage.id, status: EvaluationJobStatus.PROCESSING })) {
+      throw new BadRequestException("Wait for the running warmup assessment to finish before starting human scoring");
+    }
+    await this.evaluationJobRepo.update({ teamId: team.id, stageId: stage.id, status: EvaluationJobStatus.PENDING },
+      { status: EvaluationJobStatus.CANCELLED, error: "Staff chose human scoring for this warmup" });
+    let evaluation = await this.evaluationRepo.findOneBy({ teamId: team.id, stageId: stage.id });
+    if (evaluation && sameWarmupEvaluation(evaluation.warmupContext, stage, team, submission)) return evaluation;
+    evaluation ||= this.evaluationRepo.create({ teamId: team.id, stageId: stage.id, cohortId: team.cohortId });
+    Object.assign(evaluation, { warmupContext: context, scoringRubric: WARMUP_RUBRIC.criteria, aiScores: null, aiOverallScore: null,
+      aiFeedback: null, aiStrengths: null, aiImprovements: null, aiEvaluatedAt: null, humanScores: null, humanOverallScore: null,
+      humanFeedback: null, humanEvaluatedAt: null, humanEvaluatorId: null, finalScore: null, isPublished: false });
+    return this.evaluationRepo.save(evaluation);
+  }
+
   @Transactional("human-evaluation")
   async submitHumanScore(
     evaluationId: string,
@@ -671,6 +713,9 @@ export class EvaluationsService {
     }
 
     if (!evaluation.stage) throw new BadRequestException("Evaluation stage is missing");
+    if (evaluation.stage.workflowKey === "warmup" && (!evaluation.warmupContext || !warmupConfigIsCurrent(evaluation.warmupContext.configHash, evaluation.stage))) {
+      throw new BadRequestException("The warmup exercise changed. Start a new assessment for the current exercise");
+    }
     if (!await this.currentEvaluations().andWhere("evaluation.id = :id", { id: evaluationId })
       .andWhere(`NOT EXISTS (SELECT 1 FROM evaluation_jobs j WHERE j.team_id = evaluation.team_id AND j.stage_id = evaluation.stage_id
         AND j.deleted_at IS NULL AND j.status IN ('pending', 'processing'))`).getExists()) {
@@ -691,13 +736,15 @@ export class EvaluationsService {
 
     // Store the resolved total for publication and leaderboards.
     evaluation.finalScore = calculatedScore ?? undefined;
+    // Staff explicitly republish revisions, including edits to an already released result.
+    evaluation.isPublished = false;
 
     return this.evaluationRepo.save(evaluation);
   }
 
   @Transactional("publish-evaluations")
-  async publishEvaluations(evaluationIds: string[]): Promise<number> {
-    return this.publishCurrentEvaluations(evaluationIds);
+  async publishEvaluations(evaluationIds: string[], publisherId?: string): Promise<number> {
+    return this.publishCurrentEvaluations(evaluationIds, publisherId);
   }
 
   private async assertPublicationStage(scope: EvaluationStageScopeDto) {
@@ -707,12 +754,18 @@ export class EvaluationsService {
 
   private completedAssessments() {
     return this.currentEvaluations()
-      .andWhere("evaluation.aiEvaluatedAt IS NOT NULL AND evaluation.aiOverallScore IS NOT NULL")
+      .andWhere("((evaluation.aiEvaluatedAt IS NOT NULL AND evaluation.aiOverallScore IS NOT NULL) OR evaluation.humanEvaluatedAt IS NOT NULL)")
       .andWhere("stage.isActive = true AND stage.requiresAiEvaluation = true AND team.cohortId = evaluation.cohortId AND team.status <> 'disqualified'")
+      .andWhere(`(stage.workflow_key IS DISTINCT FROM 'warmup' OR (
+        team.registered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cohorts c WHERE c.id=team.cohort_id AND c.deleted_at IS NULL AND c.status IN ('active','evaluation'))
+        AND EXISTS (SELECT 1 FROM stages ps JOIN submissions p ON p.stage_id=ps.id AND p.team_id=team.id
+          WHERE ps.cohort_id=team.cohort_id AND ps.workflow_key='proposal' AND ps.is_active=true AND ps.deleted_at IS NULL
+            AND p.deleted_at IS NULL AND p.status <> 'draft' AND p.submitted_at IS NOT NULL AND p.content->>'briefId'=team.brief_id::text)
+      ))`)
       .andWhere(`EXISTS (SELECT 1 FROM submissions s WHERE s.team_id = evaluation.team_id AND s.stage_id = evaluation.stage_id
-        AND s.deleted_at IS NULL AND s.status <> 'draft' AND s.submitted_at IS NOT NULL AND s.submitted_at <= evaluation.ai_evaluated_at)`)
+        AND s.deleted_at IS NULL AND s.status <> 'draft' AND s.submitted_at IS NOT NULL AND s.submitted_at <= COALESCE(evaluation.human_evaluated_at,evaluation.ai_evaluated_at))`)
       .andWhere(`NOT EXISTS (SELECT 1 FROM evaluation_jobs j WHERE j.team_id = evaluation.team_id AND j.stage_id = evaluation.stage_id AND j.deleted_at IS NULL
-        AND (j.status IN ('pending', 'processing') OR (j.created_at > evaluation.ai_evaluated_at AND j.status <> 'completed')))`);
+        AND (j.status IN ('pending', 'processing') OR (j.created_at > COALESCE(evaluation.human_evaluated_at,evaluation.ai_evaluated_at) AND j.status <> 'completed')))`);
   }
 
   private publicationCandidates() {
@@ -723,6 +776,10 @@ export class EvaluationsService {
     try {
       // A saved total alone does not prove that every criterion has a valid score.
       evaluation.scoringRubric = evaluationRubric(evaluation);
+      if (evaluation.stage?.workflowKey === "warmup") {
+        if (!evaluation.warmupContext || !warmupConfigIsCurrent(evaluation.warmupContext.configHash, evaluation.stage)) return null;
+        warmupScoreDecision(evaluation);
+      }
       resolvedEvaluationScores(evaluation);
       const score = finalEvaluationScore(evaluation);
       return score != null && Number.isFinite(score) && score >= 0 && score <= 100 ? score : null;
@@ -736,11 +793,11 @@ export class EvaluationsService {
   }
 
   @Transactional("publish-stage")
-  async publishStageEvaluations(scope: EvaluationStageScopeDto) {
+  async publishStageEvaluations(scope: EvaluationStageScopeDto, publisherId?: string) {
     await this.assertPublicationStage(scope);
     const candidates = await this.publicationCandidates().select("evaluation.id")
       .andWhere("evaluation.cohortId = :cohortId AND evaluation.stageId = :stageId", scope).getMany();
-    const published = candidates.length ? await this.publishCurrentEvaluations(candidates.map(evaluation => evaluation.id)) : 0;
+    const published = candidates.length ? await this.publishCurrentEvaluations(candidates.map(evaluation => evaluation.id), publisherId) : 0;
     return { published };
   }
 
@@ -750,7 +807,7 @@ export class EvaluationsService {
       (SELECT team_id FROM evaluations WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL) ORDER BY id FOR UPDATE`, [ids]);
   }
 
-  private async publishCurrentEvaluations(evaluationIds: string[]): Promise<number> {
+  private async publishCurrentEvaluations(evaluationIds: string[], publisherId?: string): Promise<number> {
     if (!evaluationIds.length) return 0;
     await this.lockEvaluationTeams(evaluationIds);
     await this.evaluationRepo.manager.query("SELECT id FROM evaluations WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [evaluationIds]);
@@ -764,6 +821,7 @@ export class EvaluationsService {
       evaluation.finalScore = score;
       evaluation.isPublished = true;
       evaluation.publishedAt = now;
+      if (evaluation.stage?.workflowKey === "warmup") await applyPublishedWarmupDecision(this.evaluationRepo.manager, evaluation, publisherId);
       selected.push(evaluation);
     }
     if (!selected.length) return 0;
