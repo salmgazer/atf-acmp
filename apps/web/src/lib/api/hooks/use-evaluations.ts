@@ -46,6 +46,7 @@ export interface EvaluationMetrics {
 }
 
 export interface Evaluation {
+  warmupContext?: { submissionId: string; submissionVersion: number; briefId: string; briefAssignmentId: string; configHash: string; deploymentUrl: string; repositoryUrl: string };
   scoringError?: string;
   scoringRubric?: Array<{ id: string; name: string; maxScore: number; weight: number }>;
   effectiveScores?: Array<(AIScoreResult | HumanScoreResult) & { source: "human" | "ai"; weight: number }>;
@@ -386,12 +387,17 @@ export function useSubmitHumanScore() {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: evaluationKeys.detail(variables.evaluationId) });
       queryClient.invalidateQueries({ queryKey: evaluationKeys.lists() });
-      toast.success("Human score submitted");
+      queryClient.invalidateQueries({ queryKey: ["evaluations"] });
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to submit score");
     },
   });
+}
+
+export function usePrepareWarmupHumanReview() {
+  return useMutation({ mutationFn: (submissionId: string) => api.post<Evaluation>(`/admin/evaluations/warmup/${submissionId}/human-review`, {}),
+    onError: (error: Error) => toast.error(error.message || "Could not start warmup scoring") });
 }
 
 export function useUpdateAIWeight() {

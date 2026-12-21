@@ -502,31 +502,22 @@ test('warmup explains that ATF must provide the exercise before submissions open
   await expect(page.getByLabel('Public deployment URL')).toBeDisabled();
 });
 
-test("staff must confirm every live check to pass a warmup", async ({ page, context }) => {
+test("staff can start optional human scoring for a submitted warmup", async ({ page, context }) => {
   const state = await setup(page, context, { staff: true });
-  const review = {
-    id: "warmup-review", version: 3, status: "pending_approval",
-    team: { id: teamId, name: "Synthetic team" }, stage: state.stages[3], submittedAt: date,
-    content: { deploymentUrl: "https://warmup.example.test/" }, githubUrl: "https://github.com/example/warmup",
-    feedback: { warmup: { awaitingLiveReview: true, passed: false, qualityScore: 100, summary: "Source reviewed." } },
-    fileUrls: [],
-  };
+  const review = { id: "warmup-review", version: 3, status: "pending_approval", team: { id: teamId, name: "Synthetic team" },
+    stage: state.stages[3], submittedAt: date, content: { deploymentUrl: "https://warmup.example.test/" },
+    githubUrl: "https://github.com/example/warmup", fileUrls: [], feedback: { warmup: { passed: false, awaitingPublication: true, qualityScore: 100, summary: "Source reviewed." } } };
   await page.route("**/api/admin/submissions/pending-approval**", route => route.fulfill({ json: { submissions: [review], total: 1 } }));
+  let prepared = false;
+  await page.route("**/api/admin/evaluations/warmup/warmup-review/human-review", route => { prepared = true; return route.fulfill({ json: { id: "warmup-evaluation" } }); });
   await page.goto("/staff/submissions/review");
   const row = page.getByRole("row").filter({ hasText: "Synthetic team" });
-  await expect(row).toContainText("Awaiting live verification");
+  await expect(row).toContainText("Awaiting assessment publication");
   await row.getByRole("button").click();
-  await page.getByRole("menuitem", { name: "Verify warmup" }).click();
-  const dialog = page.getByRole("dialog", { name: "Verify team warmup" });
-  await expect(dialog.getByRole("link", { name: "Open deployed app" })).toHaveAttribute("href", "https://warmup.example.test/");
-  const pass = dialog.getByRole("button", { name: "Mark warmup passed" });
-  await expect(pass).toBeDisabled();
-  for (const check of WARMUP_REVIEW_CHECKS) await dialog.getByRole("checkbox", { name: check.label }).check();
-  await pass.click();
-  await expect.poll(() => state.writes.at(-1)).toMatchObject({
-    path: "/api/admin/submissions/warmup-review/approve",
-    body: { expectedVersion: 3, warmupChecks: WARMUP_REVIEW_CHECKS.map(check => check.id) },
-  });
+  await page.getByRole("menuitem", { name: "Human scoring", exact: true }).click();
+  await expect(page).toHaveURL(/staff\/evaluations\/warmup-evaluation\/score$/);
+  expect(prepared).toBe(true);
+  expect(state.writes.some(write => write.path.endsWith("/approve"))).toBe(false);
 });
 
 

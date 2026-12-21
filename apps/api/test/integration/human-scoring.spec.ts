@@ -9,6 +9,8 @@ import { Team, TeamMember } from "@/database/entities/team.entity";
 import { Evaluation, EvaluationJob } from "@/database/entities/evaluation.entity";
 import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
+import { Brief, BriefStatus } from "@/database/entities/brief.entity";
+import { warmupEvaluationContext } from "@/common/services/warmup-evaluation";
 
 const url = process.env.ACMP_TEST_DATABASE_URL;
 (url ? describe : describe.skip)("Human criterion precedence and publication", () => {
@@ -21,9 +23,15 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     service = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), {} as any, {} as any);
     const cohort = await db.getRepository(Cohort).save({ name: `Scoring regression ${randomUUID()}`, status: CohortStatus.ACTIVE });
     const stage = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "warmup", number: 4, name: "Warmup", type: StageType.MIXED, requiresAiEvaluation: true, isActive: true, deadline: new Date("2040-01-01") });
-    const team = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, inviteCode: randomUUID().slice(0, 8) });
-    await db.getRepository(Submission).save({ teamId: team.id, stageId: stage.id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date("2026-12-18T10:00Z"), content: {} });
+    const brief = await db.getRepository(Brief).save({ title: "Synthetic warmup brief", cohortId: cohort.id, status: BriefStatus.APPROVED,
+      problemStatement: "Synthetic problem", description: "Synthetic evidence", expectedOutcomes: "A working app" });
+    const team = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, briefId: brief.id, registeredAt: new Date("2026-12-17"), inviteCode: randomUUID().slice(0, 8) });
+    const proposal = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "proposal", number: 3, name: "Proposal", isActive: true, deadline: new Date("2040-01-01") });
+    await db.getRepository(Submission).save({ teamId: team.id, stageId: proposal.id, status: SubmissionStatus.APPROVED, submittedAt: new Date("2026-12-18T09:00Z"), content: { briefId: brief.id } });
+    const submission = await db.getRepository(Submission).save({ teamId: team.id, stageId: stage.id, status: SubmissionStatus.SUBMITTED,
+      submittedAt: new Date("2026-12-18T10:00Z"), content: { briefId: brief.id, deploymentUrl: "https://warmup.example.test/" }, githubUrl: "https://github.com/synthetic/warmup" });
     evaluation = await db.getRepository(Evaluation).save(db.getRepository(Evaluation).create({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, aiOverallScore: 100, finalScore: 100, aiEvaluatedAt: new Date("2026-12-18T11:00Z"),
+      warmupContext: warmupEvaluationContext(stage, await db.getRepository(Team).findOneByOrFail({ id: team.id }), submission),
       aiScores: WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, score: 3, maxScore: 3, explanation: "Synthetic evidence", confidence: 1 })) }));
   }, 120000);
   afterAll(async () => { if (db?.isInitialized) await db.destroy(); });
@@ -37,7 +45,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     expect(result.effectiveScores.filter((s: any) => s.source === "ai")).toHaveLength(6);
     expect(result.aiScores.find((s: any) => s.criterionId === "items").score).toBe(3);
     // A later cohort configuration change must not reinterpret an existing result.
-    await db.getRepository(Stage).update(evaluation.stageId, { evaluationCriteria: [{ id: "wrong", name: "New rubric", weight: 100, maxScore: 5 }] });
+    await db.getRepository(Stage).update(evaluation.stageId, { evaluationCriteria: [{ id: "wrong", name: "New rubric", weight: 100, maxScore: 5 }], requirements: { warmupAcceptedConfigHashes: [evaluation.warmupContext!.configHash] } });
     const detail = await service.getEvaluation(evaluation.id) as any;
     expect(detail.scoringRubric).toHaveLength(7);
     expect(detail.effectiveScores.find((s: any) => s.criterionId === "items").score).toBe(0);

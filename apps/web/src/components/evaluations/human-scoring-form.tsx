@@ -141,8 +141,8 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
         feedback: data.feedback || undefined,
       });
       queryClient.invalidateQueries({ queryKey: ["evaluations"] });
-      toast.success("Human scores submitted successfully");
-      router.push("/staff/evaluations");
+      toast.success("Scores saved as a draft. Publish the evaluation to release these changes.");
+      router.push(`/staff/evaluations/${evaluationId}`);
     } catch (err: any) {
       setError(err.message || "Failed to submit scores");
     }
@@ -166,7 +166,7 @@ export function HumanScoringForm({ evaluationId }: HumanScoringFormProps) {
     <TooltipProvider>
       <div className="space-y-6">
         <PortalBackLink href={evaluationHref}>Back to evaluation</PortalBackLink>
-        {evaluation.isPublished && <p role="note" className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 text-sm">This evaluation is published. Saving updates the scores visible to the team immediately. Each staff override replaces the AI score for that criterion. Proposal approval decisions are managed separately.</p>}
+        {evaluation.isPublished && <p role="note" className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 text-sm">This evaluation is published. Saving creates an unpublished revision; publish it again to release the updated result. Human scores replace AI scores only for the criteria you score. Warmup decisions change when you republish. Proposal approval decisions are managed separately.</p>}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <PortalPageHeader
             title={`${evaluation.team?.name || "Team"} - Human Scoring`}

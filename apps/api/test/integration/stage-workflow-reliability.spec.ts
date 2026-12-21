@@ -24,12 +24,12 @@ import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed } from "@/common/services/team-workflow";
 import { teamRuleContext } from "@/common/services/team-rules";
-import { WARMUP_REVIEW_CHECKS, PROPOSAL_FIELDS, ProgrammeField } from "@acmp/shared";
+import { PROPOSAL_FIELDS, ProgrammeField } from "@acmp/shared";
 jest.mock("@/modules/evaluations/warmup-deployment", () => ({ ...jest.requireActual("@/modules/evaluations/warmup-deployment"), inspectWarmupDeployment: jest.fn() }));
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
 (databaseUrl ? describe : describe.skip)("Stage workflow reliability with PostgreSQL", () => {
   let db: DataSource, cohort: Cohort, team: Team, lead: Participant, warmup: Stage, proposalStage: Stage, proposal: Submission;
-  let submissions: SubmissionsService, workflow: TeamWorkflowService, processor: EvaluationProcessor;
+  let submissions: SubmissionsService, workflow: TeamWorkflowService, processor: EvaluationProcessor, evaluations: EvaluationsService;
   const ai = { isAvailable: () => true, evaluateSubmission: jest.fn() };
   beforeAll(async () => {
     const url = new URL(databaseUrl!);
@@ -37,6 +37,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     db = await new DataSource({ type: "postgres", url: databaseUrl, entities: [path.join(__dirname, "../../src/database/entities/*.entity.ts")], migrations: [path.join(__dirname, "../../src/database/migrations/*.ts")] }).initialize(); await db.runMigrations();
     submissions = new SubmissionsService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(SubmissionHistory), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(User), { onSubmissionApproved: async () => {}, onSubmissionRejected: async () => {}, onSubmissionNeedsApproval: async () => {} } as any, { validateSubmissionDocuments: async (f: unknown) => f, validateSubmissionVideo: async () => {} } as any);
     workflow = new TeamWorkflowService(db.getRepository(Team), {} as any, {} as any);
+    evaluations = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), {} as any, { sendToExternalUserIds: jest.fn() } as any);
     processor = new EvaluationProcessor(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(Stage), ai as any, {} as any, {} as any, {} as any);
   }, 120000);
   afterAll(async () => { if (db?.isInitialized) await db.destroy(); });
@@ -71,14 +72,22 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     proposal = await db.getRepository(Submission).save({ teamId: team.id, stageId: proposalStage.id, status: SubmissionStatus.APPROVED, submittedAt, approvedAt: submittedAt, content: { briefId: team.briefId } });
   });
   const payload = () => ({ stageId: warmup.id, content: { deploymentUrl: "https://warmup.example.test/", repositoryUrl: "https://github.com/example/warmup", testAccountShared: true } });
-  const completeChecklist = WARMUP_REVIEW_CHECKS.map(check => check.id);
   async function evaluate(verify = true) {
     const job = await db.getRepository(EvaluationJob).findOneOrFail({ where: { teamId: team.id }, order: { createdAt: "DESC" } });
     await processor.process({ id: job.id, data: { teamId: team.id, stageId: warmup.id, cohortId: cohort.id, evaluationJobId: job.id }, attemptsMade: 0, opts: { attempts: 1 } } as any);
     const reviewed = await db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
-    return verify && reviewed.status === SubmissionStatus.PENDING_APPROVAL
-      ? submissions.approveSubmission(reviewed.id, randomUUID(), { expectedVersion: reviewed.version, warmupChecks: completeChecklist })
-      : reviewed;
+    if (verify && reviewed.status === SubmissionStatus.PENDING_APPROVAL) {
+      const review = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+      await evaluations.publishEvaluations([review.id], await reviewerId());
+      return db.getRepository(Submission).findOneByOrFail({ id: reviewed.id });
+    }
+    return reviewed;
+  }
+  async function requestWarmupChanges(reason: string) {
+    const review = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    const reviewer = await reviewerId();
+    await evaluations.submitHumanScore(review.id, { scores: [{ criterionId: "deployment", criterionName: "Deployment", score: 0, maxScore: 3, comment: reason }] }, reviewer);
+    await evaluations.publishEvaluations([review.id], reviewer);
   }
   const activation = () => db.getRepository(Team).findOneByOrFail({ id: team.id });
   const revisedPayload = () => ({ ...payload(), content: { deploymentUrl: "https://corrected.example.test/", repositoryUrl: "https://github.com/example/corrected", testAccountShared: true } });
@@ -150,9 +159,9 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await db.getRepository(Submission).findOneByOrFail({id:proposal.id})).content.projectName).toBe("Lead's new title");
   });
   it("returned warmup receives a three-day personal correction window after its deadline", async () => {
-    await submissions.submit(lead.id,payload());const pending=await evaluate(false);
+    await submissions.submit(lead.id,payload());await evaluate(false);
     await db.getRepository(Stage).update(warmup.id,{deadline:new Date(Date.now()-1000)});
-    await submissions.rejectSubmission(pending.id,await reviewerId(),{expectedVersion:pending.version,rejectionReason:"Correct the demo link"});
+    await requestWarmupChanges("Correct the demo link");
     const stage=await submissions.personalizeStages([await submissions.getStage(warmup.id)],{id:lead.id,role:"participant",cohortId:cohort.id});
     expect(stage[0].deadline.getTime()-Date.now()).toBeGreaterThan(3*86400000-5000);
     expect(stage[0].deadline.getTime()-Date.now()).toBeLessThanOrEqual(3*86400000);
@@ -269,10 +278,10 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   });
 
   it("requested corrections add three days to a deadline that is still in the future", async () => {
-    await submissions.submit(lead.id, payload()); const pending = await evaluate(false);
+    await submissions.submit(lead.id, payload()); await evaluate(false);
     const before = new Date(Date.now() + 7 * 86400000);
     await db.getRepository(Stage).update(warmup.id, { deadline: before });
-    await submissions.rejectSubmission(pending.id, await reviewerId(), { expectedVersion: pending.version, rejectionReason: "Correct the demo link" });
+    await requestWarmupChanges("Correct the demo link");
     const timing = await db.getRepository(TeamStageTiming).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
     expect(timing.correctionDueAt!.getTime()).toBe(before.getTime() + 3 * 86400000);
     expect((await submissions.getStage(warmup.id)).deadline).toEqual(before);
