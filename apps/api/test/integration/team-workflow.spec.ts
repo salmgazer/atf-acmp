@@ -156,7 +156,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   function proposalEvaluator() {
     const queue = { add: jest.fn().mockResolvedValue(undefined), getJob: jest.fn().mockResolvedValue(null) };
     const evaluations = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission),
-      db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), queue as any, {} as any);
+      db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), queue as any, { sendToExternalUserIds: jest.fn() } as any, undefined, triggers as any);
     const submit = new SubmissionsService(db.getRepository(Stage), db.getRepository(Submission), db.getRepository(SubmissionHistory),
       db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(User), triggers as any, uploads as any, evaluations);
     const result = { scores: PROPOSAL_EVALUATION_RUBRIC.criteria.map(item => ({ criterionId: item.id, score: 4, maxScore: 5, explanation: "Evidence in the proposal" })),
@@ -174,32 +174,25 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     return { evaluations, submit, run, queue, ai, github, result };
   }
 
-  it("automatically approves a proposal meeting every criterion, including an already-scored proposal queued again", async () => {
+  it("keeps an assessed proposal private until publication and never requeues it just to decide", async () => {
     await approveBrief();
-    const { evaluations, submit, run, result } = proposalEvaluator();
-    await submit.updateStage(stages[2].id, { requiresAiEvaluation: true });
+    const { evaluations, submit, run } = proposalEvaluator();
+    await submit.updateStage(stages[2].id, { requiresAiEvaluation: true, requirements: { proposalAiAutoApproval: true } });
     const proposal = await submit.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() });
-    const assessment = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id });
-    await run(assessment);
-    await submit.updateStage(stages[2].id, { requirements: { proposalAiAutoApproval: true } });
-    for (const criterion of result.scores) criterion.score = 3;
-    result.overallScore = 60;
-    const batch = await evaluations.triggerBatchEvaluation({ cohortId: cohort.id, stageId: stages[2].id });
-    expect(batch).toMatchObject({ queued: 0, skipped: 1 });
-    const requeued = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id, status: "pending" as any });
-    await expect(submit.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("AI makes proposal decisions");
-    await run(requeued);
-    await run(requeued);
-    const approved = await submit.getSubmission(proposal.id);
-    expect(approved).toMatchObject({
-      status: "approved", approvedAt: expect.any(Date), approvedBy: null,
-      feedback: { proposalDecisionSource: "ai" },
-    });
-    expect(Number(approved.score)).toBe(60);
-    expect(await db.getRepository(AuditLog).countBy({ entityId: proposal.id, action: AuditAction.APPROVAL })).toBe(1);
-    expect(triggers.onSubmissionApproved).toHaveBeenCalledTimes(1);
-    await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: true });
+    const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id });
+    await run(job);
+    expect((await submit.getSubmission(proposal.id)).status).toBe("pending_approval");
+    expect(triggers.onSubmissionApproved).not.toHaveBeenCalled();
+    expect(await mentorAccessForTeam(db.manager, team.id)).toMatchObject({ unlocked: false });
     expect((await evaluations.triggerBatchEvaluation({ cohortId: cohort.id, stageId: stages[2].id })).queued).toBe(0);
+    await evaluations.reconcileUnqueuedProposals();
+    expect(await db.getRepository(EvaluationJob).countBy({ teamId: team.id })).toBe(1);
+    const assessment = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: stages[2].id });
+    await evaluations.publishEvaluations([assessment.id]);
+    expect(await submit.getSubmission(proposal.id)).toMatchObject({ status: "approved", approvedAt: expect.any(Date), feedback: { proposalDecisionSource: "ai" } });
+    expect(triggers.onSubmissionApproved).toHaveBeenCalledTimes(1);
+    expect(triggers.onSubmissionApproved).toHaveBeenCalledWith(expect.anything(), { sendPush: false });
+    expect(await mentorAccessForTeam(db.manager, team.id)).toMatchObject({ unlocked: true });
   });
 
   it("requests changes for one weak criterion despite a high average, then scores a revised version", async () => {
@@ -215,6 +208,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await submit.getSubmission(proposal.id)).status).toBe("pending_approval");
     expect(triggers.onSubmissionRejected).not.toHaveBeenCalled();
     await run(job);
+    await evaluations.publishEvaluations([(await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: stages[2].id })).id]);
     expect(await submit.getSubmission(proposal.id)).toMatchObject({
       status: "rejected", rejectedBy: null, rejectionReason: expect.stringContaining("Responsible AI (2/5)"),
       feedback: { proposalDecisionSource: "ai" },
@@ -232,12 +226,13 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("approves an AI-passing proposal before certification and keeps the final build blocked", async () => {
     await approveBrief();
     await db.getRepository(Participant).update(members[1].id, { learningCertificateIssued: false });
-    const { submit, run, result } = proposalEvaluator();
+    const { evaluations, submit, run, result } = proposalEvaluator();
     await submit.updateStage(stages[2].id, { requiresAiEvaluation: true, requirements: { proposalAiAutoApproval: true } });
     for (const criterion of result.scores) criterion.score = 3;
     result.overallScore = 60;
     const proposal = await submit.submit(members[0].id, { stageId: stages[2].id, content: proposalAnswers() });
     await run(await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id }));
+    await evaluations.publishEvaluations([(await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: stages[2].id })).id]);
     expect(await submit.getSubmission(proposal.id)).toMatchObject({ status: "approved", rejectionReason: null });
     const progress = await workflow.progress(team.id);
     expect(progress.learningComplete).toBe(false);
@@ -247,6 +242,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: true });
     await expect(submit.saveDraft(members[0].id, { stageId: stages[4].id, content: {} })).rejects.toThrow("certificate");
     expect(triggers.onSubmissionApproved).toHaveBeenCalledTimes(1);
+    expect(triggers.onSubmissionApproved).toHaveBeenCalledWith(expect.anything(), { sendPush: false });
   });
 
   it("queues AI before manual approval, records evidence gaps, and still requires an explicit staff decision", async () => {
@@ -272,13 +268,10 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect((await workflow.progress(team.id)).proposal).toMatchObject({ status: "pending_approval", aiReviewStatus: "completed" });
     expect((await evaluations.getEvaluations({ cohortId: cohort.id })).total).toBe(1);
     expect((await evaluations.getStageStats(cohort.id, stages[2].id)).evaluated).toBe(1);
+    await expect(submit.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("Publish the evaluation");
     await expect(evaluations.publishEvaluations([review.evaluation!.id])).resolves.toBe(1);
-    await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: false });
-    expect((await submit.getSubmission(proposal.id)).status).toBe("pending_approval");
-    await expect(submit.approveSubmission(proposal.id, randomUUID(), {})).rejects.toThrow("six proposal criteria");
-    await submit.evaluateSubmission(proposal.id, randomUUID(), { criterionScores: scores, expectedVersion: proposal.version });
-    await submit.approveSubmission(proposal.id, randomUUID(), { approvalNotes: "Staff reviewed", expectedVersion: proposal.version });
     await expect(mentorAccessForTeam(db.manager, team.id)).resolves.toMatchObject({ unlocked: true });
+    expect((await submit.getSubmission(proposal.id)).status).toBe("approved");
   });
 
   it("batch queues the backlog once and replaces the AI job when a proposal changes mid-review", async () => {
@@ -294,8 +287,9 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const queued = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id, status: "pending" as any });
     expect(await evaluations.triggerBatchEvaluation(batch)).toMatchObject({ queued: 0, skipped: 1 });
     ai.evaluateSubmission.mockImplementationOnce(async () => {
-      await submit.rejectSubmission(original.id, await reviewerId(), { rejectionReason: "Add detail" });
-      await submit.submit(members[0].id, { ...input, content: { ...input.content, summary: "Revised plan" } });
+      await db.getRepository(Submission).increment({ id: original.id }, "version", 1);
+      await db.getRepository(EvaluationJob).update(queued.id, { status: "cancelled" as any });
+      await evaluations.recordProposalJob(db.manager, await submit.getStage(stages[2].id), await db.getRepository(Team).findOneByOrFail({ id: team.id }), await db.getRepository(Submission).findOneByOrFail({ id: original.id }));
       return result;
     });
     await run(queued);

@@ -75,6 +75,9 @@ export interface WarmupEvaluationContext {
 @Index(["cohortId", "stageId"])
 @Unique(["teamId", "stageId"])
 export class Evaluation extends BaseEntity {
+  @Column({ name: "published_result", type: "jsonb", nullable: true })
+  publishedResult?: Record<string, any> | null;
+
   @Column({ name: "warmup_context", type: "jsonb", nullable: true })
   warmupContext?: WarmupEvaluationContext;
 

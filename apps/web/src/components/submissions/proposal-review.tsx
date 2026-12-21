@@ -124,10 +124,7 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
         {!!assessment.aiImprovements?.length && <div className="text-sm"><p className="font-medium">Suggested improvements</p>
           <ul className="mt-1 list-disc space-y-1 pl-5">{assessment.aiImprovements.map((item, index) => <li key={index}>{item}</li>)}</ul>
         </div>}
-        {!automatic && <StaffOnly permission="review"><Button variant="outline" disabled={!canReview || busy} onClick={() => {
-          setScores(Object.fromEntries(aiScores.map(item => [item.criterionId, item.score])));
-          setNotes((assessment.aiFeedback || "").slice(0, 2000));
-        }}>Use AI scores as a draft</Button></StaffOnly>}
+
       </> : aiReview.data && <p className="text-sm text-muted-foreground" role="status">
         {jobStatus === "pending" ? "AI review queued." : jobStatus === "processing" ? `AI review in progress (${aiReview.data.job?.progress ?? 0}%).`
           : jobStatus === "failed" ? automatic ? "AI review could not finish. Queue it again to get a decision." : "AI review could not finish. Staff can review the proposal or queue it again."
@@ -142,7 +139,7 @@ export function ProposalReview({ submissionId }: { submissionId: string }) {
 
     <ProgrammeFields fields={PROPOSAL_FIELDS} answers={data.content} readOnly />
     <ProgrammeAttachments files={data.fileUrls || []} change={() => {}} readOnly />
-    {!automatic && <StaffOnly permission="review"><section className="space-y-4 rounded-2xl border bg-card p-4 sm:p-6">
+    {!data.stage.requiresAiEvaluation && !automatic && <StaffOnly permission="review"><section className="space-y-4 rounded-2xl border bg-card p-4 sm:p-6">
       <h2 className="text-lg font-semibold">Reviewer assessment</h2>
       <p className="text-sm text-muted-foreground">Save the six criterion scores, then approve the proposal or request changes.</p>
       <fieldset disabled={!canReview || busy} className="space-y-4">

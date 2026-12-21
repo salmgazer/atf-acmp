@@ -357,7 +357,7 @@ test("read-only staff can inspect proposals but cannot score or approve", async 
   await expect(page.getByRole("button", { name: "Approve proposal" })).toHaveCount(0);
 });
 
-test("staff can use the AI assessment as a draft without approving the proposal", async ({ page, context }) => {
+test("staff open the evaluation to prepare a private scoring draft", async ({ page, context }) => {
   const { stages, writes } = await setup(page, context, { staff: true });
   await page.route(`**/api/admin/submissions/${submissionId}`, route => route.fulfill({ json: {
     id: submissionId, teamId, stageId: stages[2].id, stage: { ...stages[2], requiresAiEvaluation: true },
@@ -375,13 +375,10 @@ test("staff can use the AI assessment as a draft without approving the proposal"
   } }));
   await page.goto(`/staff/submissions/proposals/${submissionId}`);
   await expect(page.getByText("survey.pdf could not be read")).toBeVisible();
-  await page.getByRole("button", { name: "Use AI scores as a draft" }).click();
-  await expect(page.getByLabel("Understanding of the problem")).toHaveValue("3.5");
-  await expect(page.getByRole("button", { name: "Approve proposal", exact: true })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "View full evaluation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve proposal", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save criterion scores" })).toHaveCount(0);
   expect(writes).toEqual([]);
-  await page.getByRole("button", { name: "Save criterion scores" }).click();
-  await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0].body).toMatchObject({ expectedVersion: 2, criterionScores: { problem: 3.5 } });
 });
 
 test("automatic proposal decisions are visible to staff without manual decision controls", async ({ page, context }) => {
@@ -489,7 +486,7 @@ test('warmup follows the proposal, links the exercise and saves a deployment and
   expect(state.writes.at(-1)?.body).toMatchObject({ stageId: 'workflow-stage-warmup', content: { deploymentUrl: 'https://warmup.example.test/', repositoryUrl: 'https://github.com/example/warmup', briefId }, fileUrls: [] });
   await page.getByRole('checkbox', { name: /I shared a disposable test account privately with ATF/ }).check();
   await page.getByRole('button', { name: 'Submit warmup for evaluation' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'awaiting AI evaluation' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'awaiting evaluation' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit warmup for evaluation' })).toHaveCount(0);
   expect(state.writes.at(-1)?.path).toBe('/api/submissions/submit');
   expect(state.writes.every(write => !write.path.includes('/teams/'))).toBe(true);
@@ -709,7 +706,7 @@ test("AI pickup locks a warmup being edited and preserves unsaved links", async 
   await page.getByLabel("Public deployment URL").fill("https://unsaved.example.test/");
   state.setSubmission({ evaluationStatus: "processing" });
   await page.clock.fastForward(6000);
-  await expect(page.getByText("AI evaluation is in progress.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Evaluation is in progress.", { exact: false })).toBeVisible();
   await expect(page.getByLabel("Public deployment URL")).toBeDisabled();
   await expect(page.getByLabel("Public deployment URL")).toHaveValue("https://unsaved.example.test/");
   expect(state.writes).toHaveLength(0);
@@ -793,18 +790,30 @@ for (const key of ["proposal", "warmup"]) test(`participants can read published 
   const state = await setup(page, context, { warmup: key === "warmup" });
   let published = true;
   await page.route(`**/api/evaluations/my/workflow-stage-${key}`, route => route.fulfill({ json: published ? {
-    id: "published-assessment", isPublished: true, finalScore: 66.67, aiOverallScore: 80,
-    aiFeedback: "Original AI feedback", humanFeedback: "Staff verified the deployment",
-    effectiveScores: [{ criterionId: "synthetic", criterionName: "Synthetic criterion", score: 2, maxScore: 5, source: "human", weight: 100, comment: "Corrected evidence" }],
+    id: "published-assessment", isPublished: true, overallScore: 66.67,
+    feedback: "Published review verified the deployment",
+    criteria: [{ criterionId: "synthetic", criterionName: "Synthetic criterion", score: 2, maxScore: 5, feedback: "Corrected evidence" }],
   } : null }));
   await page.goto(`/participant/submissions/workflow-stage-${key}`);
   const results = page.getByRole("region", { name: "Published evaluation", exact: true });
   await expect(results).toContainText("66.7%");
-  await expect(results).toContainText("Staff verified the deployment");
-  await expect(results).toContainText("2/5 · Staff reviewed");
+  await expect(results).toContainText("Published review verified the deployment");
+  await expect(results).toContainText("2/5");
   await expect(results).toContainText("Corrected evidence");
+  await expect(results).not.toContainText(/AI|Gemini|Staff reviewed/);
   published = false;
   await page.reload();
   await expect(results).toHaveCount(0);
   expect(state.writes).toEqual([]);
+});
+
+for (const jobStatus of ["pending", "processing", "failed", "cancelled"]) test(`warmup ${jobStatus} status uses neutral evaluation wording`, async ({ page, context }) => {
+  const state = await setup(page, context, { warmup: true });
+  state.progress.warmup = { id: submissionId, status: "submitted", jobStatus };
+  state.setSubmission({ stageId: "workflow-stage-warmup", stage: state.stages[3], status: "submitted", content: { briefId, deploymentUrl: "https://warmup.example.test", repositoryUrl: "https://github.com/synthetic/warmup" } });
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByRole("heading", { name: "Team warmup", exact: true })).toBeVisible();
+  await expect(page.getByText(/awaiting AI|AI evaluation|AI assessment|approved by AI/i)).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Submitted — awaiting evaluation" })).toBeVisible();
+  if (["failed", "cancelled"].includes(jobStatus)) await expect(page.getByRole("alert").filter({ hasText: "Your evaluation is awaiting review" })).toContainText("Your submission is saved");
 });

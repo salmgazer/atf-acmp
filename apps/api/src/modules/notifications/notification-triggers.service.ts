@@ -1,3 +1,4 @@
+import { publicReviewText } from "@/common/services/public-review-text";
 import { Injectable, Logger } from "@nestjs/common";
 import { NotificationsService } from "./notifications.service";
 import {
@@ -595,17 +596,17 @@ export class NotificationTriggersService {
     teamId: string;
     stageName: string;
     approvalNotes?: string;
-  }) {
+  }, options: { sendPush?: boolean } = {}) {
     return this.notificationsService.createBulk({
       recipientIds: params.teamMemberIds,
       recipientType: NotificationRecipientType.PARTICIPANT,
       type: NotificationType.SUBMISSION_APPROVED,
       title: "Submission Approved! 🎉",
-      body: `Your ${params.stageName} submission has been approved${params.approvalNotes ? ". Note: " + params.approvalNotes : ""}`,
+      body: `Your ${params.stageName} submission has been approved${params.approvalNotes ? ". Note: " + publicReviewText(params.approvalNotes) : ""}`,
       data: { teamId: params.teamId, stageName: params.stageName },
       actionUrl: `/participant/submissions`,
       priority: NotificationPriority.HIGH,
-    });
+    }, options);
   }
 
   async onSubmissionRejected(params: {
@@ -613,17 +614,17 @@ export class NotificationTriggersService {
     teamId: string;
     stageName: string;
     rejectionReason: string;
-  }) {
+  }, options: { sendPush?: boolean } = {}) {
     return this.notificationsService.createBulk({
       recipientIds: params.teamMemberIds,
       recipientType: NotificationRecipientType.PARTICIPANT,
       type: NotificationType.SUBMISSION_REJECTED,
       title: "Submission Not Approved",
-      body: `Your ${params.stageName} submission was not approved. Reason: ${params.rejectionReason}`,
-      data: { teamId: params.teamId, stageName: params.stageName, rejectionReason: params.rejectionReason },
+      body: `Your ${params.stageName} submission was not approved. Reason: ${publicReviewText(params.rejectionReason)}`,
+      data: { teamId: params.teamId, stageName: params.stageName, rejectionReason: publicReviewText(params.rejectionReason) },
       actionUrl: `/participant/submissions`,
       priority: NotificationPriority.HIGH,
-    });
+    }, options);
   }
 
   async onSubmissionReceived(params: {

@@ -13,12 +13,12 @@ import { StageExtensionControl } from "./stage-extension-control";
 
 type WorkflowStep = TeamWorkflowProgress["steps"][number];
 
-const proposalAiStatus: Record<string, string> = {
-  pending: "AI assessment queued.",
-  processing: "AI assessment in progress.",
-  completed: "AI assessment complete. ATF will review your proposal.",
-  failed: "Your proposal is saved and awaiting staff review.",
-  cancelled: "Your proposal is awaiting staff review.",
+const proposalReviewStatus: Record<string, string> = {
+  pending: "Assessment queued.",
+  processing: "Assessment in progress.",
+  completed: "Assessment complete. Awaiting result publication.",
+  failed: "Your proposal is saved and awaiting review.",
+  cancelled: "Your proposal is awaiting review.",
 };
 
 const submissionLabels = {
@@ -235,29 +235,19 @@ function StageCard({ step, state, progress }: {
             )}
             {proposal?.status && !state.locked && (
               <p className="font-semibold text-foreground">
-                {proposal.decisionSource === "ai" && proposal.status === "approved"
-                  ? "Proposal approved by AI"
-                  : proposal.decisionSource === "ai" && proposal.status === "rejected"
-                    ? "AI requested changes"
-                    : `Proposal ${proposal.status === "pending_approval" ? "submitted for review" : proposal.status.replace(/_/g, " ")}`}
+                {`Proposal ${proposal.status === "pending_approval" ? "awaiting result publication" : proposal.status.replace(/_/g, " ")}`}
               </p>
             )}
             {proposal?.rejectionReason && <Feedback label="Changes requested">{proposal.rejectionReason}</Feedback>}
-            {proposal?.aiReviewStatus && !proposal.decisionSource && (
-              <p role="status">
-                {progress.automaticProposalReview && ["failed", "cancelled"].includes(proposal.aiReviewStatus)
-                  ? "AI could not complete the review. Your proposal is saved. ATF can retry the evaluation."
-                  : progress.automaticProposalReview && proposal.aiReviewStatus === "completed"
-                    ? "Your proposal is saved and awaiting an automatic decision."
-                    : proposalAiStatus[proposal.aiReviewStatus]}
-              </p>
+            {proposal?.reviewStatus && !["approved", "rejected"].includes(proposal.status) && (
+              <p role="status">{proposalReviewStatus[proposal.reviewStatus]}</p>
             )}
           </>
         )}
 
         {step.key === "warmup" && (
           <>
-            {!state.locked && !step.completed && <p>Build and deploy ATF’s to-do-list exercise. Submit the web app URL and its public repository for AI evaluation.</p>}
+            {!state.locked && !step.completed && <p>Build and deploy ATF’s to-do-list exercise. Submit the web app URL and its public repository for evaluation.</p>}
             {warmup?.status === "pending_approval" && <p>Awaiting result publication.</p>}
             {warmup?.result && <Feedback label="Evaluation feedback">{warmup.result.summary}</Feedback>}
             {warmup?.rejectionReason && <Feedback label="Changes needed">{warmup.rejectionReason}</Feedback>}
