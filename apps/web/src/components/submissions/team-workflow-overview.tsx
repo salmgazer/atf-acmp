@@ -266,7 +266,7 @@ function StageCard({ step, state, progress }: {
 
         {step.key === "evaluation" && (
           <>
-            <p>No separate form is required.{!state.locked && " This stage completes when ATF verifies your warmup. The build stage also requires an approved proposal."}</p>
+            <p>No separate form is required.{!state.locked && " This stage completes when your passing warmup assessment is published. The build stage also requires an approved proposal."}</p>
             {proposal?.approvalNotes && <Feedback label="Feedback">{proposal.approvalNotes}</Feedback>}
           </>
         )}
