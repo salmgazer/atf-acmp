@@ -172,6 +172,9 @@ export class Evaluation extends BaseEntity {
 @Index(["createdAt"])
 @Index("evaluation_one_active_job", ["teamId", "stageId"], { unique: true, where: "status IN ('pending', 'processing') AND deleted_at IS NULL" })
 export class EvaluationJob extends BaseEntity {
+  @Column("uuid", { name: "reevaluation_request_id", nullable: true }) reevaluationRequestId?: string | null;
+  @ManyToOne("ReevaluationRequest") @JoinColumn({ name: "reevaluation_request_id", foreignKeyConstraintName: "evaluation_jobs_reevaluation_request_id_fkey" }) reevaluationRequest?: { id: string };
+
   @Column({ name: "submission_context", type: "jsonb", nullable: true })
   submissionContext?: { submissionId: string; submissionVersion: number };
 

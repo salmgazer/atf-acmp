@@ -68,6 +68,7 @@ import { PortalPageState } from "@/components/ui/portal-page";
 import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EvaluationHeader } from "./evaluation-header";
+import { ReevaluationBanner } from "./reevaluation-banner";
 import { QueueStatus } from "./queue-status";
 import { isProposalEvaluation, ProposalDecisionBadge } from "./proposal-decision";
 import {
@@ -258,6 +259,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
         queue={canManage && <QueueStatus cohortId={cohortId} stageId={selectedStageId} stageNumber={selectedStage?.number} />}
       />
 
+      {canManage && <ReevaluationBanner cohortId={cohortId} />}
       <EvaluationSpendSummary cohortId={cohortId} stageId={selectedStageId || undefined} />
 
       <Tabs value={activeTab} onValueChange={tab => { setActiveTab(tab); setSelectedEvaluations([]); }}>

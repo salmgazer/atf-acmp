@@ -170,7 +170,7 @@ function MentorDetailContent({ id }: { id: string }) {
                     ) : (
                       <>
                         <Clock className="h-4 w-4" />
-                        Fully booked
+                        Team capacity reached
                       </>
                     )}
                   </div>
@@ -302,10 +302,10 @@ function MentorDetailContent({ id }: { id: string }) {
                   You already have a claimed mentor
                 </p>
               )}
-              {canClaim && !mentor.isAvailable && (
+              {claimStatus?.mentorClaimUnlocked && !claimStatus?.hasClaim && !mentor.isAvailable && (
                 <p className="text-sm text-muted-foreground">
                   <Clock className="h-4 w-4 inline mr-1" />
-                  This mentor is fully booked
+                  This mentor has reached their team capacity
                 </p>
               )}
             </div>

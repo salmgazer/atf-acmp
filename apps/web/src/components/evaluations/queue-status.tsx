@@ -25,7 +25,7 @@ export function QueueStatus({ cohortId }: { cohortId: string; stageId?: string; 
           <RefreshCw aria-hidden className={cn("size-3.5", isFetching && "motion-safe:animate-spin")} />
         </Button>
       </div>
-      <div className="grid gap-3 border-t border-border/70 p-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3 border-t border-border/70 p-4">
         {queues.map(queue => <article key={queue.stageId} aria-label={`Stage ${queue.stageNumber} queue`} className="min-w-0 rounded-xl border bg-card p-4">
           <div className="flex items-start justify-between gap-2">
             <div><p className="text-xs font-semibold text-muted-foreground">Stage {queue.stageNumber}</p><h3 className="mt-1 text-sm font-semibold">{queue.stageName}</h3></div>

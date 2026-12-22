@@ -1,8 +1,9 @@
 import { IsInt as QueryIsInt, Min as QueryMin, Max as QueryMax } from "class-validator";
 import { StrictBoolean } from "@/common/decorators/query-value.decorator";
-import { TeamBriefPreference } from "@acmp/shared";
+import { TEAM_PROGRAMME_STAGES, TEAM_STAGE_STATES, type TeamProgrammeStage, type TeamProgrammeProgress, TeamBriefPreference } from "@acmp/shared";
 import { cleanTeamName } from "@/common/services/team-names";
 import {
+  IsIn,
   IsString,
   IsOptional,
   IsUUID,
@@ -41,6 +42,10 @@ export class UpdateTeamRecruitmentDto {
 }
 
 export class TeamQueryDto {
+  @IsOptional() @IsBoolean() @StrictBoolean() includeProgramme?: boolean;
+  @IsOptional() @IsIn(TEAM_PROGRAMME_STAGES.map(s => s.key)) programmeStage?: TeamProgrammeStage;
+  @IsOptional() @IsIn(Object.keys(TEAM_STAGE_STATES)) stageState?: TeamProgrammeProgress['state'];
+  @IsOptional() @IsIn(['published', 'unpublished']) publication?: 'published' | 'unpublished';
   @IsOptional() @IsString() group?: string;
   @IsOptional() @IsBoolean() @StrictBoolean() ungrouped?: boolean;
 
@@ -96,7 +101,9 @@ export class TeamQueryDto {
 
 export class PaginatedTeamsDto {
   @ApiProperty({ type: [Object] })
-  data: Team[];
+  data: (Team & { programme?: TeamProgrammeProgress })[];
+
+  stageCounts?: Partial<Record<TeamProgrammeStage, number>>;
 
   @ApiProperty()
   total: number;

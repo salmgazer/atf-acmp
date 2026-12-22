@@ -76,6 +76,7 @@ describe("EvaluationsService", () => {
     delete (mockEvaluation as any).scoringRubric;
     mockEvaluation.stage = { evaluationCriteria: [{ id: "c1", name: "Criterion 1", maxScore: 10, weight: 100 }] };
     evaluationRepo = createMockRepository();
+    evaluationRepo.manager.update = jest.fn().mockResolvedValue({ affected: 0 });
     const defaultQb = createMockQueryBuilder();
     defaultQb.getExists = jest.fn().mockResolvedValue(true);
     evaluationRepo.createQueryBuilder.mockReturnValue(defaultQb);

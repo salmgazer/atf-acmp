@@ -1,0 +1,82 @@
+import { test, expect, type Page, type BrowserContext } from '@playwright/test';
+const cohortId = '599653e3-5625-4d6b-b700-018259e3bb11';
+async function setup(page: Page, context: BrowserContext) {
+  const user = { id: 'synthetic-staff', role: 'super_admin', firstName: 'Synthetic', email: 'synthetic@example.test' };
+  await context.addCookies([{ name: 'auth_token', value: 'test-token', url: 'http://localhost:63781' }, { name: 'auth_portal', value: 'staff', url: 'http://localhost:63781' }]);
+  await page.addInitScript(({ user, cohortId }) => {
+    localStorage.setItem('auth_token', 'test-token');
+    localStorage.setItem('acmp-auth-store', JSON.stringify({ state: { user, token: 'test-token', portal: 'staff', isAuthenticated: true }, version: 0 }));
+    localStorage.setItem('acmp-staff-cohort-store', JSON.stringify({ state: { globalCohortId: cohortId }, version: 0 }));
+  }, { user, cohortId });
+  const requests: URL[] = [], errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url()), path = url.pathname;
+    let data: any = [];
+    if (path.endsWith('/auth/me')) data = user;
+    else if (path.endsWith('/cohorts')) data = { data: [{ id: cohortId, name: 'Synthetic programme', status: 'active' }], total: 1 };
+    else if (path.endsWith('/teams')) {
+      requests.push(url);
+      const key = url.searchParams.get('programmeStage') || 'proposal';
+      const state = url.searchParams.get('stageState') || 'awaiting_review', publication = url.searchParams.get('publication') || 'unpublished';
+      const name = key === 'warmup' ? 'Team warmup' : 'Submit a proposal';
+      data = { data: [{ id: 'synthetic-team', name: 'Synthetic Review Team', cohortId, inviteCode: 'SYNTHET1', status: 'forming', members: [], createdAt: '2026-12-22T08:00:00Z', programme: { key, name, number: key === 'warmup' ? 4 : 3, state, publication, warmupAvailable: key === 'proposal' } }], total: 21, totalPages: url.searchParams.get('limit') === '500' ? 1 : 2, stageCounts: { proposal: 20, warmup: 1 } };
+    } else if (path.endsWith('/teams/statistics')) data = { total: 21, forming: 21, active: 0, withBrief: 21, averageMembers: 4 };
+    else if (path.endsWith('/participants/statistics')) data = { ready: 0 };
+    else if (path.endsWith('/deadline-requests') || path.endsWith('/formation/report')) data = { data: [], total: 0, summary: {} };
+    else if (path.endsWith('/formation/preview')) data = null;
+    else if (path.endsWith('/unread-count')) data = { count: 0 };
+    await route.fulfill({ json: data });
+  });
+  await page.goto('/staff/teams');
+  await expect(page.getByRole('link', { name: 'Synthetic Review Team', exact: true })).toBeVisible();
+  return { requests, errors };
+}
+for (const mobile of [false, true]) test(`stage filters narrow independently and clear dependent filters ${mobile ? 'mobile' : 'desktop'}`, async ({ page, context }) => {
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+  const { requests, errors } = await setup(page, context);
+  await expect(page.getByRole('columnheader', { name: 'Current stage', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Warmup also available', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Current stage', { exact: true }).selectOption('proposal');
+  await expect.poll(() => requests.at(-1)?.searchParams.get('programmeStage')).toBe('proposal');
+  expect(requests.at(-1)?.searchParams.has('stageState')).toBe(false);
+  expect(requests.at(-1)?.searchParams.has('publication')).toBe(false);
+  await page.getByLabel('Stage state', { exact: true }).selectOption('approved');
+  await page.getByLabel('Publication', { exact: true }).selectOption('unpublished');
+  await expect.poll(() => requests.at(-1)?.searchParams.get('publication')).toBe('unpublished');
+  expect(requests.at(-1)?.searchParams.get('stageState')).toBe('approved');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get('page')).toBe('2');
+  expect(requests.at(-1)?.searchParams.get('programmeStage')).toBe('proposal');
+  await page.getByLabel('Current stage', { exact: true }).selectOption('problem');
+  await expect(page.getByLabel('Stage state', { exact: true })).toHaveValue('all');
+  await expect(page.getByLabel('Publication', { exact: true })).toHaveCount(0);
+  await expect.poll(() => requests.at(-1)?.searchParams.get('page')).toBe('1');
+  expect(requests.at(-1)?.searchParams.has('stageState')).toBe(false);
+  expect(requests.at(-1)?.searchParams.has('publication')).toBe(false);
+  await page.getByLabel('Stage state', { exact: true }).selectOption('own_changes');
+  await expect.poll(() => requests.at(-1)?.searchParams.get('stageState')).toBe('own_changes');
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(page.getByLabel('Current stage', { exact: true })).toHaveValue('all');
+  expect(errors).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (!mobile) await page.screenshot({ path: '/private/tmp/team-programme-desktop.png', fullPage: true });
+});
+test('exports all matching teams with the stage and dependent filters', async ({ page, context }) => {
+  const { requests, errors } = await setup(page, context);
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Current stage', { exact: true }).selectOption('warmup');
+  await page.getByLabel('Stage state', { exact: true }).selectOption('changes_requested');
+  await page.getByLabel('Publication', { exact: true }).selectOption('published');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toContain('teams_Synthetic_programme');
+  const exportRequest = requests.find(r => r.searchParams.get('limit') === '500')!;
+  expect(Object.fromEntries(exportRequest.searchParams)).toMatchObject({ includeProgramme: 'true', programmeStage: 'warmup', stageState: 'changes_requested', publication: 'published', cohortId });
+  const stream = await file.createReadStream(); let csv = ''; for await (const chunk of stream!) csv += chunk.toString();
+  expect(csv).toContain('Current Stage,Stage State,Publication'); expect(csv).toContain('4. Team warmup,Changes requested,published');
+  expect(errors).toEqual([]);
+});

@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StageCountdown } from "./stage-countdown";
+import { ReevaluationRequestControl } from "./reevaluation-request";
 import { PublishedEvaluation } from "./published-evaluation";
 
 export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
@@ -97,7 +98,7 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
         <ParticipantPageHeader title="Team warmup" description="Build and deploy the ATF to-do list web app with user accounts." />
         <StageCountdown timing={stage.data.teamTiming} deadline={stage.data.deadline} completed={step?.completed} />
       </div>
-      <PublishedEvaluation stageId={stageId} />
+      <PublishedEvaluation stageId={stageId} /><ReevaluationRequestControl stageId={stageId} eligible={!!submission.data?.submittedAt} />
       <section className="space-y-3 rounded-xl border p-5">
         {stage.data.requirements.exerciseUrl ? (
           <a href={stage.data.requirements.exerciseUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">Open the ATF warmup exercise</a>

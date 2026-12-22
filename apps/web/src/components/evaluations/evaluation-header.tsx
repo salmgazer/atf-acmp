@@ -12,7 +12,7 @@ export function EvaluationHeader({ action, queue }: { action?: ReactNode; queue?
       />
       <div aria-hidden className="pointer-events-none absolute -left-5 -top-24 -z-10 size-80 rounded-full border border-primary/10 before:absolute before:inset-8 before:rounded-full before:border before:border-primary/10 after:absolute after:inset-16 after:rounded-full after:border after:border-primary/10" />
 
-      <div className={cn("grid items-center gap-5 p-5 sm:p-7", queue && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] xl:gap-8")}>
+      <div className={cn("grid items-center gap-5 p-5 sm:p-7", queue && "xl:grid-cols-[minmax(0,3fr)_minmax(0,7fr)] xl:gap-8")}>
         <div className="min-w-0">
           <span className="mb-4 grid size-11 place-items-center rounded-xl border border-primary/15 bg-primary/10 text-primary dark:text-rose-300">
             <Bot aria-hidden className="size-5" />

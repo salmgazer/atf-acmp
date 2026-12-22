@@ -152,6 +152,15 @@ describe("EvaluationProcessor", () => {
     attemptsMade,
   } as Job<EvaluationJobData>);
 
+  it("accepts an approved warmup only through a staff-authorized re-evaluation job", async () => {
+    stageRepo.findOne.mockResolvedValue({ ...mockStage, workflowKey: "warmup" });
+    submissionRepo.findOne.mockResolvedValue({ ...mockSubmission, status: SubmissionStatus.APPROVED });
+    evaluationJobRepo.findOne.mockResolvedValue({ id: "job-1", status: EvaluationJobStatus.PENDING, reevaluationRequestId: "request-1" });
+    const warmup = jest.spyOn(processor as any, "evaluateWarmup").mockResolvedValue(undefined);
+    await processor.process({ id: "bull-job-1", data: mockJobData, attemptsMade: 0 } as any);
+    expect(warmup).toHaveBeenCalled();
+  });
+
   describe("process", () => {
     it("holds a proposal when only warmup is active without using an attempt or AI", async () => {
       evaluationJobRepo.manager.findOne = jest.fn().mockResolvedValue({ isActive: true, cohortId: "cohort-1", stageId: "warmup-stage" });
