@@ -79,16 +79,17 @@ export class EvaluationsController {
   }
 
   @Post("queue/pause")
+  @Audit({ action: AuditAction.UPDATE, entityType: "EvaluationQueue", getDescription: () => "Paused evaluation processing for one cohort stage" })
   @ApiOperation({ summary: "Pause the evaluation queue" })
   @ApiResponse({ status: 200, description: "Queue paused" })
-  async pauseQueue() {
-    await this.evaluationsService.pauseQueue();
+  async pauseQueue(@Body() dto: EvaluationStageScopeDto) {
+    await this.evaluationsService.pauseQueue(dto);
     return { message: "Queue paused" };
   }
 
   @Post("queue/resume")
   @Audit({ action: AuditAction.UPDATE, entityType: "EvaluationQueue", getDescription: () => "Activated evaluation processing for one cohort stage" })
-  @ApiOperation({ summary: "Activate only the selected cohort/stage evaluation queue" })
+  @ApiOperation({ summary: "Activate the selected stage independently of other queues" })
   @ApiResponse({ status: 200, description: "Queue resumed" })
   async resumeQueue(@Body() dto: EvaluationStageScopeDto) {
     await this.evaluationsService.resumeQueue(dto);
