@@ -214,7 +214,11 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     for (const item of [available, full, active, deleted]) await db.getRepository(Mentor).update(item.mentor.id, { company: marker, maxTeams: 1 });
     await db.getRepository(Mentor).softDelete(deleted.mentor.id);
     const team = await db.getRepository(Team).save({ name: "Capacity batch team", cohortId: cohort.id, inviteCode: randomUUID() });
+    // Preserve a historical assignment while testing an imported mentor's resend filters.
+    // New assignments themselves require the mentor to be active.
+    await db.getRepository(Mentor).update(full.mentor.id, { status: MentorStatus.ACTIVE });
     await db.getRepository(MentorAssignment).save({ mentorId: full.mentor.id, teamId: team.id, isActive: true });
+    await db.getRepository(Mentor).update(full.mentor.id, { status: MentorStatus.IMPORTED });
     const queue = { add: jest.fn(async (_name: string, _data: any) => ({ id: randomUUID() })) };
     const bulk = new MentorInvitesService(db.getRepository(Mentor), queue as any, { requireDeliveryConfiguration: () => {} } as any);
     await bulk.resendImported({ cohortId: cohort.id, search: marker, hasCapacity: true }, "manager");

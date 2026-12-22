@@ -1,9 +1,9 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
 const participantId = "mentor-gate-lead", teamId = "mentor-gate-team", mentorId = "mentor-gate-mentor", cohortId = "mentor-gate-cohort", claimId = "mentor-gate-claim";
-async function setup(page: Page, context: BrowserContext, options: { unlocked?: boolean; claimed?: boolean; failStatus?: boolean; canSwap?: boolean } = {}) {
+async function setup(page: Page, context: BrowserContext, options: { unlocked?: boolean; claimed?: boolean; failStatus?: boolean; canSwap?: boolean; availableClaimSlots?: number } = {}) {
   const user = { id: participantId, participantId, participant: { id: participantId, cohortId }, cohortId, role: "participant", email: "synthetic@example.test", firstName: "Synthetic", lastName: "Lead", country: "Ghana", onboardingComplete: true, mustChangePassword: false, builderConfirm: true, skills: [], interests: [] };
-  const mentor = { id: mentorId, firstName: "Synthetic", lastName: "Mentor", company: "Example", title: "Engineer", bio: "Guides teams", capabilities: [], expertise: [], isAvailable: true, availableClaimSlots: 3 };
+  const mentor = { id: mentorId, firstName: "Synthetic", lastName: "Mentor", company: "Example", title: "Engineer", bio: "Guides teams", capabilities: [], expertise: [], isAvailable: options.availableClaimSlots !== 0, availableClaimSlots: options.availableClaimSlots ?? 3 };
   const replacement = { ...mentor, id: "replacement-mentor", firstName: "Ada", lastName: "Okafor" };
   const team = { id: teamId, name: "Synthetic mentor team", cohortId, briefId: "mentor-gate-brief", briefTitle: "Example problem", briefPreference: "partner", status: "forming" };
   const claim = { id: claimId, mentorId, teamId, status: "active", sessionCount: 0, swapUsed: false, claimedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 14 * 86400000).toISOString(), mentor, scheduledSessions: [] };
@@ -136,4 +136,13 @@ test("the swap directory excludes the current mentor and updates the session car
   expect((await swap).postDataJSON()).toEqual({ newMentorId: "replacement-mentor" });
   await expect(page.getByRole("region", { name: "Your team’s mentor" }).getByRole("heading", { name: "Ada Okafor" })).toBeVisible();
   await expect(directory).toHaveCount(0);
+});
+
+test("reaching mentor team capacity is distinguished from booked appointments", async ({ page, context }) => {
+  const state = await setup(page, context, { unlocked: true, availableClaimSlots: 0 });
+  await page.goto(`/participant/mentors/${mentorId}`);
+  await expect(page.getByRole('button', { name: 'Claim This Mentor', exact: true })).toBeDisabled();
+  await expect(page.getByText('This mentor has reached their team capacity', { exact: true })).toBeVisible();
+  await expect(page.getByText('3 Sessions', { exact: true })).toBeVisible();
+  expect(state.errors).toEqual([]);
 });

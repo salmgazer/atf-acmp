@@ -1,3 +1,4 @@
+import { mentorConnectionCounts } from "@/common/services/mentor-capacity";
 import {
   Injectable,
   NotFoundException,
@@ -287,20 +288,8 @@ export class MentorsService {
     }
 
     if (query.hasCapacity !== undefined) {
-      // Subquery to count active assignments
-      const subQuery = qb
-        .subQuery()
-        .select("COUNT(*)")
-        .from(MentorAssignment, "ma")
-        .where("ma.mentor_id = mentor.id")
-        .andWhere("ma.is_active = true")
-        .getQuery();
-
-      if (query.hasCapacity) {
-        qb.andWhere(`(${subQuery}) < mentor.max_teams`);
-      } else {
-        qb.andWhere(`(${subQuery}) >= mentor.max_teams`);
-      }
+      const used = "acmp_mentor_connected_team_count(mentor.id, NULL::uuid)";
+      qb.andWhere(query.hasCapacity ? `${used} < mentor.max_teams` : `${used} >= mentor.max_teams`);
     }
 
     qb.orderBy("mentor.lastName", "ASC")
@@ -357,6 +346,7 @@ export class MentorsService {
       .groupBy("payment.mentorId")
       .getRawMany();
 
+    const connectionCounts = await mentorConnectionCounts(this.mentorRepository.manager, mentorIds);
     // Create lookup maps
     const confirmedMap = new Map(confirmedSessionCounts.map(r => [r.mentorId, parseInt(r.count)]));
     const completedMap = new Map(completedSessionCounts.map(r => [r.mentorId, parseInt(r.count)]));
@@ -375,6 +365,8 @@ export class MentorsService {
 
       return {
         ...mentor,
+        assignedTeamsCount: connectionCounts.get(mentor.id) || 0,
+        availableSlots: Math.max(0, mentor.maxTeams - (connectionCounts.get(mentor.id) || 0)),
         confirmedSessions,
         completedSessions,
         sessionRate,
@@ -672,8 +664,8 @@ export class MentorsService {
     const mentor = await this.findOne(mentorId);
 
     // Check capacity
-    const activeAssignments = mentor.assignments?.filter((a) => a.isActive) || [];
-    if (activeAssignments.length >= mentor.maxTeams) {
+    const connections = await mentorConnectionCounts(this.mentorRepository.manager, [mentorId], dto.teamId);
+    if ((connections.get(mentorId) || 0) >= mentor.maxTeams) {
       throw new BadRequestException("Mentor has reached maximum team capacity");
     }
 
@@ -989,12 +981,16 @@ export class MentorsService {
       relations: ["assignments"],
     });
 
+    const connectionCounts = await mentorConnectionCounts(this.mentorRepository.manager, mentors.map(m => m.id));
     let totalCapacity = 0;
     let assignedTeams = 0;
+    let availableSlots = 0;
 
     for (const mentor of mentors) {
       totalCapacity += mentor.maxTeams;
-      assignedTeams += mentor.assignments?.filter((a) => a.isActive)?.length || 0;
+      const used = connectionCounts.get(mentor.id) || 0;
+      assignedTeams += used;
+      availableSlots += Math.max(0, mentor.maxTeams - used);
     }
 
     // Session stats
@@ -1013,7 +1009,7 @@ export class MentorsService {
       imported,
       totalCapacity,
       assignedTeams,
-      availableSlots: totalCapacity - assignedTeams,
+      availableSlots,
       averageTeamsPerMentor: total > 0 ? Math.round((assignedTeams / total) * 10) / 10 : 0,
       totalSessions: parseInt(sessionStats?.totalSessions || "0"),
       totalSessionHours: Math.round((parseInt(sessionStats?.totalMinutes || "0") / 60) * 10) / 10,
@@ -1027,8 +1023,9 @@ export class MentorsService {
       order: { lastName: "ASC", firstName: "ASC" },
     });
 
+    const connectionCounts = await mentorConnectionCounts(this.mentorRepository.manager, mentors.map(m => m.id));
     return mentors.map((mentor) => {
-      const assignedTeams = mentor.assignments?.filter((a) => a.isActive)?.length || 0;
+      const assignedTeams = connectionCounts.get(mentor.id) || 0;
       return {
         mentorId: mentor.id,
         mentorName: `${mentor.firstName} ${mentor.lastName}`,
@@ -1068,15 +1065,16 @@ export class MentorsService {
 
     const mentors = await qb.getMany();
 
+    const connectionCounts = await mentorConnectionCounts(this.mentorRepository.manager, mentors.map(m => m.id));
     // Filter by capacity and sort by available slots (descending)
     return mentors
       .filter((m) => {
-        const assigned = m.assignments?.filter((a) => a.isActive)?.length || 0;
+        const assigned = connectionCounts.get(m.id) || 0;
         return assigned < m.maxTeams;
       })
       .sort((a, b) => {
-        const aAvailable = a.maxTeams - (a.assignments?.filter((x) => x.isActive)?.length || 0);
-        const bAvailable = b.maxTeams - (b.assignments?.filter((x) => x.isActive)?.length || 0);
+        const aAvailable = a.maxTeams - (connectionCounts.get(a.id) || 0);
+        const bAvailable = b.maxTeams - (connectionCounts.get(b.id) || 0);
         return bAvailable - aAvailable;
       })
       .slice(0, 5);

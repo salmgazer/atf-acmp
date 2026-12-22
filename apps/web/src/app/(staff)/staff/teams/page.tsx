@@ -2,7 +2,7 @@
 import { ViewAsParticipant } from "@/components/participants/view-as-participant";
 import { useAdminStageExtensions } from "@/lib/api/hooks/use-stage-extensions";
 import { FormationSettingsPanel, FormationPolicySummary } from "@/components/teams/formation-settings";
-import { BUILDER_STATUS_LABELS, type FormationSettings } from "@acmp/shared";
+import { TEAM_PROGRAMME_STAGES, TEAM_STAGE_STATES, TEAM_STAGE_STATE_OPTIONS, type TeamProgrammeStage, type TeamProgrammeProgress, BUILDER_STATUS_LABELS, type FormationSettings } from "@acmp/shared";
 import { InactiveTeams } from "@/components/teams/staff-team-workflow";
 import { FormationParticipantReport } from '@/components/teams/formation-participant-report';
 import { useFormationReport } from '@/lib/api/hooks/use-formation-report';
@@ -19,7 +19,6 @@ import {
   useTeamStatistics,
   useAdminRemovalRequests,
   type Team,
-  type TeamStatus,
 } from "@/lib/api/hooks/use-teams";
 import { useCohorts } from "@/lib/api/hooks/use-cohorts";
 import { useParticipantStatistics } from "@/lib/api/hooks/use-participants";
@@ -44,11 +43,7 @@ import { Separator } from "@/components/ui/separator";
 import {
   Search,
   Users,
-  Clock,
   CheckCircle,
-  Send,
-  Award,
-  XCircle,
   Eye,
   Loader2,
   SlidersHorizontal,
@@ -63,32 +58,11 @@ import { toast } from "sonner";
 import { api } from "@/lib/api/client";
 import { format } from "date-fns";
 
-const statusConfig: Record<
-  TeamStatus,
-  { label: string; bgClass: string; textClass: string; icon: typeof CheckCircle }
-> = {
-  forming: { label: "Forming", bgClass: "bg-amber-500/15", textClass: "text-amber-600", icon: Clock },
-  active: { label: "Active", bgClass: "bg-emerald-500/15", textClass: "text-emerald-600", icon: CheckCircle },
-  submitted: { label: "Submitted", bgClass: "bg-blue-500/15", textClass: "text-blue-600", icon: Send },
-  evaluated: { label: "Evaluated", bgClass: "bg-purple-500/15", textClass: "text-purple-600", icon: Award },
-  disqualified: { label: "Disqualified", bgClass: "bg-red-500/15", textClass: "text-red-600", icon: XCircle },
-};
-
-const statusTabs: { value: TeamStatus | "all"; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "forming", label: "Forming" },
-  { value: "active", label: "Active" },
-  { value: "submitted", label: "Submitted" },
-  { value: "evaluated", label: "Evaluated" },
-  { value: "disqualified", label: "Disqualified" },
-];
-
 function TeamRow({ team }: { team: Team }) {
   const lead = team.members?.find(member => member.role === "lead" && member.status === "confirmed" && member.participant);
   const confirmedCount = team.members?.filter(member => member.status === "confirmed").length ?? team.memberCount ?? 0;
   const pendingCount = team.members?.filter(member => member.status === "pending").length || 0;
-  const config = statusConfig[team.status];
-  const StatusIcon = config.icon;
+  const progress = team.programme;
 
   return (
     <tr className="border-b border-border/50 hover:bg-muted transition-colors">
@@ -128,10 +102,13 @@ function TeamRow({ team }: { team: Team }) {
         )}
       </td>
       <td className="p-4">
-        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${config.bgClass} ${config.textClass}`}>
-          <StatusIcon className="h-3 w-3" />
-          {config.label}
-        </span>
+        <div className="min-w-[190px] space-y-1.5">
+          <Badge variant="outline" className={progress?.key === 'completed' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-blue-500/20 bg-blue-500/5 text-blue-700 dark:text-blue-300'}>
+            {progress ? `${progress.number ? `${progress.number}. ` : ''}${progress.name}` : 'Progress unavailable'}
+          </Badge>
+          {progress && <p className="text-xs text-muted-foreground">{TEAM_STAGE_STATES[progress.state]}{progress.publication ? ` · ${progress.publication === 'published' ? 'Published' : 'Unpublished'}` : ''}</p>}
+          {progress?.warmupAvailable && <p className="text-xs text-muted-foreground">Warmup also available</p>}
+        </div>
       </td>
       <td className="p-4 text-sm text-muted-foreground">
         {format(new Date(team.createdAt), "MMM d, yyyy")}
@@ -151,7 +128,9 @@ function TeamRow({ team }: { team: Team }) {
 
 function TeamsContent() {
   const canManage = useStaffPermission("manage");
-  const [statusFilter, setStatusFilter] = useState<TeamStatus | "all">("all");
+  const [stageFilter, setStageFilter] = useState<TeamProgrammeStage | 'all'>('all');
+  const [stageState, setStageState] = useState<TeamProgrammeProgress['state'] | 'all'>('all');
+  const [publication, setPublication] = useState<'published' | 'unpublished' | 'all'>('all');
   const [search, setSearch] = useState("");
   const [selectedCohortId, setSelectedCohortId] = useState<string | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
@@ -181,8 +160,11 @@ function TeamsContent() {
   // Use local cohort if explicitly set, otherwise fall back to global
   const effectiveCohortId = selectedCohortId ?? globalCohortId ?? undefined;
 
-  const { data: teamsData, isLoading } = useTeams({
-    status: statusFilter === "all" ? undefined : statusFilter,
+  const { data: teamsData, isLoading, isError, refetch } = useTeams({
+    includeProgramme: true,
+    programmeStage: stageFilter === 'all' ? undefined : stageFilter,
+    stageState: stageFilter === 'all' || stageState === 'all' ? undefined : stageState,
+    publication: stageFilter === 'all' || publication === 'all' ? undefined : publication,
     search: search || undefined,
     cohortId: effectiveCohortId,
     hasbrief: briefFilter === "all" ? undefined : briefFilter === "with",
@@ -201,6 +183,7 @@ function TeamsContent() {
   const finalizeFormationMutation = useFinalizeTeamFormation();
   const clearFormationMutation = useClearTeamFormationPreview();
 
+  useEffect(() => { setStageState('all'); setPublication('all'); setPage(1); }, [effectiveCohortId]);
   const teams = teamsData?.data || [];
   const totalPages = teamsData?.totalPages || 1;
   const pendingRemovalCount = removalRequests?.length || 0;
@@ -226,7 +209,9 @@ function TeamsContent() {
   };
 
   const activeFilterCount = [
-    statusFilter !== "all",
+    stageFilter !== 'all',
+    stageState !== 'all',
+    publication !== 'all',
     selectedCohortId !== null && selectedCohortId !== globalCohortId,
     briefFilter !== "all",
   ].filter(Boolean).length;
@@ -234,7 +219,7 @@ function TeamsContent() {
   const hasActiveFilters = activeFilterCount > 0;
 
   const clearFilters = () => {
-    setStatusFilter("all");
+    setStageFilter('all'); setStageState('all'); setPublication('all');
     setSelectedCohortId(null);
     setBriefFilter("all");
     setPage(1);
@@ -244,7 +229,10 @@ function TeamsContent() {
     setIsExporting(true);
     try {
       const params = new URLSearchParams();
-      if (statusFilter !== "all") params.set("status", statusFilter);
+      params.set('includeProgramme', 'true');
+      if (stageFilter !== 'all') params.set('programmeStage', stageFilter);
+      if (stageFilter !== 'all' && stageState !== 'all') params.set('stageState', stageState);
+      if (stageFilter !== 'all' && publication !== 'all') params.set('publication', publication);
       if (search) params.set("search", search);
       if (effectiveCohortId) params.set("cohortId", effectiveCohortId);
       if (briefFilter !== "all") params.set("hasbrief", briefFilter === "with" ? "true" : "false");
@@ -274,7 +262,9 @@ function TeamsContent() {
         "Brief",
         "Partner",
         "Mentor",
-        "Status",
+        "Current Stage",
+        "Stage State",
+        "Publication",
         "GitHub Repo",
         "Created At",
       ];
@@ -288,7 +278,9 @@ function TeamsContent() {
         t.brief?.title || "",
         t.brief?.organization?.name || "",
         t.mentor ? `${t.mentor.firstName} ${t.mentor.lastName}` : "",
-        t.status,
+        t.programme ? `${t.programme.number ? `${t.programme.number}. ` : ''}${t.programme.name}` : '',
+        t.programme ? TEAM_STAGE_STATES[t.programme.state] : '',
+        t.programme?.publication || '',
         t.githubRepoUrl || "",
         format(new Date(t.createdAt), "yyyy-MM-dd HH:mm:ss"),
       ]);
@@ -355,8 +347,8 @@ function TeamsContent() {
         <dl aria-label="Team summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-5">
           {[
             { label: "Total teams", value: stats?.total || 0, color: "text-foreground" },
-            { label: "Active", value: stats?.active || 0, color: "text-emerald-600" },
-            { label: "Forming", value: stats?.forming || 0, color: "text-amber-600" },
+            { label: "Choosing a problem", value: teamsData?.stageCounts?.problem || 0, color: "text-blue-600" },
+            { label: "Proposal stage", value: teamsData?.stageCounts?.proposal || 0, color: "text-amber-600" },
             { label: "With brief", value: stats?.withBrief || 0, color: "text-blue-600" },
             { label: "Avg members", value: stats?.averageMembers || 0, color: "text-foreground" },
           ].map((metric, index) => <div key={metric.label} className={`bg-card px-4 py-3 ${index === 4 ? "col-span-2 sm:col-span-1" : ""}`}>
@@ -384,8 +376,9 @@ function TeamsContent() {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              className="w-full h-10 pl-11 pr-4 text-sm bg-transparent border border-border rounded-full focus:border-zinc-400 focus:outline-none placeholder:text-muted-foreground"
+              className="w-full h-10 pl-11 pr-24 text-sm bg-transparent border border-border rounded-full focus:border-zinc-400 focus:outline-none placeholder:text-muted-foreground"
             />
+            <span aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">{teamsData ? `${teamsData.total} teams` : ''}</span>
           </div>
           <button
             aria-expanded={showFilters}
@@ -422,27 +415,28 @@ function TeamsContent() {
         {/* Collapsible Filter Row */}
         {showFilters && (
           <div id="team-filters" className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-muted border border-border/50">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-muted-foreground">Status:</span>
-              <div className="flex flex-wrap gap-1">
-                {statusTabs.map((tab) => (
-                  <button
-                    key={tab.value}
-                    onClick={() => {
-                      setStatusFilter(tab.value);
-                      setPage(1);
-                    }}
-                    className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
-                      statusFilter === tab.value
-                        ? "bg-zinc-900 text-white"
-                        : "bg-card text-muted-foreground border border-border hover:bg-muted"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Current stage
+              <select aria-label="Current stage" value={stageFilter} onChange={e => { setStageFilter(e.target.value as TeamProgrammeStage | 'all'); setStageState('all'); setPublication('all'); setPage(1); }} className="h-9 max-w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground">
+                <option value="all">All stages</option>
+                {TEAM_PROGRAMME_STAGES.map(stage => <option key={stage.key} value={stage.key}>{stage.number ? `${stage.number}. ` : ''}{stage.name}{teamsData?.stageCounts ? ` (${teamsData.stageCounts[stage.key] || 0})` : ''}</option>)}
+              </select>
+            </label>
+            {stageFilter !== 'all' && TEAM_STAGE_STATE_OPTIONS[stageFilter].length > 1 && <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Stage state
+              <select aria-label="Stage state" value={stageState} onChange={e => { setStageState(e.target.value as typeof stageState); setPage(1); }} className="h-9 rounded-lg border border-border bg-card px-3 text-sm text-foreground">
+                <option value="all">All states</option>
+                {TEAM_STAGE_STATE_OPTIONS[stageFilter].map(state => <option key={state} value={state}>{TEAM_STAGE_STATES[state]}</option>)}
+              </select>
+            </label>}
+            {['proposal', 'warmup', 'build'].includes(stageFilter) && <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Publication
+              <select aria-label="Publication" value={publication} onChange={e => { setPublication(e.target.value as typeof publication); setPage(1); }} className="h-9 rounded-lg border border-border bg-card px-3 text-sm text-foreground">
+                <option value="all">All publication states</option><option value="published">Published</option><option value="unpublished">Unpublished</option>
+              </select>
+            </label>}
+            <p className="basis-full text-xs text-muted-foreground">Shows each team’s earliest unfinished stage. Approved published work moves a team forward; an unpublished approval stays on its current stage. Warmup may be available alongside proposal review.</p>
+            {(stageFilter === 'evaluation' || stageFilter === 'team') && <p className="basis-full text-xs text-muted-foreground">{stageFilter === 'evaluation' ? 'Pass evaluation completes automatically when the published warmup passes; teams then move to Build and submit.' : 'Form a team completes when a team has confirmed members. Teams still needing registration appear under Choose a problem.'}</p>}
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium text-muted-foreground">Cohort:</span>
               <select
@@ -487,11 +481,14 @@ function TeamsContent() {
           </div>
         )}
 
+        <p aria-live="polite" className="sr-only">{teamsData ? `${teamsData.total} matching team${teamsData.total === 1 ? '' : 's'}` : 'Loading teams…'}</p>
         {/* Table */}
         {isLoading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
+        ) : isError ? (
+          <div role="alert" className="rounded-xl border border-border bg-card p-8 text-center"><p>Unable to load team progress. Please try again.</p><Button variant="outline" className="mt-3" onClick={() => void refetch()}>Try again</Button></div>
         ) : teams.length === 0 ? (
           <div className="rounded-xl border border-border bg-card p-12 text-center">
             <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-xl bg-muted">
@@ -499,9 +496,7 @@ function TeamsContent() {
             </div>
             <h3 className="mt-4 text-lg font-medium text-foreground">No teams found</h3>
             <p className="mt-2 text-sm text-muted-foreground">
-              {search
-                ? "No teams match your search criteria."
-                : "Teams will appear here once participants form them."}
+              {search || hasActiveFilters ? "No teams match these filters. Try another stage or clear the filters." : "Teams will appear here once participants form them."}
             </p>
           </div>
         ) : (
@@ -513,7 +508,7 @@ function TeamsContent() {
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Team</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Members</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Brief</th>
-                    <th className="text-left p-4 text-sm font-medium text-muted-foreground">Status</th>
+                    <th className="text-left p-4 text-sm font-medium text-muted-foreground">Current stage</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Created</th>
                     <th className="text-left p-4 text-sm font-medium text-muted-foreground">Actions</th>
                   </tr>

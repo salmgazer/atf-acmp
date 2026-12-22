@@ -1,3 +1,4 @@
+import { ReevaluationRequest } from "@/database/entities/reevaluation-request.entity";
 import { inspectWarmupDeployment, WarmupEvidenceError } from "./warmup-deployment";
 import { warmupConfigHash, warmupConfigIsCurrent, proposalSubmittedAt } from "@/common/services/team-workflow";
 import { Transactional } from "@/common/decorators/transactional.decorator";
@@ -112,14 +113,14 @@ export class EvaluationProcessor extends WorkerHost {
         return;
       }
       if (stage.workflowKey === "warmup") {
-        if (!submission || ![SubmissionStatus.SUBMITTED, SubmissionStatus.LATE].includes(submission.status)) {
+        if (!submission || submission.status === SubmissionStatus.DRAFT || (!state.reevaluationRequestId && ![SubmissionStatus.SUBMITTED, SubmissionStatus.LATE].includes(submission.status))) {
           await this.updateJobStatus(evaluationJobId, { status: EvaluationJobStatus.CANCELLED, error: "The warmup is no longer awaiting AI review" });
           return;
         }
         await this.evaluateWarmup(evaluationJobId, team, stage, submission);
         return;
       }
-      if (!submission || ![SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED].includes(submission.status) || (stage.requiresManualApproval && ![SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED].includes(submission.status))) throw new Error("No approved submission found for team and stage");
+      if (!submission || submission.status === SubmissionStatus.DRAFT || (!state.reevaluationRequestId && (![SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED].includes(submission.status) || (stage.requiresManualApproval && ![SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED].includes(submission.status))))) throw new Error("No approved submission found for team and stage");
       await this.updateJobProgress(evaluationJobId, 20, EVALUATION_STEPS.FETCH_GITHUB);
 
       // Step 3: Analyze GitHub if available (use team's github repo URL)
@@ -197,6 +198,8 @@ export class EvaluationProcessor extends WorkerHost {
       throw error; // Re-throw for BullMQ retry handling
     } finally {
       const final = await this.evaluationJobRepo.findOne({ where: { id: evaluationJobId } });
+      if (final?.reevaluationRequestId && final.status === EvaluationJobStatus.COMPLETED) await this.evaluationJobRepo.manager.update(ReevaluationRequest,
+        { id: final.reevaluationRequestId, status: "re_enqueued" }, { status: "completed" });
       if (final?.status === EvaluationJobStatus.COMPLETED) await this.activity(evaluationJobId, "completed", "Evaluation finished and results saved.");
       if (final?.status === EvaluationJobStatus.CANCELLED) await this.activity(evaluationJobId, "cancelled", "Evaluation cancelled because its submission or eligibility changed.");
     }
@@ -205,7 +208,7 @@ export class EvaluationProcessor extends WorkerHost {
   private async evaluateProposal(job: EvaluationJob, team: Team, stage: Stage, submission: Submission | null, started: number) {
     const context = submission && proposalEvaluationContext(stage, team, submission);
     const brief = context && await this.submissionRepo.manager.findOneBy(Brief, { id: context.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED });
-    if (!submission || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status) || !context || !brief || !sameProposalEvaluation(job.proposalContext, context)) {
+    if (!submission || (!job.reevaluationRequestId && (submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status))) || !context || !brief || !sameProposalEvaluation(job.proposalContext, context)) {
       await this.updateJobStatus(job.id, { status: EvaluationJobStatus.CANCELLED, error: "The proposal or brief changed before review" });
       return;
     }
@@ -254,7 +257,7 @@ export class EvaluationProcessor extends WorkerHost {
     const stage = await manager.findOneBy(Stage, { id: stageId });
     const submission = await manager.findOneBy(Submission, { id: context.submissionId });
     const brief = await manager.findOneBy(Brief, { id: context.briefId, status: BriefStatus.APPROVED });
-    if (!team || !stage || !submission || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status) ||
+    if (!team || !stage || !submission || (!job.reevaluationRequestId && (submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status))) ||
       !sameProposalEvaluation(context, proposalEvaluationContext(stage, team, submission)) ||
       !brief || brief.updatedAt.getTime() !== briefUpdatedAt.getTime()) {
       await this.updateJobStatus(jobId, { status: EvaluationJobStatus.CANCELLED, error: "The proposal or brief changed during review" });
@@ -267,7 +270,7 @@ export class EvaluationProcessor extends WorkerHost {
       publishedAt: null, humanScores: null, humanOverallScore: null, humanFeedback: null, humanEvaluatedAt: null, humanEvaluatorId: null });
     await this.evaluationRepo.save(evaluation);
     // AI produces a staff-only draft; publishing releases the decision and notifications.
-    submission.status = SubmissionStatus.PENDING_APPROVAL;
+    if (!job.reevaluationRequestId) submission.status = SubmissionStatus.PENDING_APPROVAL;
     await this.submissionRepo.save(submission);
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100,
       currentStep: null as any, error: null as any, processingTimeMs });
@@ -339,7 +342,7 @@ export class EvaluationProcessor extends WorkerHost {
     }
     current.feedback = { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: awaitingLiveReview, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
     current.evaluationNotes = summary;
-    current.status = SubmissionStatus.PENDING_APPROVAL;
+    if (!state.reevaluationRequestId) current.status = SubmissionStatus.PENDING_APPROVAL;
     await this.submissionRepo.save(current);
     await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result, undefined, WARMUP_RUBRIC.criteria, warmupEvaluationContext(stage, team, current));
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });
@@ -437,7 +440,7 @@ export class EvaluationProcessor extends WorkerHost {
     const state = await this.evaluationJobRepo.findOne({ where: { id: jobId }, lock: { mode: "pessimistic_write" } });
     if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return;
     await this.saveEvaluationResults(teamId, stageId, cohortId, aiResult, metrics, rubric);
-    await this.submissionRepo.update(submissionId, { status: SubmissionStatus.EVALUATED });
+    if (!state.reevaluationRequestId) await this.submissionRepo.update(submissionId, { status: SubmissionStatus.EVALUATED });
     await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any, processingTimeMs });
   }
 

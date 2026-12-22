@@ -1,5 +1,5 @@
 "use client";
-import type { TeamRuleReport, TeamBriefPreference, ParticipantPeerProfile } from "@acmp/shared";
+import type { TeamRuleReport, TeamBriefPreference, ParticipantPeerProfile, TeamProgrammeProgress, TeamProgrammeStage } from "@acmp/shared";
 import { useAuthStore } from "@/lib/stores/auth-store";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -49,6 +49,7 @@ export interface TeamMember {
 }
 
 export interface Team {
+  programme?: TeamProgrammeProgress;
   clearedPendingRequestCount?: number;
   recruitmentOpen?: boolean;
   builderPolicy?: import("@acmp/shared").TeamBuilderPolicy | null;
@@ -129,6 +130,10 @@ export interface TeamInvitation {
 }
 
 export interface TeamQueryParams {
+  includeProgramme?: boolean;
+  programmeStage?: TeamProgrammeStage;
+  stageState?: TeamProgrammeProgress['state'];
+  publication?: 'published' | 'unpublished';
   page?: number;
   limit?: number;
   cohortId?: string;
@@ -142,6 +147,7 @@ export interface TeamQueryParams {
 }
 
 export interface PaginatedTeams {
+  stageCounts?: Partial<Record<TeamProgrammeStage, number>>;
   data: Team[];
   total: number;
   page: number;
@@ -257,6 +263,10 @@ export function useTeams(params?: TeamQueryParams, enabled = true) {
       if (params?.limit) searchParams.set("limit", String(params.limit));
       if (params?.cohortId) searchParams.set("cohortId", params.cohortId);
       if (params?.status) searchParams.set("status", params.status);
+      if (params?.includeProgramme) searchParams.set('includeProgramme', 'true');
+      if (params?.programmeStage) searchParams.set('programmeStage', params.programmeStage);
+      if (params?.stageState) searchParams.set('stageState', params.stageState);
+      if (params?.publication) searchParams.set('publication', params.publication);
       if (params?.briefId) searchParams.set("briefId", params.briefId);
       if (params?.organizationId) searchParams.set("organizationId", params.organizationId);
       if (params?.search) searchParams.set("search", params.search);
