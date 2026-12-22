@@ -1,3 +1,4 @@
+import { ReevaluationRequest } from "@/database/entities/reevaluation-request.entity";
 import { releasedEvaluation, releasedForSubmission, snapshotEvaluation } from "@/common/services/evaluation-publication";
 import { applyPublishedProposalDecision } from "@/common/services/proposal-publication";
 import { NotificationTriggersService } from "@/modules/notifications/notification-triggers.service";
@@ -311,16 +312,18 @@ export class EvaluationsService {
       if (previous.submissionContext && (previous.submissionContext.submissionId !== submission.id || previous.submissionContext.submissionVersion !== submission.version)) {
         return skip("Submission has changed since this evaluation");
       }
+      const reviewRequest = previous.reevaluationRequestId ? await manager.findOneBy(ReevaluationRequest, { id: previous.reevaluationRequestId, status: "re_enqueued", jobId: previous.id }) : null;
+      if (previous.reevaluationRequestId && (!reviewRequest || reviewRequest.submissionId !== submission.id || reviewRequest.submissionVersion !== submission.version || reviewRequest.briefAssignmentId !== (team.briefAssignmentId || null))) return skip("Re-evaluation request or assignment has changed");
       let proposalContext = undefined;
       if (stage.workflowKey === "proposal") {
         proposalContext = proposalEvaluationContext(stage, team, submission);
-        if (!proposalContext || submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status) ||
+        if (!proposalContext || (!reviewRequest && (submission.approvedAt || !PROPOSAL_REVIEW_STATUSES.includes(submission.status))) ||
           !sameProposalEvaluation(proposalContext, previous.proposalContext) ||
           !await manager.existsBy(Brief, { id: proposalContext.briefId, cohortId: team.cohortId, status: BriefStatus.APPROVED })) return skip("Proposal is already approved or its submission, brief or rubric has changed");
       } else {
         const allowed = stage.workflowKey === "warmup" ? [SubmissionStatus.SUBMITTED, SubmissionStatus.LATE] : stage.requiresManualApproval
           ? [SubmissionStatus.APPROVED, SubmissionStatus.EVALUATED] : [SubmissionStatus.SUBMITTED, SubmissionStatus.APPROVED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED];
-        if (!allowed.includes(submission.status)) return skip("Submission is not awaiting evaluation");
+        if (!allowed.includes(submission.status) && (!reviewRequest || submission.status === SubmissionStatus.DRAFT)) return skip("Submission is not awaiting evaluation");
         if (!previous.submissionContext) {
           if (stage.workflowKey === "warmup") {
             // Legacy warmup jobs were created in the submission transaction. PostgreSQL now()
@@ -337,12 +340,15 @@ export class EvaluationsService {
           }
         }
         const result = await manager.findOneBy(Evaluation, { teamId: team.id, stageId: stage.id });
-        if (result?.aiEvaluatedAt && (!submission.submittedAt || result.aiEvaluatedAt >= submission.submittedAt)) return skip("Current submission is already evaluated");
+        if (!reviewRequest && result?.aiEvaluatedAt && (!submission.submittedAt || result.aiEvaluatedAt >= submission.submittedAt)) return skip("Current submission is already evaluated");
       }
       const id = randomUUID();
-      return manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id,
+      const replacement = await manager.save(EvaluationJob, manager.create(EvaluationJob, { id, bullJobId: id, teamId: team.id, stageId: stage.id,
         cohortId: team.cohortId, status: EvaluationJobStatus.PENDING, attempts: 0, maxAttempts: DEFAULT_JOB_OPTIONS.attempts, proposalContext,
+        reevaluationRequestId: previous.reevaluationRequestId || null,
         submissionContext: { submissionId: submission.id, submissionVersion: submission.version } }));
+      if (reviewRequest) await manager.update(ReevaluationRequest, reviewRequest.id, { jobId: replacement.id });
+      return replacement;
     });
   }
 
@@ -760,7 +766,9 @@ export class EvaluationsService {
     // Staff explicitly republish revisions, including edits to an already released result.
     evaluation.isPublished = false;
 
-    return this.evaluationRepo.save(evaluation);
+    const saved = await this.evaluationRepo.save(evaluation);
+    await this.evaluationRepo.manager.update(ReevaluationRequest, { evaluationId: evaluation.id, status: "human_review", ...((evaluation.proposalContext || evaluation.warmupContext) ? { submissionId: (evaluation.proposalContext || evaluation.warmupContext)!.submissionId, submissionVersion: (evaluation.proposalContext || evaluation.warmupContext)!.submissionVersion } : {}) }, { status: "completed" });
+    return saved;
   }
 
   @Transactional("publish-evaluations")

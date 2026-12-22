@@ -1,3 +1,4 @@
+import { mentorConnectedTeamCount } from "../../common/services/mentor-capacity";
 import {
   Entity,
   Column,
@@ -86,7 +87,7 @@ export class Mentor extends BaseEntity {
   maxTeams: number;
 
   @Column({ name: "max_claims", default: 3 })
-  maxClaims: number; // Maximum active claims (for gated claim model)
+  maxClaims: number; // Deprecated compatibility mirror of maxTeams; synchronized by the database.
 
   @Column({ type: "jsonb", name: "vertical_scope", default: [] })
   verticalScope: string[]; // Array of vertical IDs this mentor can work with
@@ -146,7 +147,7 @@ export class Mentor extends BaseEntity {
    * Get assigned teams count
    */
   get assignedTeamsCount(): number {
-    return this.assignments?.filter((a) => a.isActive)?.length || 0;
+    return mentorConnectedTeamCount(this);
   }
 
   /**
@@ -174,14 +175,14 @@ export class Mentor extends BaseEntity {
    * Check if mentor has capacity for more claims
    */
   hasClaimCapacity(): boolean {
-    return this.activeClaimsCount < this.maxClaims;
+    return mentorConnectedTeamCount(this) < this.maxTeams;
   }
 
   /**
    * Get available claim slots
    */
   get availableClaimSlots(): number {
-    return Math.max(0, this.maxClaims - this.activeClaimsCount);
+    return Math.max(0, this.maxTeams - mentorConnectedTeamCount(this));
   }
 
   /**

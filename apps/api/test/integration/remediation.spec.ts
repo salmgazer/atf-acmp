@@ -46,7 +46,7 @@ integration('PostgreSQL remediation regressions', () => {
 
   async function participant() { const id = randomUUID(); return db.getRepository(Participant).save({ participantId: id, email: id + '@example.test', firstName: 'Test', lastName: 'Participant', country: 'GH', cohortId: cohort.id }); }
   async function team() { const id = randomUUID(); return db.getRepository(Team).save({ name: id, inviteCode: id, cohortId: cohort.id }); }
-  async function mentor() { return db.getRepository(Mentor).save({ email: randomUUID() + '@example.test', firstName: 'Test', lastName: 'Mentor', cohortId: cohort.id, maxClaims: 1 }); }
+  async function mentor() { return db.getRepository(Mentor).save({ email: randomUUID() + '@example.test', firstName: 'Test', lastName: 'Mentor', cohortId: cohort.id, maxTeams: 1 }); }
   function winners(results: PromiseSettledResult<unknown>[]) { return results.filter(result => result.status === 'fulfilled').length; }
 
   it('selects no credentials by default, including eager nested participants', async () => {

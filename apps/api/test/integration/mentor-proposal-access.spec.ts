@@ -73,7 +73,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL, DAY = 86400000;
     team = await db.getRepository(Team).save({ cohortId: cohort.id, briefId: brief.id, name: randomUUID(), inviteCode: randomUUID(), registeredAt: new Date() });
     lead = await db.getRepository(Participant).save({ cohortId: cohort.id, participantId: randomUUID(), email: `${randomUUID()}@example.test`, firstName: "Synthetic", lastName: "Lead", country: "Ghana", mustChangePassword: false });
     await db.getRepository(TeamMember).save({ teamId: team.id, participantId: lead.id, role: TeamRole.LEAD });
-    mentor = await db.getRepository(Mentor).save({ cohortId: cohort.id, email: `${randomUUID()}@example.test`, firstName: "Synthetic", lastName: "Mentor", status: MentorStatus.ACTIVE, maxClaims: 5 });
+    mentor = await db.getRepository(Mentor).save({ cohortId: cohort.id, email: `${randomUUID()}@example.test`, firstName: "Synthetic", lastName: "Mentor", status: MentorStatus.ACTIVE, maxTeams: 5 });
     await db.getRepository(MentorAvailability).save({ mentorId: mentor.id, dayOfWeek: DayOfWeek.MONDAY, startTime: "10:00", endTime: "12:00", timezone: "UTC" });
     claim = await db.getRepository(MentorClaim).save({ teamId: team.id, mentorId: mentor.id, status: MentorClaimStatus.ACTIVE, expiresAt: new Date(Date.now() + 14 * DAY), claimedBy: lead.id });
     session = await db.getRepository(ScheduledSession).save({ claimId: claim.id, teamId: team.id, mentorId: mentor.id, bookedBy: lead.id, sessionNumber: 1, scheduledAt: new Date(`${date}T11:00:00Z`), durationMinutes: 45, question: "Discuss our project design", status: ScheduledSessionStatus.SCHEDULED });

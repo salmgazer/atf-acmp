@@ -137,6 +137,8 @@ export class ResourceAccessGuard implements CanActivate {
         else { query.cohortId = user.cohortId; query.status = "approved"; }
       }
     } else if (base === "teams") {
+      // Draft review decisions and aggregate programme progress belong to staff.
+      if (!staff && ["includeProgramme", "programmeStage", "stageState", "publication"].some(key => query[key] !== undefined)) return this.deny();
       if (route === "participants/:participantId/profile") {
         if (!read || user.role !== "participant") return this.deny();
         // The service resolves both participants from the database and enforces
