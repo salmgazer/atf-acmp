@@ -86,7 +86,8 @@ describe("EvaluationsService", () => {
     jobsQb.getCount.mockResolvedValue(0);
     evaluationJobRepo.createQueryBuilder.mockReturnValue(jobsQb);
     Object.assign(evaluationJobRepo.manager, {
-      findOneBy: jest.fn().mockResolvedValue({ id: "global", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }),
+      find: jest.fn().mockResolvedValue([{ id: "stage-1", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }]),
+      findOneBy: jest.fn().mockResolvedValue({ id: "stage-1", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }),
       upsert: jest.fn(), update: jest.fn(),
     });
     (evaluationJobRepo.manager.existsBy as jest.Mock).mockResolvedValue(true);
@@ -544,6 +545,10 @@ describe("EvaluationsService", () => {
     it("should return queue status", async () => {
       mockQueue.getPrioritizedCount = jest.fn().mockResolvedValue(0);
       (evaluationJobRepo.createQueryBuilder().getCount as jest.Mock).mockResolvedValue(1);
+      stageRepo.find.mockResolvedValue([{ id: "stage-1", cohortId: "cohort-1", name: "Proposal", number: 3 }]);
+      const qb = evaluationJobRepo.createQueryBuilder();
+      qb.addGroupBy = jest.fn().mockReturnValue(qb);
+      (qb.getRawMany as jest.Mock).mockResolvedValue([]);
       const result = await service.getQueueStatus();
 
       expect(result.waiting).toBe(5);
@@ -557,9 +562,11 @@ describe("EvaluationsService", () => {
   });
 
   describe("pauseQueue / resumeQueue", () => {
-    it("should pause the queue", async () => {
-      await service.pauseQueue();
-      expect(mockQueue.pause).toHaveBeenCalled();
+    it("pauses only the requested stage without stopping the transport", async () => {
+      stageRepo.findOneBy.mockResolvedValue({ id: "stage-1" });
+      await service.pauseQueue({ cohortId: "cohort-1", stageId: "stage-1" });
+      expect(mockQueue.pause).not.toHaveBeenCalled();
+      expect(evaluationJobRepo.manager.upsert).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "stage-1", isActive: false }), ["id"]);
     });
 
     it("should resume the queue", async () => {

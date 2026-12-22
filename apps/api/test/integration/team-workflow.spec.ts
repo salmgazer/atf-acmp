@@ -167,7 +167,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const processor = new EvaluationProcessor(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission),
       db.getRepository(Team), db.getRepository(Stage), ai as any, github as any, documents as any, triggers as any);
     const run = async (job: EvaluationJob) => {
-      await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: job.cohortId, stageId: job.stageId }, ["id"]);
+      await db.manager.upsert(EvaluationQueueControl, { id: job.stageId, isActive: true, cohortId: job.cohortId, stageId: job.stageId }, ["id"]);
       return processor.process({ id: job.id, data: {
       teamId: job.teamId, stageId: job.stageId, cohortId: job.cohortId, evaluationJobId: job.id,
     }, attemptsMade: 0, opts: { attempts: 3 } } as any); };
@@ -256,7 +256,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: stages[2].id });
     expect(job.proposalContext).toMatchObject({ submissionId: proposal.id, submissionVersion: proposal.version });
     expect(queue.add).not.toHaveBeenCalled();
-    await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: cohort.id, stageId: stages[2].id }, ["id"]);
+    await db.manager.upsert(EvaluationQueueControl, { id: stages[2].id, isActive: true, cohortId: cohort.id, stageId: stages[2].id }, ["id"]);
     await evaluations.dispatchPendingJob(job.id);
     expect(queue.add).toHaveBeenCalledTimes(1);
     expect((await workflow.progress(team.id)).proposal?.aiReviewStatus).toBe("pending");

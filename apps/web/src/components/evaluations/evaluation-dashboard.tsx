@@ -442,7 +442,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
           <DialogHeader>
             <DialogTitle>Trigger AI Evaluation</DialogTitle>
             <DialogDescription>
-              Queue eligible submissions and activate only the selected cohort and stage
+              Queue eligible submissions and activate this stage independently
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -474,7 +474,7 @@ export function EvaluationDashboard({ cohortId, cohortFilter, stages }: Evaluati
                   : "The evaluator reviews the submitted evidence using the selected stage’s criteria."}
               </p>
             </div>
-            <p className="text-xs text-muted-foreground">Only this cohort and stage will run. Jobs for other stages stay held until staff activate them. Any attempt already running can finish. Warmup jobs without a submitted proposal for their current brief are skipped; proposal evaluation is never started as a dependency.</p>
+            <p className="text-xs text-muted-foreground">Other active stage queues keep running. Paused stages stay held until staff activate them. Any attempt already running can finish. Warmup jobs without a submitted proposal for their current brief are skipped; proposal evaluation is never started as a dependency.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowTriggerDialog(false)}>
@@ -750,7 +750,7 @@ function JobsTable({
             const isProcessing = job.status === "processing";
             const isCompleted = job.status === "completed";
             const isWaitingToRetry = job.status === "pending" && job.attempts > 0;
-            const awaitingActivation = job.status === "pending" && queueStatus && (queueStatus.paused || queueStatus.activeScope?.cohortId !== job.cohortId || queueStatus.activeScope?.stageId !== job.stageId);
+            const awaitingActivation = job.status === "pending" && queueStatus && !(queueStatus.scopes ? queueStatus.scopes.some(scope => scope.cohortId === job.cohortId && scope.stageId === job.stageId && !scope.paused) : !queueStatus.paused && queueStatus.activeScope?.cohortId === job.cohortId && queueStatus.activeScope?.stageId === job.stageId);
             const teamName = job.team?.name || "Unknown";
 
             return (

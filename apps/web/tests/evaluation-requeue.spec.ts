@@ -13,7 +13,8 @@ async function setup(page: Page, context: BrowserContext, role = "program_manage
     localStorage.setItem("acmp-staff-cohort-store", JSON.stringify({ state: { globalCohortId: cohortId }, version: 0 }));
   }, { user, cohortId });
   const writes: Array<{ path: string; data: unknown }> = [], errors: string[] = [], reads: string[] = [];
-  let activated = false;
+  const active = new Set<string>();
+  const queueStages = [{ stageId, stageName: "Team warmup", stageNumber: 4 }, { stageId: "proposal-stage", stageName: "Submit a proposal", stageNumber: 3 }, { stageId: "final-stage", stageName: "Build and submit", stageNumber: 6 }];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url()), path = url.pathname;
@@ -21,14 +22,15 @@ async function setup(page: Page, context: BrowserContext, role = "program_manage
     let data: unknown = [];
     if (route.request().method() !== "GET") {
       writes.push({ path, data: route.request().postData() ? route.request().postDataJSON() : undefined });
-      if (path.endsWith("/resume") || path.endsWith("/trigger")) activated = true;
+      if (path.endsWith("/resume") || path.endsWith("/trigger")) active.add(route.request().postDataJSON().stageId);
+      if (path.endsWith("/pause")) active.delete(route.request().postDataJSON().stageId);
       data = path.endsWith("/requeue") ? requeueResult : path.endsWith("/trigger") ? { queued: 1, skipped: 0 } : { id: "new-job" };
     } else if (path.endsWith("/auth/me")) data = user;
     else if (path.endsWith("/cohorts")) data = { data: [{ id: cohortId, name: "Synthetic QA cohort", status: "active" }], total: 1 };
     else if (path.endsWith("/stages")) data = [{ id: stageId, cohortId, number: 4, name: "Team warmup", isActive: true, requiresAiEvaluation: true, workflowKey: "warmup", requirements: {} }];
     else if (path.endsWith("/evaluations/spend")) data = { estimatedUsd: 0, requests: 0, unpricedRequests: 0 };
-    else if (path.endsWith("/queue/status")) data = { waiting: 10, active: 0, completed: 0, failed: 33, delayed: 0, paused: !activated,
-      activeScope: activated ? { cohortId, stageId, stageName: "Team warmup", stageNumber: 4 } : null };
+    else if (path.endsWith("/queue/status")) data = { waiting: 10, active: 0, completed: 0, failed: 33, delayed: 0, paused: !active.size,
+      scopes: queueStages.map(stage => ({ ...stage, cohortId, paused: !active.has(stage.stageId), waiting: 10, active: 0, completed: 0, failed: 33 })) };
     else if (path.endsWith("/evaluations/jobs")) data = { data: [{ id: jobId, teamId: "team", cohortId, stageId, status, attempts: 3, maxAttempts: 3,
       progress: 60, createdAt: "2026-12-18T12:00:00Z", team: { id: "team", name: "Synthetic Cedar Team" }, stage: { id: stageId, number: 4, name: "Team warmup" } }], total: 33, page: Number(url.searchParams.get("page") || 1), limit: 25 };
     else if (path.endsWith("/evaluations")) data = { data: [], total: 0 };
@@ -66,7 +68,7 @@ for (const mobile of [false, true]) test(`bulk re-enqueue confirms stage scope a
   expect(state.writes[0]).toEqual({ path: "/api/admin/evaluations/jobs/requeue", data: { cohortId, stageId, statuses: ["cancelled"] } });
   expect(state.writes.some(write => write.path.includes("/resume"))).toBe(false);
   await expect(page.getByText("32 re-enqueued · 1 skipped · 0 could not be re-enqueued", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Activate Stage 4", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Stage 4 queue", exact: true })).toBeVisible();
   expect(state.errors).toEqual([]);
 });
 
@@ -74,7 +76,7 @@ test("read-only staff cannot re-enqueue jobs or activate a stage queue", async (
   const state = await setup(page, context, "viewer");
   await expect(page.getByRole("button", { name: "Re-enqueue jobs", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Job actions for Synthetic Cedar Team" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Activate Stage 4", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start Stage 4 queue", exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]); expect(state.errors).toEqual([]);
   expect(state.reads.some(path => path.endsWith("/queue/status"))).toBe(false);
 });
@@ -83,11 +85,10 @@ test("manual queue activation sends only the selected cohort/stage and identifie
   const state = await setup(page, context);
   await page.getByLabel("Stage", { exact: true }).click();
   await page.getByRole("option", { name: "Stage 4: Team warmup", exact: true }).click();
-  await page.getByRole("button", { name: "Activate Stage 4", exact: true }).click();
+  await page.getByRole("button", { name: "Start Stage 4 queue", exact: true }).click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0]).toEqual({ path: "/api/admin/evaluations/queue/resume", data: { cohortId, stageId } });
-  await expect(page.getByText("Running: Stage 4 · Team warmup", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Stage 4 active", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pause Stage 4 queue", exact: true })).toBeEnabled();
   expect(state.errors).toEqual([]);
 });
 
@@ -117,10 +118,25 @@ test("zero queued shows a warning and persistent skip reasons without activating
   await expect(results).toContainText("Submission has changed since this evaluation: 30");
   await expect(results).toContainText("Current submission is already evaluated: 18");
   expect(state.writes).toEqual([{ path: "/api/admin/evaluations/jobs/requeue", data: { cohortId, stageId, statuses: ["failed", "cancelled"] } }]);
-  await expect(page.getByRole("button", { name: "Activate Stage 4", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Stage 4 queue", exact: true })).toBeVisible();
   // Scope-specific results must not be shown for a different selected stage.
   await page.getByLabel("Stage", { exact: true }).click();
   await page.getByRole("option", { name: "All Stages", exact: true }).click();
   await expect(results).toHaveCount(0);
+  expect(state.errors).toEqual([]);
+});
+
+for (const mobile of [false, true]) test(`proposal, warmup and final queues remain independently controllable ${mobile ? "mobile" : "desktop"}`, async ({ page, context }) => {
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+  const state = await setup(page, context);
+  for (const stage of [3, 4, 6]) {
+    await page.getByRole("button", { name: `Start Stage ${stage} queue`, exact: true }).click();
+    await expect(page.getByRole("button", { name: `Pause Stage ${stage} queue`, exact: true })).toBeEnabled();
+  }
+  await page.getByRole("button", { name: "Pause Stage 4 queue", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Start Stage 4 queue", exact: true })).toBeEnabled();
+  for (const stage of [3, 6]) await expect(page.getByRole("button", { name: `Pause Stage ${stage} queue`, exact: true })).toBeEnabled();
+  expect(state.writes.map(w => w.path)).toEqual(["/api/admin/evaluations/queue/resume", "/api/admin/evaluations/queue/resume", "/api/admin/evaluations/queue/resume", "/api/admin/evaluations/queue/pause"]);
+  expect(state.writes[3].data).toEqual({ cohortId, stageId });
   expect(state.errors).toEqual([]);
 });
