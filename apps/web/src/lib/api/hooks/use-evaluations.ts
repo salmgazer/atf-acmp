@@ -125,6 +125,7 @@ export interface EvaluationJob {
 }
 
 export interface QueueStatus {
+  scopes?: Array<{ cohortId: string; stageId: string; stageName: string; stageNumber: number; paused: boolean; waiting: number; active: number; completed: number; failed: number }>;
   activeScope?: { cohortId: string; stageId: string; stageName: string; stageNumber: number } | null;
   waiting: number;
   active: number;
@@ -336,8 +337,8 @@ export function useCancelJob() {
 export function usePauseQueue() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
-      return api.post("/admin/evaluations/queue/pause");
+    mutationFn: async (scope: { cohortId: string; stageId: string }) => {
+      return api.post("/admin/evaluations/queue/pause", scope);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: evaluationKeys.queueStatus() });

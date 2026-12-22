@@ -74,7 +74,7 @@ export class EvaluationProcessor extends WorkerHost {
     const state = await this.evaluationJobRepo.findOne({ where: { id: job.data.evaluationJobId }, lock: { mode: "pessimistic_write" } });
     if (!state || [EvaluationJobStatus.CANCELLED, EvaluationJobStatus.COMPLETED].includes(state.status)) return null;
     // Activation changes serialize with claims. A table filter or an automatically queued proposal never activates processing.
-    const control = await this.evaluationJobRepo.manager.findOne(EvaluationQueueControl, { where: { id: "global" }, lock: { mode: "pessimistic_read" } });
+    const control = await this.evaluationJobRepo.manager.findOne(EvaluationQueueControl, { where: { id: job.data.stageId }, lock: { mode: "pessimistic_read" } });
     if (!evaluationScopeIsActive(control, job.data)) throw new InactiveEvaluationStage();
     await this.updateJobStatus(state.id, { status: EvaluationJobStatus.PROCESSING, bullJobId: job.id, startedAt: new Date(), currentStep: EVALUATION_STEPS.FETCH_SUBMISSION, progress: 10 });
     return state;

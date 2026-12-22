@@ -59,8 +59,7 @@ import { OneSignalService } from "@/modules/notifications/onesignal.service";
 @Injectable()
 export class EvaluationsService {
   private readonly logger = new Logger(EvaluationsService.name);
-  private pendingCursor: string | null = null;
-  private pendingScope: string | null = null;
+  private pendingCursors = new Map<string, string | null>();
   private proposalCursor: string | null = null;
   private recovering = false;
   private backfilling = false;
@@ -134,7 +133,7 @@ export class EvaluationsService {
     const record = this.evaluationJobRepo.create({ id, bullJobId: id, teamId, stageId, cohortId: team.cohortId, status: EvaluationJobStatus.PENDING,
       submissionContext: { submissionId: submission.id, submissionVersion: submission.version } });
     await this.evaluationJobRepo.save(record);
-    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: "global" });
+    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: stageId });
     return evaluationScopeIsActive(control, record) ? this.enqueue(record) : record;
   }
 
@@ -185,7 +184,7 @@ export class EvaluationsService {
 
   async dispatchPendingJob(id: string): Promise<void> {
     const record = await this.evaluationJobRepo.findOne({ where: { id, status: EvaluationJobStatus.PENDING } });
-    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: "global" });
+    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: record?.stageId });
     if (record && evaluationScopeIsActive(control, record) && !await this.evaluationQueue.getJob(record.bullJobId || id)) await this.enqueue(record);
   }
 
@@ -210,17 +209,18 @@ export class EvaluationsService {
     if (this.recovering) return;
     this.recovering = true;
     try {
-      const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: "global" });
-      if (!control?.isActive || !control.cohortId || !control.stageId) return;
-      const scope = `${control.cohortId}:${control.stageId}`;
-      if (this.pendingScope !== scope) { this.pendingScope = scope; this.pendingCursor = null; }
-      const records = await this.evaluationJobRepo.find({ where: { cohortId: control.cohortId, stageId: control.stageId, status: EvaluationJobStatus.PENDING, ...(this.pendingCursor ? { id: MoreThan(this.pendingCursor) } : {}) }, order: { id: "ASC" }, take: 100 });
-      for (const record of records) {
-        const queued = await this.evaluationQueue.getJob(record.bullJobId || record.id);
-        if (!queued) await this.enqueue(record);
-        else if (queued.data?.heldForActivation && await queued.getState() === "delayed") await queued.promote();
+      const controls = await this.evaluationJobRepo.manager.find(EvaluationQueueControl, { where: { isActive: true } });
+      for (const control of controls) {
+        if (!control.cohortId || !control.stageId || control.id !== control.stageId) continue;
+        const cursor = this.pendingCursors.get(control.stageId);
+        const records = await this.evaluationJobRepo.find({ where: { cohortId: control.cohortId, stageId: control.stageId, status: EvaluationJobStatus.PENDING, ...(cursor ? { id: MoreThan(cursor) } : {}) }, order: { id: "ASC" }, take: 100 });
+        for (const record of records) {
+          const queued = await this.evaluationQueue.getJob(record.bullJobId || record.id);
+          if (!queued) await this.enqueue(record);
+          else if (queued.data?.heldForActivation && await queued.getState() === "delayed") await queued.promote();
+        }
+        this.pendingCursors.set(control.stageId, records.length === 100 ? records.at(-1)!.id : null);
       }
-      this.pendingCursor = records.length === 100 ? records.at(-1)!.id : null;
     } catch (error) { this.logger.error("Queue reconciliation failed: " + (error as Error).message); }
     finally { this.recovering = false; }
   }
@@ -348,7 +348,7 @@ export class EvaluationsService {
 
   private async deliverReplacementJob(job: EvaluationJob) {
     // The DB record is durable even if Redis is temporarily unavailable; reconciliation dispatches it later.
-    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: "global" });
+    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: job.stageId });
     if (evaluationScopeIsActive(control, job)) await this.enqueue(job).catch(() => this.logger.warn(`Evaluation job ${job.id} is saved and awaiting queue reconciliation`));
   }
 
@@ -580,10 +580,22 @@ export class EvaluationsService {
       this.evaluationQueue.getPrioritizedCount(),
     ]);
 
-    const control = await this.evaluationJobRepo.manager.findOneBy(EvaluationQueueControl, { id: "global" });
-    const stage = control?.cohortId && control.stageId ? await this.stageRepo.findOne({ where: { id: control.stageId, cohortId: control.cohortId } }) : null;
-    const isPaused = !control?.isActive || !stage || await this.evaluationQueue.isPaused();
-
+    const [controls, stages, counts, transportPaused] = await Promise.all([
+      this.evaluationJobRepo.manager.find(EvaluationQueueControl),
+      this.stageRepo.find({ where: { isActive: true, requiresAiEvaluation: true }, order: { number: "ASC" } }),
+      this.evaluationJobRepo.createQueryBuilder("job").select("job.cohortId", "cohortId").addSelect("job.stageId", "stageId")
+        .addSelect("job.status", "status").addSelect("COUNT(*)", "count").where(CURRENT_EVALUATION_JOB)
+        .groupBy("job.cohortId").addGroupBy("job.stageId").addGroupBy("job.status").getRawMany(),
+      this.evaluationQueue.isPaused(),
+    ]);
+    const scopes = stages.map(stage => {
+      const control = controls.find(c => c.id === stage.id && c.stageId === stage.id && c.cohortId === stage.cohortId);
+      const count = (status: string) => Number(counts.find(c => c.stageId === stage.id && c.cohortId === stage.cohortId && c.status === status)?.count || 0);
+      return { cohortId: stage.cohortId, stageId: stage.id, stageName: stage.name, stageNumber: stage.number,
+        paused: !control?.isActive || transportPaused, waiting: count("pending"), active: count("processing"), completed: count("completed"), failed: count("failed") };
+    });
+    const running = scopes.filter(s => !s.paused);
+    const isPaused = !running.length;
     return {
       waiting: waiting + prioritized,
       active,
@@ -591,13 +603,16 @@ export class EvaluationsService {
       failed,
       delayed,
       paused: isPaused,
-      activeScope: stage && control?.cohortId ? { cohortId: control.cohortId, stageId: stage.id, stageName: stage.name, stageNumber: stage.number } : null,
+      scopes,
+      activeScope: running[0] || null,
     };
   }
 
-  async pauseQueue(): Promise<void> {
-    await this.evaluationJobRepo.manager.update(EvaluationQueueControl, { id: "global" }, { isActive: false });
-    await this.evaluationQueue.pause();
+  async pauseQueue(dto: EvaluationStageScopeDto): Promise<void> {
+    const stage = await this.stageRepo.findOneBy({ id: dto.stageId, cohortId: dto.cohortId });
+    if (!stage) throw new NotFoundException("Stage not found in this cohort");
+    await this.evaluationJobRepo.manager.upsert(EvaluationQueueControl, { id: stage.id, isActive: false, cohortId: dto.cohortId, stageId: stage.id }, ["id"]);
+    // Do not pause the shared transport: independently active stages must keep running.
   }
 
   async resumeQueue(dto: EvaluationStageScopeDto): Promise<void> {
@@ -605,11 +620,10 @@ export class EvaluationsService {
     if (!stage?.isActive || !stage.requiresAiEvaluation || !await this.evaluationJobRepo.manager.existsBy(Cohort, { id: dto.cohortId, status: In([CohortStatus.ACTIVE, CohortStatus.EVALUATION]) })) {
       throw new BadRequestException("Select an eligible stage in an active cohort before activating evaluation");
     }
-    await this.evaluationQueue.pause();
-    await this.evaluationJobRepo.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: dto.cohortId, stageId: dto.stageId }, ["id"]);
-    this.pendingCursor = null;
-    await this.reconcilePendingJobs();
+    await this.evaluationJobRepo.manager.upsert(EvaluationQueueControl, { id: stage.id, isActive: true, cohortId: dto.cohortId, stageId: stage.id }, ["id"]);
+    this.pendingCursors.delete(stage.id);
     await this.evaluationQueue.resume();
+    await this.reconcilePendingJobs();
   }
 
   async clearQueue(): Promise<number> {

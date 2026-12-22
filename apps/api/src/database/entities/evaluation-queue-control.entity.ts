@@ -1,12 +1,11 @@
-import { Check, Column, Entity, JoinColumn, ManyToOne, PrimaryColumn, UpdateDateColumn } from "typeorm";
+import { Column, Entity, JoinColumn, ManyToOne, PrimaryColumn, UpdateDateColumn } from "typeorm";
 import { Cohort } from "./cohort.entity";
 import { Stage } from "./stage.entity";
 
-/** One explicitly activated cohort/stage at a time. Absence of a row is inactive. */
+/** Independent activation for each cohort/stage. Absence of a row is inactive. */
 @Entity("evaluation_queue_control")
-@Check("evaluation_queue_control_id_check", "(id)::text = 'global'::text")
 export class EvaluationQueueControl {
-  @PrimaryColumn({ type: "varchar", length: 16 }) id: string;
+  @PrimaryColumn({ type: "varchar", length: 36 }) id: string;
   @Column({ name: "is_active", default: false }) isActive: boolean;
   @Column({ name: "cohort_id", type: "uuid", nullable: true }) cohortId: string | null;
   @Column({ name: "stage_id", type: "uuid", nullable: true }) stageId: string | null;

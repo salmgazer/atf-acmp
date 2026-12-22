@@ -15,12 +15,13 @@ import { EvaluationsService } from "@/modules/evaluations/evaluations.service";
 import { RequeueEvaluationJobsDto } from "@/modules/evaluations/dto/evaluation.dto";
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
+import { IndependentEvaluationQueues1797940800000 } from "@/database/migrations/1797940800000-IndependentEvaluationQueues";
 import { EvaluationJobSubmissionContext1797616800000 } from "@/database/migrations/1797616800000-EvaluationJobSubmissionContext";
 
 const url = process.env.ACMP_TEST_DATABASE_URL;
 (url ? describe : describe.skip)("Evaluation job re-enqueueing", () => {
   let db: DataSource, service: EvaluationsService, cohort: Cohort, warmup: Stage, proposal: Stage;
-  const queue = { add: jest.fn(), getJob: jest.fn(), pause: jest.fn(), resume: jest.fn() };
+  const queue = { isPaused: jest.fn().mockResolvedValue(false), getWaitingCount: jest.fn().mockResolvedValue(0), getActiveCount: jest.fn().mockResolvedValue(0), getCompletedCount: jest.fn().mockResolvedValue(0), getDelayedCount: jest.fn().mockResolvedValue(0), getPrioritizedCount: jest.fn().mockResolvedValue(0), add: jest.fn(), getJob: jest.fn(), pause: jest.fn(), resume: jest.fn() };
   beforeAll(async () => {
     const target = new URL(url!);
     if (!/^\/acmp_regression_[a-z0-9_]+_test$/.test(target.pathname) || !["localhost", "127.0.0.1"].includes(target.hostname)) throw new Error("Disposable local database required");
@@ -30,11 +31,12 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
   }, 120000);
   afterAll(async () => { if (db?.isInitialized) await db.destroy(); });
   beforeEach(async () => {
+    await db.manager.clear(EvaluationQueueControl);
     queue.add.mockReset().mockResolvedValue({}); queue.getJob.mockReset().mockResolvedValue(null);
     cohort = await db.getRepository(Cohort).save({ name: randomUUID(), status: CohortStatus.ACTIVE });
     warmup = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "warmup", number: 4, name: "Warmup", type: StageType.MIXED, isActive: true, requiresAiEvaluation: true, deadline: new Date("2040-01-01") });
     proposal = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "proposal", number: 3, name: "Proposal", type: StageType.MIXED, isActive: true, requiresAiEvaluation: true, deadline: new Date("2040-01-01") });
-    await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: cohort.id, stageId: warmup.id }, ["id"]);
+    await db.manager.upsert(EvaluationQueueControl, { id: warmup.id, isActive: true, cohortId: cohort.id, stageId: warmup.id }, ["id"]);
   });
   async function fixture(status: Status, stage = warmup) {
     const team = await db.getRepository(Team).save({ cohortId: stage.cohortId, name: randomUUID(), inviteCode: randomUUID().slice(0, 8) });
@@ -131,13 +133,13 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     await db.getRepository(EvaluationJob).update(edited.job.id, { error: "Warmup revised; the previous evaluation no longer applies" });
     await db.getRepository(EvaluationJob).update(lateRevision.job.id, { startedAt: new Date("2026-12-16T10:00Z") });
     // An operator-cancelled job that never started still belongs to the current submitted version.
-    await db.manager.update(EvaluationQueueControl, { id: "global" }, { isActive: false });
+    await db.manager.update(EvaluationQueueControl, { id: warmup.id }, { isActive: false });
     expect(await service.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).toEqual({ queued: 1, skipped: 2, failed: 0,
       skipReasons: { "Submission has changed since this evaluation": 2 } });
     const replacement = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: waiting.team.id, status: Status.PENDING });
     expect(replacement.submissionContext?.submissionId).toBe(waiting.submission.id);
     expect(queue.add).not.toHaveBeenCalled();
-    expect((await db.manager.findOneByOrFail(EvaluationQueueControl, { id: "global" })).isActive).toBe(false);
+    expect((await db.manager.findOneByOrFail(EvaluationQueueControl, { id: warmup.id })).isActive).toBe(false);
   });
   it("cancels a version-mismatched queued job before running AI", async () => {
     const { job, submission } = await fixture(Status.PENDING);
@@ -180,7 +182,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
       await db.getRepository(EvaluationJob).update(record.job.id, { proposalContext });
     }
     await db.getRepository(Submission).increment({ id: stale.submission.id }, "version", 1);
-    await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: cohort.id, stageId: proposal.id }, ["id"]);
+    await db.manager.upsert(EvaluationQueueControl, { id: proposal.id, isActive: true, cohortId: cohort.id, stageId: proposal.id }, ["id"]);
     expect(await service.requeueJobs({ cohortId: cohort.id, stageId: proposal.id, statuses: [Status.FAILED] })).toEqual({ queued: 1, skipped: 0, failed: 0, skipReasons: {} });
     expect(await service.requeueJobs({ cohortId: cohort.id, stageId: proposal.id, statuses: [Status.CANCELLED] })).toEqual({ queued: 0, skipped: 1, failed: 0, skipReasons: { "Proposal is already approved or its submission, brief or rubric has changed": 1 } });
     const replacement = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: ready.team.id, status: Status.PENDING });
@@ -194,7 +196,7 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
   });
   it("holds both automatic proposals and warmups until their own stage is manually activated", async () => {
     const proposalJob = await fixture(Status.PENDING, proposal), warmupJob = await fixture(Status.PENDING);
-    await db.manager.update(EvaluationQueueControl, { id: "global" }, { isActive: false });
+    await db.manager.update(EvaluationQueueControl, { id: warmup.id }, { isActive: false });
     await service.dispatchPendingJob(proposalJob.job.id); await service.dispatchPendingJob(warmupJob.job.id);
     expect(queue.add).not.toHaveBeenCalled();
     await service.resumeQueue({ cohortId: cohort.id, stageId: warmup.id });
@@ -204,8 +206,37 @@ const url = process.env.ACMP_TEST_DATABASE_URL;
     queue.add.mockClear();
     await service.reconcilePendingJobs();
     expect(queue.add.mock.calls.every(call => call[1].stageId === warmup.id)).toBe(true);
-    await service.pauseQueue();
-    expect((await db.manager.findOneByOrFail(EvaluationQueueControl, { id: "global" })).isActive).toBe(false);
+    await service.pauseQueue({ cohortId: cohort.id, stageId: warmup.id });
+    expect((await db.manager.findOneByOrFail(EvaluationQueueControl, { id: warmup.id })).isActive).toBe(false);
+  });
+  it("migrates the selected legacy stage without activating any other queue, idempotently", async () => {
+    const runner = db.createQueryRunner(); await runner.connect(); await runner.startTransaction();
+    try {
+      await runner.query("DELETE FROM evaluation_queue_control");
+      await runner.query("ALTER TABLE evaluation_queue_control ALTER COLUMN id TYPE varchar(16)");
+      await runner.query("ALTER TABLE evaluation_queue_control ADD CONSTRAINT evaluation_queue_control_id_check CHECK(id='global')");
+      await runner.query("INSERT INTO evaluation_queue_control(id,is_active,cohort_id,stage_id) VALUES('global',true,$1,$2)", [cohort.id, warmup.id]);
+      const migration = new IndependentEvaluationQueues1797940800000();
+      await migration.up(runner); await migration.up(runner);
+      expect(await runner.query("SELECT id,is_active,stage_id FROM evaluation_queue_control")).toEqual([{ id: warmup.id, is_active: true, stage_id: warmup.id }]);
+    } finally { await runner.rollbackTransaction(); await runner.release(); }
+  });
+  it("runs proposal, warmup and final queues independently, including after service restart", async () => {
+    const final = await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: "build", number: 6, name: "Final MVP", type: StageType.MIXED, isActive: true, requiresAiEvaluation: true, deadline: new Date("2040-01-01") });
+    const first = await fixture(Status.PENDING, proposal), second = await fixture(Status.PENDING), third = await fixture(Status.PENDING, final);
+    await service.resumeQueue({ cohortId: cohort.id, stageId: proposal.id });
+    await service.resumeQueue({ cohortId: cohort.id, stageId: final.id });
+    expect((await db.manager.find(EvaluationQueueControl, { where: { isActive: true } })).map(c => c.stageId).sort()).toEqual([proposal.id, warmup.id, final.id].sort());
+    await service.pauseQueue({ cohortId: cohort.id, stageId: warmup.id });
+    queue.add.mockClear(); queue.pause.mockClear();
+    const restarted = new EvaluationsService(db.getRepository(Evaluation), db.getRepository(EvaluationJob), db.getRepository(Submission), db.getRepository(Team), db.getRepository(TeamMember), db.getRepository(Stage), queue as any, {} as any);
+    await restarted.dispatchPendingJob(first.job.id); await restarted.dispatchPendingJob(second.job.id); await restarted.dispatchPendingJob(third.job.id);
+    expect(queue.add.mock.calls.map(call => call[1].stageId).sort()).toEqual([proposal.id, final.id].sort());
+    expect(queue.pause).not.toHaveBeenCalled();
+    const status = await service.getQueueStatus();
+    expect(status.scopes.find(s => s.stageId === warmup.id)).toEqual(expect.objectContaining({ paused: true, waiting: 1, active: 0 }));
+    for (const id of [proposal.id, final.id]) expect(status.scopes.find(s => s.stageId === id)).toEqual(expect.objectContaining({ paused: false, waiting: 1 }));
+    await expect(service.pauseQueue({ cohortId: randomUUID(), stageId: proposal.id })).rejects.toThrow("Stage not found");
   });
   it("skips a warmup lacking a submitted current-brief proposal and never starts a proposal dependency", async () => {
     const pendingProposal = await fixture(Status.PENDING, proposal), pendingWarmup = await fixture(Status.PENDING);

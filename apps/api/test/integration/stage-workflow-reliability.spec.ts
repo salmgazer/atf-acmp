@@ -58,7 +58,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const stages: Stage[] = [];
     for (const [i, key] of ["team", "problem", "proposal", "warmup", "evaluation", "build"].entries()) stages.push(await db.getRepository(Stage).save({ cohortId: cohort.id, workflowKey: key as any, number: i + 1, name: key, type: StageType.MIXED, deadline: new Date("2040-12-01T23:59Z"), isActive: true, allowLateSubmissions: false, requiresManualApproval: false, requiresAiEvaluation: key === "warmup", requirements: key === "warmup" ? { exerciseUrl: "https://atf.example.test/warmup" } : {} }));
     warmup = stages[3]; proposalStage = stages[2];
-    await db.manager.upsert(EvaluationQueueControl, { id: "global", isActive: true, cohortId: cohort.id, stageId: warmup.id }, ["id"]);
+    await db.manager.upsert(EvaluationQueueControl, { id: warmup.id, isActive: true, cohortId: cohort.id, stageId: warmup.id }, ["id"]);
     await db.getRepository(Cohort).update(cohort.id, { teamJoiningStageId: stages[0].id, learningCertificationStageId: stages[2].id });
     const brief = await db.getRepository(Brief).save({ title: "Synthetic challenge", description: "Test problem", problemStatement: "Synthetic problem statement", expectedOutcomes: "A working demonstration", dataDescription: "Synthetic data", cohortId: cohort.id, problemCountry: "Ghana", status: BriefStatus.APPROVED });
     team = await db.getRepository(Team).save({ name: randomUUID(), cohortId: cohort.id, inviteCode: randomUUID(), briefId: brief.id, competitionCountry: "Ghana", registeredAt: new Date() });
@@ -191,7 +191,8 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("queue recovery traverses pending jobs beyond the first hundred", async () => {
     const records=Array.from({length:150},(_,i)=>({id:`job-${String(i).padStart(4,"0")}`,bullJobId:`job-${String(i).padStart(4,"0")}`}));
     const add=jest.fn();const service=Object.assign(Object.create(EvaluationsService.prototype),{
-      evaluationJobRepo:{manager:{findOneBy:jest.fn(async()=>({isActive:true,cohortId:cohort.id,stageId:warmup.id}))},find:jest.fn(async (options:any)=>records.filter(r=>!options.where.id||r.id>options.where.id.value).slice(0,options.take))},
+      pendingCursors:new Map(),
+      evaluationJobRepo:{manager:{find:jest.fn(async()=>[{id:warmup.id,isActive:true,cohortId:cohort.id,stageId:warmup.id}])},find:jest.fn(async (options:any)=>records.filter(r=>!options.where.id||r.id>options.where.id.value).slice(0,options.take))},
       evaluationQueue:{getJob:jest.fn(async (id:string)=>Number(id.split("-")[1])<100?{id}:undefined),add},logger:{error:jest.fn()}
     });
     await service.reconcilePendingJobs();await service.reconcilePendingJobs();

@@ -201,6 +201,7 @@ export class PublishEvaluationsDto {
 // ============ Response Types ============
 
 export interface QueueStatusResponse {
+  scopes: Array<{ cohortId: string; stageId: string; stageName: string; stageNumber: number; paused: boolean; waiting: number; active: number; completed: number; failed: number }>;
   activeScope: { cohortId: string; stageId: string; stageName: string; stageNumber: number } | null;
   waiting: number;
   active: number;
