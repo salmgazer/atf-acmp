@@ -1,3 +1,4 @@
+import { mentorConnectedTeamCount } from "@/common/services/mentor-capacity";
 import { assertMentorAccess, mentorAccessForTeam } from "@/common/services/mentor-access";
 import { DateTime } from "luxon";
 import { MentorAvailabilityService } from "./mentor-availability.service";
@@ -107,6 +108,7 @@ export class MentorClaimsService {
       .leftJoinAndSelect("mentor.claims", "claim", "claim.status = :activeStatus", {
         activeStatus: MentorClaimStatus.ACTIVE,
       })
+      .leftJoinAndSelect("mentor.assignments", "assignment", "assignment.isActive = true")
       // Only include mentors who have at least one availability slot
       .innerJoin("mentor.availabilitySlots", "availability")
       .where("mentor.status = :status", { status: "active" });
@@ -140,10 +142,7 @@ export class MentorClaimsService {
       .getMany();
 
     const data: MentorBrowseItemDto[] = mentors.map((mentor) => {
-      const activeClaimsCount = mentor.claims?.filter(
-        (c) => c.status === MentorClaimStatus.ACTIVE,
-      ).length || 0;
-      const availableSlots = Math.max(0, mentor.maxClaims - activeClaimsCount);
+      const availableSlots = Math.max(0, mentor.maxTeams - mentorConnectedTeamCount(mentor));
 
       return {
         id: mentor.id,
@@ -198,7 +197,7 @@ export class MentorClaimsService {
     // Check if mentor exists and is active
     const mentor = await this.mentorRepository.findOne({
       where: { id: mentorId },
-      relations: ["claims"],
+      relations: ["claims", "assignments"],
     });
     if (!mentor) {
       throw new NotFoundException("Mentor not found");
@@ -226,15 +225,12 @@ export class MentorClaimsService {
     }
 
     // Check if mentor has capacity
-    const activeClaimsCount = mentor.claims?.filter(
-      (c) => c.status === MentorClaimStatus.ACTIVE,
-    ).length || 0;
-    const mentorHasCapacity = activeClaimsCount < mentor.maxClaims;
+    const mentorHasCapacity = mentorConnectedTeamCount(mentor) < mentor.maxTeams;
 
     if (!mentorHasCapacity) {
       return {
         eligible: false,
-        reason: "Mentor has reached maximum active claims",
+        reason: "Mentor has reached the configured team capacity",
         teamHasActiveClaim: false,
         mentorHasCapacity: false,
         mentorClaimUnlocked: true,
@@ -433,18 +429,14 @@ export class MentorClaimsService {
     // Check new mentor eligibility
     const newMentor = await this.mentorRepository.findOne({
       where: { id: newMentorId },
-      relations: ["claims"],
+      relations: ["claims", "assignments"],
     });
 
     if (!newMentor) {
       throw new NotFoundException("New mentor not found");
     }
 
-    const activeClaimsCount = newMentor.claims?.filter(
-      (c) => c.status === MentorClaimStatus.ACTIVE,
-    ).length || 0;
-
-    if (activeClaimsCount >= newMentor.maxClaims) {
+    if (mentorConnectedTeamCount(newMentor) >= newMentor.maxTeams) {
       throw new ConflictException("New mentor has no available claim slots");
     }
 

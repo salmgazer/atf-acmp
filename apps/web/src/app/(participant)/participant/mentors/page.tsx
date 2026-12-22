@@ -78,7 +78,7 @@ function MentorCard({ mentor, action, onSelect }: {
           </div>
         </div>
         <Badge variant="outline" className={mentor.isAvailable ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/45 dark:text-emerald-300" : "text-muted-foreground"}>
-          {mentor.isAvailable ? `${mentor.availableClaimSlots} team ${mentor.availableClaimSlots === 1 ? "spot" : "spots"}` : "Fully booked"}
+          {mentor.isAvailable ? `${mentor.availableClaimSlots} team ${mentor.availableClaimSlots === 1 ? "spot" : "spots"}` : "Team capacity reached"}
         </Badge>
       </div>
 

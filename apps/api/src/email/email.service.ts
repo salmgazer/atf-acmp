@@ -220,6 +220,10 @@ The ATF Team`;
   /**
    * Send a custom email with provided subject and HTML content
    */
+  async sendReevaluationRequestEmail(to: string, subject: string, html: string, text: string, deliveryId: string): Promise<void> {
+    await this.sendEmail(to, subject, `<html><body style="font-family:Arial,sans-serif;color:#111827;background:#f9fafb"><table role="presentation" style="max-width:600px;margin:auto;background:#fff;width:100%">${this.getEmailHeader()}<tr><td style="padding:24px 40px;line-height:1.6">${html}</td></tr>${this.getEmailFooter()}</table></body></html>`, text, undefined, true, `reevaluation/${deliveryId}`);
+  }
+
   async sendCustomEmail(to: string, subject: string, html: string, text?: string): Promise<void> {
     await this.sendEmail(to, subject, html, text);
   }

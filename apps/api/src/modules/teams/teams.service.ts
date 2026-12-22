@@ -1,3 +1,4 @@
+import { loadTeamProgramme, matchesTeamProgramme, validateTeamProgrammeFilter } from "@/common/services/team-programme";
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
 import { assertBriefNotRejected, briefRejectionIssue } from "@/common/services/brief-rejections";
 import { builderRequirementForTeam } from "@acmp/shared";
@@ -221,12 +222,20 @@ export class TeamsService {
       });
     }
 
-    qb.orderBy("team.createdAt", "DESC").skip(skip).take(limit);
+    validateTeamProgrammeFilter(query);
+    const programme = query.includeProgramme || query.programmeStage
+      ? await loadTeamProgramme(this.teamRepository.manager, query.cohortId) : undefined;
+    if (query.programmeStage && programme) {
+      const ids = [...programme].filter(([, progress]) => matchesTeamProgramme(progress, query)).map(([id]) => id);
+      qb.andWhere(ids.length ? "team.id IN (:...programmeIds)" : "1=0", { programmeIds: ids });
+    }
+    qb.orderBy("team.createdAt", "DESC").addOrderBy("team.id", "DESC").skip(skip).take(limit);
 
     const [data, total] = await qb.getManyAndCount();
 
     return {
-      data,
+      data: programme ? data.map(team => Object.assign(team, { programme: programme.get(team.id) })) : data,
+      ...(programme ? { stageCounts: [...programme.values()].reduce((counts, p) => ({ ...counts, [p.key]: (counts[p.key] || 0) + 1 }), {} as NonNullable<PaginatedTeamsDto['stageCounts']>) } : {}),
       total,
       page,
       limit,
