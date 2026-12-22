@@ -32,7 +32,7 @@ async function setup(page: Page, context: BrowserContext) {
   await expect(page.getByRole('link', { name: 'Synthetic Review Team', exact: true })).toBeVisible();
   return { requests, errors };
 }
-for (const mobile of [false, true]) test(`stage filters narrow independently and clear dependent filters ${mobile ? 'mobile' : 'desktop'}`, async ({ page, context }) => {
+for (const mobile of [false, true]) test(`stage filters narrow independently and clear dependent filters ${mobile ? 'mobile' : 'desktop'}`, async ({ page, context }, testInfo) => {
   if (mobile) await page.setViewportSize({ width: 390, height: 844 });
   const { requests, errors } = await setup(page, context);
   await expect(page.getByRole('columnheader', { name: 'Current stage', exact: true })).toBeVisible();
@@ -62,7 +62,7 @@ for (const mobile of [false, true]) test(`stage filters narrow independently and
   await expect(page.getByLabel('Current stage', { exact: true })).toHaveValue('all');
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  if (!mobile) await page.screenshot({ path: '/private/tmp/team-programme-desktop.png', fullPage: true });
+  if (!mobile) await page.screenshot({ path: testInfo.outputPath('team-programme-desktop.png'), fullPage: true });
 });
 test('exports all matching teams with the stage and dependent filters', async ({ page, context }) => {
   const { requests, errors } = await setup(page, context);
