@@ -19,7 +19,7 @@ import { SubmissionsService } from "@/modules/submissions/submissions.service";
 import { TeamWorkflowService } from "@/modules/team-workflow/team-workflow.service";
 import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor";
 import { EvaluationQueueControl } from "@/database/entities/evaluation-queue-control.entity";
-import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
+import { inspectWarmupDeployment } from "@/modules/evaluations/warmup-deployment";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed } from "@/common/services/team-workflow";
@@ -271,11 +271,13 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("an AI-requested warmup correction gets a future three-day window", async () => {
     await submissions.submit(lead.id, payload());
     await db.getRepository(Stage).update(warmup.id, { deadline: new Date(Date.now() - 1000) });
-    (inspectWarmupDeployment as jest.Mock).mockRejectedValueOnce(new WarmupEvidenceError("Update the deployment link"));
+    const scores = WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name,
+      score: c.id === "deployment" ? 0 : 2, maxScore: 3, explanation: "Deployment evidence is insufficient", confidence: 0.9 }));
+    ai.evaluateSubmission.mockResolvedValueOnce({ scores, overallScore: scoreAgainstRubric(WARMUP_RUBRIC.criteria, scores),
+      feedback: "Improve the deployment evidence", strengths: [], improvements: ["Document the deployment"] });
     const pending = await evaluate(false);
     expect(pending.status).toBe(SubmissionStatus.PENDING_APPROVAL);
     const review = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
-    await evaluations.submitHumanScore(review.id, { scores: WARMUP_RUBRIC.criteria.map(c => ({ criterionId: c.id, criterionName: c.name, score: c.id === "deployment" ? 0 : 2, maxScore: 3 })), feedback: "Update the deployment link" }, await reviewerId());
     await evaluations.publishEvaluations([review.id], await reviewerId());
     expect((await db.getRepository(Submission).findOneByOrFail({ id: pending.id })).status).toBe(SubmissionStatus.REJECTED);
     const timing = await db.getRepository(TeamStageTiming).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
