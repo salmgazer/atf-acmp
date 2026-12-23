@@ -167,3 +167,32 @@ test("missing brief links and obsolete proposal assessments have honest empty st
   await expect(page.getByRole("heading", { name: "AI Evaluation Breakdown", exact: true })).toHaveCount(0);
   expect(state.errors).toEqual([]); expect(state.writes).toEqual([]);
 });
+
+for (const mobile of [false, true]) test(`unscored warmup shows its failure and retry rather than a permanent pending state on ${mobile ? "mobile" : "desktop"}`, async ({ page, context }) => {
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await setup(page, context, false);
+  Object.assign(fixture.state.evaluation, { aiScores: null, aiOverallScore: null, aiEvaluatedAt: null, finalScore: null,
+    humanScores: [], effectiveScores: [], aiFeedback: null, aiStrengths: [], aiImprovements: [],
+    isPublished: false, publishedAt: null, latestJob: { id: "failed-job", status: "failed", progress: 25,
+      error: "The deployment returned HTTP 404. Check the deployment URL before retrying." } });
+  await page.goto("/staff/evaluations");
+  const row = page.getByRole("row").filter({ hasText: "Synthetic Cedar Team" });
+  await expect(row.getByText("Unable to evaluate", { exact: true })).toBeVisible();
+  await expect(row.getByText("Pending", { exact: true })).toHaveCount(0);
+  await expect(row.getByRole("checkbox")).toBeDisabled();
+  await page.goto(`/staff/evaluations/${evaluationId}`);
+  await expect(page.getByRole("heading", { name: "Unable to evaluate this submission" })).toBeVisible();
+  await expect(page.getByText("The deployment returned HTTP 404.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Pending", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Publish evaluation", exact: true })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Human Score", exact: true })).toBeVisible();
+  await page.route("**/api/admin/evaluations/jobs/failed-job/retry", async route => {
+    Object.assign(fixture.state.evaluation, { latestJob: { id: "new-job", status: "pending", progress: 0 } });
+    await route.fulfill({ json: { id: "new-job", status: "pending" } });
+  });
+  await page.getByRole("button", { name: "Retry evaluation", exact: true }).click();
+  await expect(page.getByText("Queued", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Unable to evaluate this submission" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(fixture.errors).toEqual([]); expect(fixture.writes).toEqual([]);
+});

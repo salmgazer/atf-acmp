@@ -9,7 +9,7 @@ import { SubmissionStatus } from "@/database/entities/stage.entity";
 import { Processor, WorkerHost, OnWorkerEvent } from "@nestjs/bullmq";
 import { Logger, Optional } from "@nestjs/common";
 import { EvaluationTelemetryService } from "./evaluation-telemetry.service";
-import { Job, DelayedError } from "bullmq";
+import { Job, DelayedError, UnrecoverableError } from "bullmq";
 import { EvaluationQueueControl, evaluationScopeIsActive } from "@/database/entities/evaluation-queue-control.entity";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
@@ -186,15 +186,19 @@ export class EvaluationProcessor extends WorkerHost {
       }
       this.logger.error(`Failed evaluation job ${job.id}: ${error.message}`);
 
+      const willRetry = !(error instanceof WarmupEvidenceError) && job.attemptsMade + 1 < (job.opts?.attempts || 1);
       await this.updateJobStatus(evaluationJobId, {
-        status: job.attemptsMade + 1 < (job.opts?.attempts || 1) ? EvaluationJobStatus.PENDING : EvaluationJobStatus.FAILED,
+        status: willRetry ? EvaluationJobStatus.PENDING : EvaluationJobStatus.FAILED,
         error: error.message,
         errorStack: error.stack,
         attempts: job.attemptsMade + 1,
+        ...(!willRetry ? { completedAt: new Date() } : {}),
       });
 
-      await this.activity(evaluationJobId, "error", job.attemptsMade + 1 < (job.opts?.attempts || 1)
+      if (error instanceof WarmupEvidenceError) await this.activity(evaluationJobId, "evidence_unavailable", error.message);
+      await this.activity(evaluationJobId, "error", willRetry
         ? "This attempt failed. Waiting for the queue to retry." : "Evaluation failed. Review the job error before retrying.");
+      if (error instanceof WarmupEvidenceError) throw new UnrecoverableError(error.message);
       throw error; // Re-throw for BullMQ retry handling
     } finally {
       const final = await this.evaluationJobRepo.findOne({ where: { id: evaluationJobId } });
@@ -296,37 +300,27 @@ export class EvaluationProcessor extends WorkerHost {
       return;
     }
     await this.updateJobProgress(jobId, 25, "Checking public warmup deployment");
-    let awaitingLiveReview = false, summary = "";
-    let result: GeminiEvaluationResult | undefined;
-    try {
-      const deployment = await inspectWarmupDeployment(submission.content.deploymentUrl);
-      await this.activity(jobId, "deployment", "Public deployment responded. Captured page HTML for evidence review.");
-      const code = await this.analyzeGitHub(submission.githubUrl || "", true, jobId);
-      if (code?.sampleCode?.length) {
-        await this.updateJobProgress(jobId, 60, EVALUATION_STEPS.GENERATE_SCORES);
-        result = await this.geminiService.evaluateSubmission({
-          teamName: team.name,
-          stageName: stage.name,
-          stageNumber: stage.number,
-          githubUrl: submission.githubUrl,
-          integerRubricScores: true,
-          evaluationPrompt: `${WARMUP_EVIDENCE_INSTRUCTIONS}\nATF instructions: ${stage.instructions || "Build and deploy a to-do list web app with user accounts."}\nExercise reference: ${stage.requirements.exerciseUrl}`,
-          additionalContent: { deploymentUrl: deployment.url, deploymentHtml: deployment.html },
-        }, WARMUP_RUBRIC, code, this.telemetry?.observer({ id: jobId, teamId: team.id, stageId: stage.id, cohortId: team.cohortId }));
-      }
-      awaitingLiveReview = true;
-      summary = result?.feedback || "Source was unavailable for automated scoring. The reviewer must inspect the repository directly.";
-    } catch (error) {
-      // Transport/API failures must retry rather than become an authoritative rejection.
-      if (!(error instanceof WarmupEvidenceError)) throw error;
-      summary = error.message;
-    }
-    await this.commitWarmup(jobId, team, stage, submission, configHash, awaitingLiveReview, summary, result);
-    if (awaitingLiveReview) await this.activity(jobId, "review", "Assessment saved for publication. Staff may optionally override individual criteria before publishing.");
+    const deployment = await inspectWarmupDeployment(submission.content.deploymentUrl);
+    await this.activity(jobId, "deployment", "Public deployment responded. Captured page HTML for evidence review.");
+    const code = await this.analyzeGitHub(submission.githubUrl || "", true, jobId);
+    if (!code?.sampleCode?.length) throw new WarmupEvidenceError("Repository source is unavailable for evaluation. Check that the submitted GitHub repository is public and contains application source code, then retry.");
+    await this.updateJobProgress(jobId, 60, EVALUATION_STEPS.GENERATE_SCORES);
+    const result = await this.geminiService.evaluateSubmission({
+      teamName: team.name,
+      stageName: stage.name,
+      stageNumber: stage.number,
+      githubUrl: submission.githubUrl,
+      integerRubricScores: true,
+      evaluationPrompt: `${WARMUP_EVIDENCE_INSTRUCTIONS}\nATF instructions: ${stage.instructions || "Build and deploy a to-do list web app with user accounts."}\nExercise reference: ${stage.requirements.exerciseUrl}`,
+      additionalContent: { deploymentUrl: deployment.url, deploymentHtml: deployment.html },
+    }, WARMUP_RUBRIC, code, this.telemetry?.observer({ id: jobId, teamId: team.id, stageId: stage.id, cohortId: team.cohortId }));
+    if (!result?.scores?.length || result.overallScore == null) throw new Error("Warmup evaluation returned no scores");
+    await this.commitWarmup(jobId, team, stage, submission, configHash, result);
+    await this.activity(jobId, "review", "Assessment saved for publication. Staff may optionally override individual criteria before publishing.");
   }
 
   @Transactional("warmup-result")
-  private async commitWarmup(jobId: string, snapshotTeam: Team, snapshotStage: Stage, snapshot: Submission, configHash: string, awaitingLiveReview: boolean, summary: string, result?: GeminiEvaluationResult): Promise<void> {
+  private async commitWarmup(jobId: string, snapshotTeam: Team, snapshotStage: Stage, snapshot: Submission, configHash: string, result: GeminiEvaluationResult): Promise<void> {
     const manager = this.submissionRepo.manager;
     await manager.query("SELECT id FROM teams WHERE id=$1 FOR UPDATE", [snapshotTeam.id]);
     const state = await this.evaluationJobRepo.findOne({ where: { id: jobId }, lock: { mode: "pessimistic_write" } });
@@ -340,12 +334,12 @@ export class EvaluationProcessor extends WorkerHost {
       !stage.isActive || !stage.requiresAiEvaluation || !warmupConfigIsCurrent(configHash, stage) || !proposalSubmittedAt(proposal, team)) {
       await this.evaluationJobRepo.update(jobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission, brief or configuration changed during evaluation" }); return;
     }
-    current.feedback = { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: awaitingLiveReview, summary, qualityScore: result?.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
-    current.evaluationNotes = summary;
+    current.feedback = { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: true, summary: result.feedback, qualityScore: result.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
+    current.evaluationNotes = result.feedback;
     if (!state.reevaluationRequestId) current.status = SubmissionStatus.PENDING_APPROVAL;
     await this.submissionRepo.save(current);
     await this.saveEvaluationResults(team.id, stage.id, team.cohortId, result, undefined, WARMUP_RUBRIC.criteria, warmupEvaluationContext(stage, team, current));
-    await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any });
+    await this.updateJobStatus(jobId, { status: EvaluationJobStatus.COMPLETED, completedAt: new Date(), progress: 100, currentStep: null as any, error: null as any, errorStack: null as any });
   }
 
   private async fetchSubmission(
