@@ -425,8 +425,25 @@ export class EvaluationsService {
     const proposalIds = data.flatMap(item => item.proposalContext?.submissionId ? [item.proposalContext.submissionId] : []);
     const decisions = proposalIds.length ? await this.submissionRepo.find({ where: { id: In(proposalIds) }, select: { id: true, status: true } }) : [];
     const decisionsById = new Map(decisions.map(submission => [submission.id, { submissionId: submission.id, status: submission.status }]));
+    const latestJobs = await this.latestEvaluationJobs(data);
     return { data: data.map(item => Object.assign(item, { spend: spend?.[item.id] ?? null,
+      latestJob: latestJobs.get(`${item.teamId}:${item.stageId}`) ?? null,
       proposalDecision: item.proposalContext ? decisionsById.get(item.proposalContext.submissionId) ?? null : undefined })), total, page, limit };
+  }
+
+  /** Fetch current-attempt state in one bounded query; never infer a running job from missing scores. */
+  private async latestEvaluationJobs(evaluations: Pick<Evaluation, "teamId" | "stageId">[]) {
+    if (!evaluations.length) return new Map<string, Pick<EvaluationJob, "id" | "status" | "progress" | "currentStep" | "error">>();
+    const jobs = await this.evaluationJobRepo.createQueryBuilder("job")
+      .select(["job.id", "job.teamId", "job.stageId", "job.status", "job.progress", "job.currentStep", "job.error"])
+      .where("job.teamId IN (:...teamIds) AND job.stageId IN (:...stageIds)", {
+        teamIds: [...new Set(evaluations.map(e => e.teamId))], stageIds: [...new Set(evaluations.map(e => e.stageId))],
+      })
+      .distinctOn(["job.teamId", "job.stageId"])
+      .orderBy("job.teamId").addOrderBy("job.stageId").addOrderBy("job.createdAt", "DESC").addOrderBy("job.id", "DESC").getMany();
+    return new Map(jobs.map(job => [`${job.teamId}:${job.stageId}`, {
+      id: job.id, status: job.status, progress: job.progress, currentStep: job.currentStep, error: redactEvaluationLog(job.error),
+    }]));
   }
 
   private currentEvaluations() {
@@ -475,7 +492,7 @@ export class EvaluationsService {
     const scoreView = evaluationScoreView(evaluation.stage?.workflowKey === "proposal"
       ? { ...evaluation, scoringRubric: PROPOSAL_EVALUATION_RUBRIC.criteria } : evaluation);
     const spend = await this.telemetry?.forEvaluations([id]);
-    const latestJobId = await this.telemetry?.latestJob(evaluation.teamId, evaluation.stageId);
+    const latestJob = (await this.latestEvaluationJobs([evaluation])).get(`${evaluation.teamId}:${evaluation.stageId}`) ?? null;
     const current = await this.submissionRepo.findOne({ where: { teamId: evaluation.teamId, stageId: evaluation.stageId } });
     const submission = current ? {
       id: current.id, status: current.status, fileUrls: current.fileUrls || [], videoUrl: current.videoUrl,
@@ -485,7 +502,7 @@ export class EvaluationsService {
       deploymentUrl: current.content?.deploymentUrl,
     } : null;
     const brief = evaluation.team?.brief ? { id: evaluation.team.brief.id, title: evaluation.team.brief.title } : null;
-    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJobId ?? null, submission, brief, ...scoreView });
+    return Object.assign(evaluation, { spend: spend?.[id] ?? null, latestJobId: latestJob?.id ?? null, latestJob, submission, brief, ...scoreView });
   }
 
   async getEvaluationForTeam(teamId: string, stageId: string): Promise<Evaluation | null> {

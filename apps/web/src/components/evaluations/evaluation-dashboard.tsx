@@ -68,6 +68,7 @@ import { PortalPageState } from "@/components/ui/portal-page";
 import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EvaluationHeader } from "./evaluation-header";
+import { UnscoredEvaluationBadge } from "./evaluation-attempt";
 import { ReevaluationBanner } from "./reevaluation-banner";
 import { QueueStatus } from "./queue-status";
 import { isProposalEvaluation, ProposalDecisionBadge } from "./proposal-decision";
@@ -610,7 +611,7 @@ function EvaluationsTable({
                   </span>
                 </div>
               ) : (
-                <Badge variant="secondary">Pending</Badge>
+                <UnscoredEvaluationBadge evaluation={evaluation} />
               )}
             </TableCell>
             <TableCell>
@@ -620,7 +621,7 @@ function EvaluationsTable({
                   {Math.round(evaluation.humanOverallScore)}%
                 </Badge>
               ) : (
-                <Badge variant="outline">AI retained</Badge>
+                <Badge variant="outline">{aiScore != null ? "AI retained" : "Not scored"}</Badge>
               )}
             </TableCell>
             <TableCell>
