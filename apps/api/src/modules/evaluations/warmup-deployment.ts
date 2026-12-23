@@ -37,6 +37,7 @@ export async function inspectWarmupDeployment(value: string, redirects = 0): Pro
     req.on("close", () => clearTimeout(timer)); req.on("error", reject); req.end();
   });
   if ([301, 302, 303, 307, 308].includes(response.status) && response.location) return inspectWarmupDeployment(new URL(response.location, url).toString(), redirects + 1);
-  if (response.status !== 200 || !/^text\/html\b/i.test(response.type) || !/<(?:html|body|div|main)\b/i.test(response.body)) throw new WarmupEvidenceError("The deployment must serve a publicly accessible HTML web app (HTTP 200)");
+  if ([408, 425, 429].includes(response.status) || response.status >= 500) throw new Error(`Warmup deployment temporarily unavailable (HTTP ${response.status}). The evaluation will retry.`);
+  if (response.status !== 200 || !/^text\/html\b/i.test(response.type) || !/<(?:html|body|div|main)\b/i.test(response.body)) throw new WarmupEvidenceError(`The deployment must serve a publicly accessible HTML web app (HTTP 200); received HTTP ${response.status}${response.status === 200 ? " without an HTML application" : ""}. Check the deployment URL before retrying.`);
   return { url: url.toString(), html: response.body.slice(0, 30000) };
 }

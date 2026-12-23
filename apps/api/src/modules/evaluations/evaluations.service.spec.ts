@@ -85,6 +85,8 @@ describe("EvaluationsService", () => {
     evaluationJobRepo = createMockRepository();
     const jobsQb = createMockQueryBuilder();
     jobsQb.getCount.mockResolvedValue(0);
+    jobsQb.distinctOn = jest.fn().mockReturnThis();
+    jobsQb.getMany.mockResolvedValue([]);
     evaluationJobRepo.createQueryBuilder.mockReturnValue(jobsQb);
     Object.assign(evaluationJobRepo.manager, {
       find: jest.fn().mockResolvedValue([{ id: "stage-1", isActive: true, cohortId: "cohort-1", stageId: "stage-1" }]),

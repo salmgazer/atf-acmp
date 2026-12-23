@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import * as path from "path";
+import { createRequire } from "module";
 import { plainToInstance } from "class-transformer";
 import { UpdateStageDto } from "@/modules/submissions/dto/submission.dto";
 import { DataSource } from "typeorm";
@@ -28,12 +29,15 @@ import { EvaluationProcessor } from "@/modules/evaluations/evaluation.processor"
 import { inspectWarmupDeployment, WarmupEvidenceError } from "@/modules/evaluations/warmup-deployment";
 import { WARMUP_RUBRIC } from "@/modules/evaluations/warmup-rubric";
 import { snapshotEvaluation } from "@/common/services/evaluation-publication";
+import { warmupEvaluationContext } from "@/common/services/warmup-evaluation";
 import { scoreAgainstRubric } from "@/common/services/rubric-scoring";
 import { assertProposalPassed, assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { assertChallengeStarted, reconcileTeamBuildActivation, teamBuildActivation, teamRuleContext } from "@/common/services/team-rules";
 import { isQualifiedBuilder } from "@acmp/shared";
 jest.mock("@/modules/evaluations/warmup-deployment", () => ({ ...jest.requireActual("@/modules/evaluations/warmup-deployment"), inspectWarmupDeployment: jest.fn() }));
 const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
+const loadModule = createRequire(__filename);
+const { repairUnscoredWarmups } = loadModule(path.join(__dirname, "../../../../scripts/repair-unscored-warmup.cjs"));
 (databaseUrl ? describe : describe.skip)("Builder confirmation and warmup gates with PostgreSQL", () => {
   let db: DataSource, cohort: Cohort, team: Team, lead: Participant, warmup: Stage, proposalStage: Stage, proposal: Submission;
   let participants: ParticipantsService, submissions: SubmissionsService, workflow: TeamWorkflowService, processor: EvaluationProcessor, evaluations: EvaluationsService;
@@ -229,10 +233,10 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     const input = payload();
     input.content.repositoryUrl = "https://gitlab.com/team/warmup";
     const submitted = await submissions.submit(lead.id, input);
-    const pending = await evaluate(false);
+    await expect(evaluate(false)).rejects.toThrow("Repository source is unavailable");
+    const pending = await db.getRepository(Submission).findOneByOrFail({ id: submitted.id });
     expect(pending.id).toBe(submitted.id);
-    expect(pending).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: true } } });
-    expect(pending.feedback?.warmup?.qualityScore).toBeUndefined();
+    expect(pending).toMatchObject({ status: "submitted", feedback: null });
     expect(ai.evaluateSubmission).not.toHaveBeenCalled();
     const evaluation = await evaluations.prepareWarmupHumanReview(pending.id);
     await expect(evaluations.submitHumanScore(evaluation.id, { scores: [{ criterionId: "items", criterionName: "Items", score: 0, maxScore: 3 }] }, await reviewerId())).rejects.toThrow("no AI score");
@@ -422,11 +426,101 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it("records a failed check with feedback and supports a revised submission without retaining its old result", async () => {
     (inspectWarmupDeployment as jest.Mock).mockRejectedValue(new WarmupEvidenceError("The deployment must serve a publicly accessible HTML web app (HTTP 200)"));
     await submissions.submit(lead.id, payload());
-    const rejected = await evaluate(false); expect(rejected).toMatchObject({ status: "pending_approval", feedback: { warmup: { passed: false } } });
+    await expect(evaluate(false)).rejects.toThrow("publicly accessible HTML");
+    const rejected = await db.getRepository(Submission).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    expect(rejected.status).toBe("submitted");
+    expect(await db.getRepository(Evaluation).countBy({ teamId: team.id, stageId: warmup.id })).toBe(0);
+    expect((await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id })).status).toBe("failed");
     await expect(assertProposalPassed(db.manager, team)).rejects.toThrow("Team warmup");
     (inspectWarmupDeployment as jest.Mock).mockResolvedValue({ url: "https://warmup.example.test/", html: "<html>Todo</html>" });
     const revised = await submissions.submit(lead.id, payload()); expect(revised.version).toBe(rejected.version + 1); expect(revised.feedback).toBeNull();
     expect((await evaluate()).feedback?.warmup?.passed).toBe(true);
+  });
+  it.each(["deployment", "source", "empty source"])("fails unavailable %s evidence without an empty result or false completion, then permits a fresh retry", async scenario => {
+    const original = await submissions.submit(lead.id, payload());
+    if (scenario === "deployment") (inspectWarmupDeployment as jest.Mock).mockRejectedValue(new WarmupEvidenceError("Too many deployment redirects"));
+    else (processor as any).analyzeGitHub.mockResolvedValue(scenario === "source" ? undefined : { sampleCode: [] });
+    const first = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id, stageId: warmup.id });
+    await expect(processor.process({ id: first.id, data: { teamId: team.id, stageId: warmup.id, cohortId: cohort.id, evaluationJobId: first.id }, attemptsMade: 0, opts: { attempts: 3 } } as any)).rejects.toThrow();
+    expect(await db.getRepository(EvaluationJob).findOneByOrFail({ id: first.id })).toMatchObject({ status: "failed", attempts: 1, completedAt: expect.any(Date) });
+    expect(ai.evaluateSubmission).not.toHaveBeenCalled();
+    expect(await db.getRepository(Evaluation).countBy({ teamId: team.id })).toBe(0);
+    expect(await db.getRepository(Submission).findOneByOrFail({ id: original.id })).toMatchObject({ status: "submitted", version: original.version, content: original.content });
+    await db.manager.update(EvaluationQueueControl, warmup.id, { isActive: false });
+    const retry = await evaluations.retryFailedJob(first.id);
+    expect(retry).toMatchObject({ status: "pending", submissionContext: { submissionId: original.id, submissionVersion: original.version } });
+    expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: first.id })).status).toBe("failed");
+    await db.manager.update(EvaluationQueueControl, warmup.id, { isActive: true });
+    (inspectWarmupDeployment as jest.Mock).mockResolvedValue({ url: "https://warmup.example.test/", html: "<html>Todo</html>" });
+    (processor as any).analyzeGitHub.mockResolvedValue({ sampleCode: ["application source"] });
+    expect((await evaluate()).status).toBe("evaluated");
+    const scored = await db.getRepository(Evaluation).findOneByOrFail({ teamId: team.id });
+    expect((await evaluations.getEvaluation(scored.id) as any).latestJob).toMatchObject({ id: retry.id, status: "completed", error: null });
+  });
+  it("retries transient deployment errors without creating an empty assessment", async () => {
+    await submissions.submit(lead.id, payload());
+    (inspectWarmupDeployment as jest.Mock).mockRejectedValue(new Error("Warmup deployment temporarily unavailable (HTTP 503). The evaluation will retry."));
+    const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id });
+    await expect(processor.process({ id: job.id, data: { teamId: team.id, stageId: warmup.id, cohortId: cohort.id, evaluationJobId: job.id }, attemptsMade: 0, opts: { attempts: 3 } } as any)).rejects.toThrow("HTTP 503");
+    expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: job.id })).status).toBe("pending");
+    expect(await db.getRepository(Evaluation).countBy({ teamId: team.id })).toBe(0);
+  });
+
+  async function legacyUnscoredWarmup() {
+    const submitted = await submissions.submit(lead.id, payload());
+    const context = warmupEvaluationContext(warmup, team, submitted);
+    const reason = "The deployment must serve a publicly accessible HTML web app (HTTP 200)";
+    await db.getRepository(Submission).update(submitted.id, { status: SubmissionStatus.PENDING_APPROVAL,
+      feedback: { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: false, summary: reason,
+        deploymentUrl: context.deploymentUrl, repositoryUrl: context.repositoryUrl, submissionVersion: submitted.version,
+        briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash: context.configHash } } });
+    const job = await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id });
+    await db.getRepository(EvaluationJob).update(job.id, { status: "completed" as any, progress: 100, completedAt: new Date() });
+    const result = await db.getRepository(Evaluation).save({ teamId: team.id, stageId: warmup.id, cohortId: cohort.id,
+      scoringRubric: WARMUP_RUBRIC.criteria, warmupContext: context, isPublished: false });
+    return { submitted, job, result, reason };
+  }
+  async function repairWarmup(apply: boolean, expectedJobIds?: string[]) {
+    const client = new (loadModule("pg").Client)({ connectionString: databaseUrl }); await client.connect();
+    try { return await repairUnscoredWarmups(client, { cohortId: cohort.id, apply, expectedJobIds }); }
+    finally { await client.end(); }
+  }
+  it.each(["pending_approval", "rejected"])("repairs an unscored %s result, preserves evidence, audits once and enables retry", async status => {
+    const f = await legacyUnscoredWarmup();
+    if (status === "rejected") await db.getRepository(Submission).update(f.submitted.id, { status: SubmissionStatus.REJECTED, rejectionReason: f.reason, score: 0 });
+    const originalResult = await db.getRepository(Evaluation).findOneByOrFail({ id: f.result.id });
+    expect((await repairWarmup(false)).targets.map((t: any) => t.jobId)).toEqual([f.job.id]);
+    expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: f.job.id })).status).toBe("completed");
+    await expect(repairWarmup(true, [randomUUID()])).rejects.toThrow("candidates changed");
+    expect((await repairWarmup(true, [f.job.id])).changed).toBe(1);
+    expect((await repairWarmup(true, [])).changed).toBe(0);
+    expect(await db.getRepository(Evaluation).findOneByOrFail({ id: f.result.id })).toEqual(originalResult);
+    const saved = await db.getRepository(Submission).findOneByOrFail({ id: f.submitted.id });
+    expect(saved).toMatchObject({ status: "submitted", version: f.submitted.version, submittedAt: f.submitted.submittedAt, content: f.submitted.content });
+    expect(await db.getRepository(AuditLog).countBy({ entityId: f.job.id })).toBe(1);
+    expect((await evaluations.getEvaluation(f.result.id) as any).latestJob).toMatchObject({ status: "failed", error: expect.stringContaining(f.reason) });
+    const list = await evaluations.getEvaluations({ cohortId: cohort.id, stageId: warmup.id });
+    expect((list.data[0] as any).latestJob.status).toBe("failed");
+    await db.manager.update(EvaluationQueueControl, warmup.id, { isActive: false });
+    expect((await evaluations.requeueJobs({ cohortId: cohort.id, stageId: warmup.id })).queued).toBe(1);
+    expect((await db.manager.findOneByOrFail(EvaluationQueueControl, { id: warmup.id })).isActive).toBe(false);
+  });
+  it.each(["published", "human scores", "AI scores", "staff rejection", "changed version", "newer job", "changed assignment", "other cohort"])("does not repair %s", async scenario => {
+    const f = await legacyUnscoredWarmup();
+    if (scenario === "published") await db.getRepository(Evaluation).update(f.result.id, { publishedResult: { preserved: true }, isPublished: true });
+    if (scenario === "human scores") await db.getRepository(Evaluation).update(f.result.id, { humanScores: [{ criterionId: "deployment", criterionName: "Deployment", score: 0, maxScore: 3 }] });
+    if (scenario === "AI scores") await db.getRepository(Evaluation).update(f.result.id, { aiOverallScore: 0 });
+    if (scenario === "staff rejection") await db.getRepository(Submission).update(f.submitted.id, { status: SubmissionStatus.REJECTED, rejectedBy: await reviewerId(), rejectedAt: new Date(), rejectionReason: f.reason });
+    if (scenario === "changed version") await db.getRepository(Submission).increment({ id: f.submitted.id }, "version", 1);
+    if (scenario === "newer job") await db.getRepository(EvaluationJob).save({ teamId: team.id, stageId: warmup.id, cohortId: cohort.id, status: "pending" as any, createdAt: new Date(Date.now()+1000) });
+    if (scenario === "changed assignment") {
+      await db.getRepository(Team).update(team.id, { briefId: null as any });
+      await db.getRepository(Team).update(team.id, { briefId: team.briefId });
+    }
+    if (scenario === "other cohort") await db.getRepository(Cohort).update(cohort.id, { status: CohortStatus.ARCHIVED });
+    expect((await repairWarmup(false)).targets).toEqual([]);
+    expect((await repairWarmup(true, [])).changed).toBe(0);
+    expect((await db.getRepository(EvaluationJob).findOneByOrFail({ id: f.job.id })).status).toBe("completed");
   });
   it.each(["submission", "configuration", "brief", "brief assignment"])("discards AI results if the %s changes while evaluation is running", async change => {
     await submissions.submit(lead.id, payload());
@@ -438,7 +532,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
         await db.getRepository(Team).update(team.id, { briefId: team.briefId });
       }
       if (change === "brief") await db.getRepository(Team).update(team.id, { briefId: null as any });
-      return { scores: [{ score: 1 }], feedback: "Passed" };
+      return { scores: [{ score: 1 }], overallScore: 100, feedback: "Passed" };
     });
     expect((await evaluate()).feedback).toBeNull();
     expect((await db.getRepository(EvaluationJob).findOneByOrFail({ teamId: team.id })).status).toBe("cancelled");

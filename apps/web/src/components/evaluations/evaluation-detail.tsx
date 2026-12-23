@@ -1,6 +1,7 @@
 "use client";
 
 import { EvaluationActivityButton, JobSpend } from "./evaluation-activity";
+import { UnscoredEvaluationBadge } from "./evaluation-attempt";
 import Link from "next/link";
 import { format } from "date-fns";
 import { PROPOSAL_REVIEW_CRITERIA } from "@acmp/shared";
@@ -20,7 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { Evaluation, usePublishEvaluations } from "@/lib/api/hooks/use-evaluations";
+import { Evaluation, usePublishEvaluations, useRetryJob } from "@/lib/api/hooks/use-evaluations";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { isProposalEvaluation, ProposalDecisionBadge } from "./proposal-decision";
 
@@ -30,6 +31,7 @@ interface EvaluationDetailProps {
 
 export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
   const publish = usePublishEvaluations();
+  const retry = useRetryJob();
   const isWarmup = evaluation.stage?.workflowKey === "warmup";
   const isProposal = isProposalEvaluation(evaluation);
   const proposalId = evaluation.proposalContext?.submissionId || evaluation.submission?.id;
@@ -44,6 +46,14 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
 
   return (
     <div className="space-y-6">
+      {evaluation.latestJob?.status === "failed" && <Card role="status" className="border-amber-500/30">
+        <CardHeader><CardTitle>{evaluation.aiEvaluatedAt || evaluation.humanEvaluatedAt ? "Latest evaluation attempt failed" : "Unable to evaluate this submission"}</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm [overflow-wrap:anywhere]">{evaluation.latestJob.error || "The evaluation could not complete. Review its activity before retrying."}</p>
+          <p className="text-sm text-muted-foreground">The submission is saved. This failed attempt is not an approval or rejection. Any previously published result remains in effect. Check the evidence, then retry or use Human Score. A retry follows this stage’s queue controls.</p>
+          <StaffOnly permission="manage"><Button variant="outline" disabled={retry.isPending} onClick={() => retry.mutate(evaluation.latestJob!.id)}>Retry evaluation</Button></StaffOnly>
+        </CardContent>
+      </Card>}
       {isProposal && <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1.5">
@@ -78,7 +88,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               ) : aiScore !== null ? (
                 <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{aiScore}%</span>
               ) : (
-                <Badge variant="outline">Pending</Badge>
+                <UnscoredEvaluationBadge evaluation={evaluation} />
               )}
             </div>
             {evaluation.aiEvaluatedAt && (
@@ -99,7 +109,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               {humanScore !== null ? (
                 <span className="text-3xl font-bold text-blue-600">{humanScore}%</span>
               ) : (
-                <Badge variant="outline">AI retained</Badge>
+                <Badge variant="outline">{aiScore !== null ? "AI retained" : "Not scored"}</Badge>
               )}
             </div>
             {evaluation.humanEvaluatedAt && (
@@ -122,7 +132,7 @@ export function EvaluationDetail({ evaluation }: EvaluationDetailProps) {
               ) : finalScore !== null ? (
                 <span className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{finalScore}%</span>
               ) : (
-                <Badge variant="outline">Pending</Badge>
+                <UnscoredEvaluationBadge evaluation={evaluation} />
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-2">

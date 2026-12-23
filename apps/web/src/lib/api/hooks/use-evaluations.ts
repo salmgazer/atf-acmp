@@ -55,6 +55,7 @@ export interface Evaluation {
     githubUrl?: string; videoUrl?: string; deploymentUrl?: string } | null;
   spend?: EvaluationSpend | null;
   latestJobId?: string | null;
+  latestJob?: Pick<EvaluationJob, "id" | "status" | "progress" | "currentStep" | "error"> | null;
   proposalContext?: ProposalEvaluationContext;
   proposalDecision?: { submissionId: string; status: string } | null;
   evidenceLimitations?: string[];
@@ -294,8 +295,7 @@ export function useRetryJob() {
       return api.post(`/admin/evaluations/jobs/${jobId}/retry`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: evaluationKeys.jobs() });
-      queryClient.invalidateQueries({ queryKey: evaluationKeys.queueStatus() });
+      queryClient.invalidateQueries({ queryKey: evaluationKeys.all });
       toast.success("Job re-enqueued with fresh attempts");
     },
     onError: (error: Error) => {
