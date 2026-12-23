@@ -56,5 +56,6 @@ provider is called and no participant notification is sent by this repair.
 - [x] Final checks: 191 API tests passed (one Redis-dependent check skipped), 13
   desktop/mobile browser checks passed, all workspace type checks passed, API/web
   builds passed, lint had no errors (existing warnings remain).
-- [ ] Deploy the code fix. It is committed on `fix/warmup-unscored-evaluations`;
-  the production data correction is already applied independently.
+- [ ] Deploy and verify API 0.1.56 / web 0.2.15 on staging and production.
+  Release initiated 23 December 2026; the production data repair was already
+  applied and verified independently.
