@@ -196,3 +196,17 @@ for (const mobile of [false, true]) test(`unscored warmup shows its failure and 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(fixture.errors).toEqual([]); expect(fixture.writes).toEqual([]);
 });
+
+test("a failed new warmup attempt keeps the previously published result visible", async ({ page, context }) => {
+  const fixture = await setup(page, context, false);
+  Object.assign(fixture.state.evaluation, { latestJob: { id: "failed-review", status: "failed", progress: 25,
+    error: "The updated deployment could not be reached." } });
+  await page.goto(`/staff/evaluations/${evaluationId}`);
+  await expect(page.getByRole("heading", { name: "Latest evaluation attempt failed", exact: true })).toBeVisible();
+  await expect(page.getByText("Published", { exact: true })).toBeVisible();
+  await expect(page.getByText("67%", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Any previously published result remains in effect.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry evaluation", exact: true })).toBeEnabled();
+  await expect(page.getByText("Pending", { exact: true })).toHaveCount(0);
+  expect(fixture.errors).toEqual([]); expect(fixture.writes).toEqual([]);
+});
