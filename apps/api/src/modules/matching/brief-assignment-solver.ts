@@ -1,15 +1,16 @@
 export interface AssignmentCandidate { teamId: string; briefId: string; score: number }
-export interface AssignmentCapacity { briefId: string; availableSlots: number; currentTeams: number }
+export interface AssignmentCapacity { briefId: string; availableSlots: number; currentTeams: number; verticalId?: string; verticalCurrentTeams?: number }
 interface Edge { to: number; reverse: number; capacity: number; cost: number }
 
 /** Maximum-cardinality, maximum-score assignment. Balance is a tie-breaker on
- * equally good complete allocations, including teams already on each brief.
+ * equally good complete allocations, including current brief and vertical loads.
  * Residual paths can move flexible teams to make space for restricted teams.
  */
 export function solveBriefAssignment<T extends AssignmentCandidate>(candidates: T[], capacities: AssignmentCapacity[], balance: boolean): T[] {
   const teamIds = [...new Set(candidates.map(candidate => candidate.teamId))].sort();
   const briefs = [...capacities].filter(brief => brief.availableSlots > 0).sort((a, b) => a.briefId.localeCompare(b.briefId));
-  const source = 0, firstTeam = 1, firstBrief = firstTeam + teamIds.length, sink = firstBrief + briefs.length;
+  const verticalIds = balance ? [...new Set(briefs.flatMap(b => b.verticalId ? [b.verticalId] : []))].sort() : [];
+  const source = 0, firstTeam = 1, firstBrief = firstTeam + teamIds.length, firstVertical = firstBrief + briefs.length, sink = firstVertical + verticalIds.length;
   const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
   const add = (from: number, to: number, capacity: number, cost: number) => {
     const edge = { to, reverse: graph[to].length, capacity, cost };
@@ -19,15 +20,23 @@ export function solveBriefAssignment<T extends AssignmentCandidate>(candidates: 
   };
   const teams = new Map(teamIds.map((id, index) => [id, firstTeam + index]));
   const briefNodes = new Map(briefs.map((brief, index) => [brief.briefId, firstBrief + index]));
+  const verticalNodes = new Map(verticalIds.map((id, index) => [id, firstVertical + index]));
   const n = teamIds.length, maxExisting = Math.max(0, ...briefs.map(brief => brief.currentTeams));
+  const maxVertical = Math.max(0, ...briefs.map(brief => brief.verticalCurrentTeams || 0));
   // A single score point outweighs every possible distribution tie-break combined.
-  const scoreScale = balance ? n * (2 * (maxExisting + n) + 1) + 1 : 1;
+  const scoreScale = balance ? n * (2 * (maxExisting + n) + 1 + 2 * (maxVertical + n) + 1) + 1 : 1;
+  if (!Number.isSafeInteger(scoreScale * 100 * Math.max(1, n))) throw new Error("Assignment batch exceeds exact scoring bounds; split the batch");
   for (const node of teams.values()) add(source, node, 1, 0);
   for (const brief of briefs) {
     const node = briefNodes.get(brief.briefId)!;
     const slots = Math.min(n, Math.max(0, Math.floor(brief.availableSlots)));
+    const target = brief.verticalId ? verticalNodes.get(brief.verticalId) ?? sink : sink;
     if (!balance) add(node, sink, slots, 0);
-    else for (let slot = 0; slot < slots; slot++) add(node, sink, 1, 2 * (brief.currentTeams + slot) + 1);
+    else for (let slot = 0; slot < slots; slot++) add(node, target, 1, 2 * (brief.currentTeams + slot) + 1);
+  }
+  for (const [verticalId, node] of verticalNodes) {
+    const existing = Math.max(0, ...briefs.filter(b => b.verticalId === verticalId).map(b => b.verticalCurrentTeams || 0));
+    for (let slot = 0; slot < n; slot++) add(node, sink, 1, 2 * (existing + slot) + 1);
   }
   const links = [...candidates].sort((a, b) => a.teamId.localeCompare(b.teamId) || a.briefId.localeCompare(b.briefId)).flatMap(candidate => {
     const target = briefNodes.get(candidate.briefId);

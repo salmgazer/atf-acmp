@@ -397,9 +397,9 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     await expect(guard.canActivate(context(foreign))).rejects.toThrow("access");
     await expect(guard.canActivate(context(members[0]))).resolves.toBe(true);
     await db.getRepository(Brief).update(briefId, { shareWithTeams: true });
-    expect((await briefs.findAll({}, foreign.id)).total).toBe(1);
-    const visible = (await briefs.findApproved(cohort.id, undefined, undefined, foreign.id))[0];
-    expect(visible).not.toHaveProperty("answers"); expect(visible).not.toHaveProperty("contactEmail");
+    expect((await briefs.findAll({}, foreign.id)).total).toBe(0);
+    expect(await briefs.findApproved(cohort.id, undefined, undefined, foreign.id)).toEqual([]);
+    await expect(guard.canActivate(context(foreign))).rejects.toThrow("access");
   });
 
   it("allows proposal drafts before certification, but requires learning and six review scores to unlock building", async () => {

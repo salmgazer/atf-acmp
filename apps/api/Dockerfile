@@ -76,6 +76,7 @@ COPY --from=builder --chown=nestjs:nodejs /app/packages ./packages
 
 # Copy the entrypoint script
 COPY --chown=nestjs:nodejs apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
+COPY --chown=nestjs:nodejs scripts/correct-private-team-briefs.cjs ./scripts/correct-private-team-briefs.cjs
 RUN chmod +x ./docker-entrypoint.sh
 
 # Set NODE_PATH to include all possible module locations

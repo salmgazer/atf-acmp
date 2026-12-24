@@ -2,6 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config";
 import * as nodemailer from "nodemailer";
 import { Resend } from "resend";
+import { BRIEF_CORRECTION_SENDER, BriefCorrectionMessage, correctionMessage } from "../common/services/brief-correction-notices";
 
 interface MagicLinkEmailParams {
   to: string;
@@ -224,6 +225,15 @@ The ATF Team`;
     await this.sendEmail(to, subject, `<html><body style="font-family:Arial,sans-serif;color:#111827;background:#f9fafb"><table role="presentation" style="max-width:600px;margin:auto;background:#fff;width:100%">${this.getEmailHeader()}<tr><td style="padding:24px 40px;line-height:1.6">${html}</td></tr>${this.getEmailFooter()}</table></body></html>`, text, undefined, true, `reevaluation/${deliveryId}`);
   }
 
+  async sendBriefCorrectionEmail(payload: BriefCorrectionMessage, deliveryId: string): Promise<void> {
+    const message = correctionMessage(payload, this.frontendUrl.replace(/\/+$/, ""));
+    const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+    const body = message.paragraphs.map(p => `<p style="white-space:pre-wrap">${escape(p)}</p>`).join("");
+    const html = `<html><body style="font-family:Arial,sans-serif;color:#111827;background:#f9fafb"><table role="presentation" style="max-width:600px;margin:auto;background:#fff;width:100%">${this.getEmailHeader()}<tr><td style="padding:24px 40px;line-height:1.6"><h2>${escape(message.title)}</h2>${body}<p><a href="${escape(message.actionUrl)}" style="display:inline-block;padding:12px 20px;background:#111827;color:#fff;text-decoration:none;border-radius:8px">View your team's brief and next steps</a></p></td></tr>${this.getEmailFooter()}</table></body></html>`;
+    await this.sendEmail(payload.email, message.title.replace(/[\r\n]+/g, " "), html, message.text, undefined, true,
+      `brief-correction/${deliveryId}`, { email: BRIEF_CORRECTION_SENDER, name: "Samuel · African Technology Forum" });
+  }
+
   async sendCustomEmail(to: string, subject: string, html: string, text?: string): Promise<void> {
     await this.sendEmail(to, subject, html, text);
   }
@@ -258,14 +268,15 @@ The ATF Team`;
     await this.sendEmail(to, subject, html, text, calendar);
   }
 
-  private async sendEmail(to: string, subject: string, html: string, text?: string, calendar?: { method: "REQUEST" | "CANCEL"; content: string }, requireDelivery = false, idempotencyKey?: string): Promise<void> {
+  private async sendEmail(to: string, subject: string, html: string, text?: string, calendar?: { method: "REQUEST" | "CANCEL"; content: string }, requireDelivery = false, idempotencyKey?: string, sender?: { email: string; name: string }): Promise<void> {
     // Try Resend first (primary email provider)
     if (this.resendClient) {
       try {
         const resendFromName = this.configService.get<string>("RESEND_FROM_NAME", this.fromName);
         
         const { data, error } = await this.resendClient.emails.send({
-          from: `${resendFromName} <${this.resendFromEmail}>`,
+          from: `${sender?.name || resendFromName} <${sender?.email || this.resendFromEmail}>`,
+          ...(sender ? { replyTo: sender.email } : {}),
           to: [to],
           subject,
           html,
@@ -275,7 +286,7 @@ The ATF Team`;
 
         // Resend SDK returns errors in response, not as thrown exceptions
         if (error) {
-          if (idempotencyKey) throw new Error("Chat email delivery failed; retry with the same provider key");
+          if (idempotencyKey) throw new Error(`Email delivery failed: ${error.message}; retry with the same provider key`);
           this.logger.warn(`Resend API error: ${error.message} (${error.name}), trying next provider`);
           // Fall through to try next provider
         } else {
@@ -297,7 +308,8 @@ The ATF Team`;
         const smtpFromName = this.configService.get<string>("SMTP_FROM_NAME", this.fromName);
 
         await this.smtpTransporter.sendMail({
-          from: `"${smtpFromName}" <${smtpFromEmail}>`,
+          from: `"${sender?.name || smtpFromName}" <${sender?.email || smtpFromEmail}>`,
+          ...(sender ? { replyTo: sender.email } : {}),
           to,
           subject,
           html,
@@ -332,8 +344,9 @@ The ATF Team`;
         body: JSON.stringify({
           key: this.mailchimpApiKey,
           message: {
-            from_email: this.fromEmail,
-            from_name: this.fromName,
+            from_email: sender?.email || this.fromEmail,
+            from_name: sender?.name || this.fromName,
+            ...(sender ? { headers: { "Reply-To": sender.email } } : {}),
             to: [{ email: to, type: "to" }],
             subject,
             html,

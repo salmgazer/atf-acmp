@@ -92,7 +92,7 @@ export class MatchingConfigDto {
   skillOverlapWeight?: number = 0.3;
 
   @ApiPropertyOptional({
-    description: "Prioritize teams with fewer assignments (balance distribution)",
+    description: "Prefer less-assigned briefs and verticals among equally suitable complete allocations",
     default: true,
   })
   @IsOptional()

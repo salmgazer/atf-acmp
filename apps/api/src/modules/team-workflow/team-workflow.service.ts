@@ -17,6 +17,7 @@ import { Stage, Submission, SubmissionStatus, TeamStageTiming } from "@/database
 import { Vertical } from "@/database/entities/vertical.entity";
 import { GitHubAnalysis } from "@/database/entities/github-analysis.entity";
 import { assertProposalPassed, proposalApprovedAt, proposalSubmittedAt, warmupIsPassed } from "@/common/services/team-workflow";
+import { hasWarmupCarryover } from "@/common/services/warmup-carryover";
 import { latestProposalEvaluationJob, proposalEvaluationContext } from "@/modules/evaluations/proposal-evaluation";
 import { JournalEntry } from "@/database/entities/journal.entity";
 import { teamRuleContext, teamBuildActivation } from "@/common/services/team-rules";
@@ -117,7 +118,7 @@ export class TeamWorkflowService {
     const warmup = submissions.find(submission => submission.stageId === warmupStage?.id);
     const warmupJob = warmup && await this.manager.findOne(EvaluationJob, { where: { teamId, stageId: warmupStage!.id }, order: { createdAt: "DESC" } });
     const warmupReady = problemChosen && submitted;
-    const warmupPassed = warmupStage ? warmupReady && warmupIsPassed(warmup, warmupStage, team) && await submissionDecisionReleased(this.manager, warmupStage, team, warmup) : approved;
+    const warmupPassed = warmupStage ? (warmupReady || hasWarmupCarryover(team, warmup)) && warmupIsPassed(warmup, warmupStage, team) && await submissionDecisionReleased(this.manager, warmupStage, team, warmup) : approved;
     const proposalComplete = warmupReady && approved;
     const completed = [true, problemChosen, proposalComplete, warmupPassed, warmupPassed, !!final?.submittedAt && final.content.briefId === team.briefId && !["draft", "rejected"].includes(final.status)];
     const lastJournal = await this.manager.findOne(JournalEntry, { where: { teamId }, order: { updatedAt: "DESC" } });
@@ -132,7 +133,7 @@ export class TeamWorkflowService {
       team: { id: team.id, name: team.name, briefId: team.briefId, briefTitle: team.brief?.title, briefPreference: team.briefPreference, registered: !!team.registeredAt, githubRepoUrl: team.githubRepoUrl },
       ownBrief: ownBrief ? { id: ownBrief.id, title: ownBrief.title, status: ownBrief.status, reviewFeedback: ownBrief.reviewFeedback } : null,
       resourcesIssuedAt: team.programmeResourcesBriefId === team.briefId ? team.programmeResourcesIssuedAt : null,
-      warmup: warmup ? { id: warmup.id, status: warmup.status, jobStatus: warmupJob?.status, result: warmup.feedback?.warmup, rejectionReason: warmup.rejectionReason } : null,
+      warmup: warmup ? { id: warmup.id, status: warmup.status, jobStatus: warmupJob?.status, result: warmup.feedback?.warmup, rejectionReason: warmup.rejectionReason, carriedOver: hasWarmupCarryover(team, warmup) } : null,
       learningComplete, eligibilityIssues: report.challengeIssues, buildActivation,
       inactiveFor14Days: buildActivation.ready && !final?.submittedAt && activity > 0 && Date.now() - activity >= 14 * 86400000,
       lastBuildActivityAt: activity ? new Date(activity).toISOString() : null,
@@ -165,7 +166,9 @@ export class TeamWorkflowService {
     const brief = await this.manager.findOne(Brief, { where: { submittedByTeamId: member.teamId, source: "team" } });
     if (!brief) return null;
     const details = await this.manager.findOne(TeamBriefDetails, { where: { briefId: brief.id } });
-    return { id: brief.id, status: brief.status, reviewFeedback: brief.reviewFeedback, answers: details?.answers || {}, fileUrls: details?.fileUrls || [] };
+    const answers = { ...(details?.answers || {}) };
+    delete answers.shareWithTeams;
+    return { id: brief.id, status: brief.status, reviewFeedback: brief.reviewFeedback, answers, fileUrls: details?.fileUrls || [] };
   }
 
   @Transactional()
@@ -181,8 +184,9 @@ export class TeamWorkflowService {
     let brief = await this.manager.findOne(Brief, { where: { submittedByTeamId: team.id, source: "team" } });
     if (brief && ![BriefStatus.DRAFT, BriefStatus.REVISION_REQUESTED, BriefStatus.REJECTED].includes(brief.status)) throw new BadRequestException("This brief has been submitted; wait for ATF's review");
     if (team.briefId) throw new BadRequestException("Ask staff to unassign the current brief before replacing it");
-    const errors = validateProgrammeForm(TEAM_BRIEF_FIELDS, dto.answers, !!dto.submit);
     const answers = { ...(dto.answers || {}) };
+    delete answers.shareWithTeams;
+    const errors = validateProgrammeForm(TEAM_BRIEF_FIELDS, answers, !!dto.submit);
     for (const field of TEAM_BRIEF_FIELDS) if (!fieldVisible(field, answers)) delete answers[field.name];
     if (dto.submit) {
       if (Number(answers.consultationCount) < (stage.requirements.minimumConsultations ?? 3)) errors.push(`Speak to at least ${stage.requirements.minimumConsultations ?? 3} affected people or people working on this problem`);
@@ -196,7 +200,7 @@ export class TeamWorkflowService {
     for (const key of ["title", "description", "problemStatement", "expectedOutcomes", "dataDescription", "dataAccess"] as const) if (typeof answers[key] === "string") brief[key] = String(answers[key]);
     brief.problemCountry = typeof answers.country === "string" ? answers.country : null;
     brief.affectedCount = String(answers.affected || ""); brief.whatChanges = brief.expectedOutcomes;
-    brief.shareWithTeams = answers.shareWithTeams === true;
+    brief.shareWithTeams = false;
     brief.scoringAnswers = Object.fromEntries(["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8"].filter(key => typeof answers[key] === "string").map(key => [key, answers[key]]));
     if (dto.submit) {
       const sector = String(answers.sector === "Other" ? answers.otherSector : answers.sector).trim();

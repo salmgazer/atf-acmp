@@ -225,7 +225,9 @@ test("the own-problem form validates conditional answers and saves private draft
   await page.getByLabel("Specify the sector", { exact: true }).fill("Community transport");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved successfully" })).toBeVisible();
-  expect(state.writes[0].body).toMatchObject({ answers: { sector: "Other", otherSector: "Community transport", shareWithTeams: false }, submit: false });
+  expect(state.writes[0].body).toMatchObject({ answers: { sector: "Other", otherSector: "Community transport" }, submit: false });
+  await expect(page.getByLabel(/share.*other teams/i)).toHaveCount(0);
+  expect(state.writes[0].body.answers).not.toHaveProperty("shareWithTeams");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -620,6 +622,18 @@ async function savedWarmup(page: Page, context: BrowserContext, status = "submit
   state.setSubmission({ stageId: state.stages[3].id, stage: state.stages[3], status, content: warmupLinks, feedback: status === "evaluated" ? { warmup: { passed: true, summary: "Previous review" } } : null });
   return state;
 }
+test("a corrected partner assignment retains the completed warmup without offering a repeat submission", async ({ page, context }) => {
+  const state = await savedWarmup(page, context, "evaluated");
+  state.progress.team.briefId = "replacement-partner-brief";
+  state.progress.warmup = { id: submissionId, carriedOver: true, status: "evaluated" };
+  Object.assign(state.progress.steps[3], { status: "completed", completed: true });
+  await page.goto("/participant/submissions/workflow-stage-warmup");
+  await expect(page.getByText("You do not need to repeat this exercise.", { exact: false })).toBeVisible();
+  await expect(page.getByLabel("Public deployment URL")).toHaveValue(warmupLinks.deploymentUrl);
+  await expect(page.getByText("Previous review", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit warmup submission", exact: true })).toHaveCount(0);
+  expect(state.writes.filter(write => write.path.includes("/submissions/"))).toHaveLength(0);
+});
 for (const status of ["submitted", "pending_approval", "evaluated"]) {
   test(`the lead can revise and resubmit a ${status} warmup before the deadline`, async ({ page, context }) => {
     const state = await savedWarmup(page, context, status);
