@@ -148,7 +148,8 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 
   it("never delivers disabled notices and retries notifications without resending a checkpointed email", async () => {
     const f = await setup(), result = await apply();
-    const email = { sendBriefCorrectionEmail: jest.fn(async () => {}) };
+    const emailTimes: number[] = [];
+    const email = { sendBriefCorrectionEmail: jest.fn(async () => { emailTimes.push(Date.now()); }) };
     const notifications = { create: jest.fn(async () => { throw Error("Temporary notification failure"); }) };
     const delivery = new BriefCorrectionNotificationsService(db, email as any, notifications as any, { get: () => "https://example.test" } as any);
     await delivery.processDue(); expect(email.sendBriefCorrectionEmail).not.toHaveBeenCalled();
@@ -156,6 +157,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
     await expect(releaseBriefCorrectionInApp(db, result.batchId!, actor.id)).rejects.toThrow("Complete email delivery");
     await delivery.processDue(); expect(email.sendBriefCorrectionEmail).toHaveBeenCalledTimes(3);
     expect(notifications.create).not.toHaveBeenCalled();
+    for (let i = 1; i < emailTimes.length; i++) expect(emailTimes[i] - emailTimes[i - 1]).toBeGreaterThanOrEqual(500);
     await releaseBriefCorrectionInApp(db, result.batchId!, actor.id);
     await delivery.processDue(); expect(notifications.create).toHaveBeenCalledTimes(3);
     notifications.create.mockImplementation(async () => ({}) as never);
