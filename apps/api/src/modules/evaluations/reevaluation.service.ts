@@ -1,4 +1,5 @@
 import { publicReviewText } from "@/common/services/public-review-text";
+import { warmupSubmissionMatchesTeam } from "@/common/services/warmup-carryover";
 import { assertProposalReadyForWarmup } from "@/common/services/team-workflow";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Interval } from "@nestjs/schedule";
@@ -39,7 +40,7 @@ export class ReevaluationService {
     const submission = stage && await m.findOneBy(Submission, { teamId, stageId });
     if (!team || !stage || !submission || !submission.submittedAt || submission.status === SubmissionStatus.DRAFT) throw new BadRequestException("Submit this stage before requesting re-evaluation");
     if (!stage.isActive || !stage.requiresAiEvaluation || !["active", "evaluation"].includes(team.cohort.status) || team.status === "disqualified") throw new BadRequestException("This stage is not available for re-evaluation");
-    if (submission.content?.briefId && submission.content.briefId !== team.briefId) throw new ConflictException("Your assigned brief has changed. Submit the current work first");
+    if (submission.content?.briefId && (stage.workflowKey === "warmup" ? !warmupSubmissionMatchesTeam(submission, team) : submission.content.briefId !== team.briefId)) throw new ConflictException("Your assigned brief has changed. Submit the current work first");
     return { team, stage, submission };
   }
   async request(participantId: string, dto: RequestReevaluationDto) {

@@ -60,7 +60,8 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   const step = workflow.data?.steps.find(step => step.key === "warmup");
   if (!team || step?.status === "locked") return <p>Submit your proposal for the current brief to start team warmup. <Link href="/participant/submissions" className="underline">View programme progress</Link></p>;
 
-  const current = submission.data?.content.briefId === team.briefId ? submission.data : null;
+  const carriedOver = !!workflow.data?.warmup?.carriedOver && workflow.data.warmup.id === submission.data?.id;
+  const current = submission.data?.content.briefId === team.briefId || carriedOver ? submission.data : null;
   const result = current?.feedback?.warmup;
   const status = current?.status;
   const submitted = !!status && !["draft", "rejected"].includes(status);
@@ -68,7 +69,7 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
   const notOpen = !!stage.data.startDate && Date.parse(stage.data.startDate) > now;
   const windowOpen = stage.data.isActive && !closed && !notOpen && !!stage.data.requirements.exerciseUrl;
   const evaluating = current?.evaluationStatus === "processing" || workflow.data?.warmup?.jobStatus === "processing";
-  const canRevise = !view && !!workflow.data?.canEdit && windowOpen && !evaluating;
+  const canRevise = !view && !!workflow.data?.canEdit && windowOpen && !evaluating && !carriedOver;
   const readOnly = !canRevise || (submitted && !editing);
   const busy = save.isPending || submit.isPending;
 
@@ -99,6 +100,7 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
         <StageCountdown timing={stage.data.teamTiming} deadline={stage.data.deadline} completed={step?.completed} />
       </div>
       <PublishedEvaluation stageId={stageId} /><ReevaluationRequestControl stageId={stageId} eligible={!!submission.data?.submittedAt} />
+      {carriedOver && <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm">Your completed warmup and its published assessment have been retained after the brief change. You do not need to repeat this exercise.</p>}
       <section className="space-y-3 rounded-xl border p-5">
         {stage.data.requirements.exerciseUrl ? (
           <a href={stage.data.requirements.exerciseUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">Open the ATF warmup exercise</a>

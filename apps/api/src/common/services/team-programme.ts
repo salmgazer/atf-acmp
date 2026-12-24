@@ -10,6 +10,7 @@ import { releasedForSubmission } from './evaluation-publication';
 import { resolvedEvaluationScores } from './evaluation-scoring';
 import { sameProposalEvaluation, proposalEvaluationContext } from '@/modules/evaluations/proposal-evaluation';
 import { sameWarmupEvaluation, warmupScoreDecision } from './warmup-evaluation';
+import { hasWarmupCarryover, warmupSubmissionMatchesTeam } from './warmup-carryover';
 
 export interface TeamProgrammeFilter {
   programmeStage?: TeamProgrammeStage;
@@ -42,7 +43,8 @@ export function teamProgrammeProgress(team: Team, stages: Stage[], submissions: 
     return result('problem', ['submitted', 'in_review'].includes(ownBrief?.status || '') ? 'own_review' : ownBrief?.status === 'revision_requested' ? 'own_changes' : ownBrief?.status === 'rejected' ? 'own_declined' : ownBrief?.status === 'approved' ? 'own_approved' : 'own_draft');
   }
   const stage = (key: string) => stages.find(s => s.workflowKey === key);
-  const submission = (s: Stage | undefined) => submissions.find(item => item.stageId === s?.id && item.content?.briefId === team.briefId);
+  const submission = (s: Stage | undefined) => submissions.find(item => item.stageId === s?.id &&
+    (s?.workflowKey === 'warmup' ? warmupSubmissionMatchesTeam(item, team) : item.content?.briefId === team.briefId));
   const assessment = (s: Stage | undefined) => evaluations.find(item => item.stageId === s?.id);
   const releasedSubmission = (s: Stage | undefined, sub: Submission | undefined) => {
     if (!s || !sub) return undefined;
@@ -73,7 +75,7 @@ export function teamProgrammeProgress(team: Team, stages: Stage[], submissions: 
   const proposalStage = stage('proposal'), proposal = submission(proposalStage);
   if (!proposalStage) return result('unconfigured', 'unconfigured');
   if (!proposalApprovedAt(releasedSubmission(proposalStage, proposal), team)) return {
-    ...stateFor(proposalStage, proposal), warmupAvailable: !!proposalSubmittedAt(proposal, team) && !!stage('warmup')?.isActive,
+    ...stateFor(proposalStage, proposal), warmupAvailable: (!!proposalSubmittedAt(proposal, team) || hasWarmupCarryover(team, submission(stage('warmup')))) && !!stage('warmup')?.isActive,
   };
   const warmupStage = stage('warmup'), warmup = submission(warmupStage);
   if (warmupStage && !warmupIsPassed(releasedSubmission(warmupStage, warmup), warmupStage, team)) return stateFor(warmupStage, warmup);
@@ -88,7 +90,7 @@ export function teamProgrammeProgress(team: Team, stages: Stage[], submissions: 
 /** Bounded query count, skinny records, no calls to progress()/rolling-clock reconciliation on list reads. */
 export async function loadTeamProgramme(manager: EntityManager, cohortId?: string) {
   const teamQuery = manager.createQueryBuilder(Team, 't').leftJoinAndSelect('t.brief', 'b')
-    .select(['t.id', 't.cohortId', 't.status', 't.briefId', 't.briefAssignmentId', 't.briefPreference', 't.registeredAt', 'b.id', 'b.status']);
+    .select(['t.id', 't.cohortId', 't.status', 't.briefId', 't.briefAssignmentId', 't.briefPreference', 't.registeredAt', 't.warmupCarryover', 'b.id', 'b.status']);
   if (cohortId) teamQuery.where('t.cohortId = :cohortId', { cohortId });
   const teams = await teamQuery.getMany();
   if (!teams.length) return new Map<string, TeamProgrammeProgress>();

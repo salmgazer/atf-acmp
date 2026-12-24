@@ -9,6 +9,7 @@ import { Team, TeamMemberStatus } from "@/database/entities/team.entity";
 import { Stage, Submission, TeamStageTiming } from "@/database/entities/stage.entity";
 import { proposalApprovedAt, proposalSubmittedAt, warmupIsPassed } from "./team-workflow";
 import { rollingSchedule, ScheduleRecord } from "./rolling-stage-schedule";
+import { hasWarmupCarryover } from "./warmup-carryover";
 
 type TeamClock = NonNullable<Stage["teamTiming"]>;
 const time = (value?: Date | null) => value?.getTime() ?? null;
@@ -48,6 +49,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const submittedAt = proposalSubmittedAt(proposal, current);
     const approvedAt = byKey("proposal") && await submissionDecisionReleased(db, byKey("proposal")!, current, proposal) ? proposalApprovedAt(proposal, current) : null;
     const warmupPassedAt = byKey("warmup") && await submissionDecisionReleased(db, byKey("warmup")!, current, warmup) && warmupIsPassed(warmup, byKey("warmup"), current) ? warmup!.evaluatedAt! : null;
+    const carriedWarmup = !!warmupPassedAt && hasWarmupCarryover(current, warmup);
     const later = (...dates: Array<Date | null | undefined>) => new Date(Math.max(...dates.filter((date): date is Date => !!date).map(date => new Date(date).getTime())));
     const learningReadyAt = learningComplete ? later(
       ...members.map(member => member.learningCompletedAt),
@@ -57,14 +59,14 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
     const old = await db.find(TeamStageTiming, { where: { teamId: team.id } });
     const baseline = current.cohort.rollingStartedAt || current.createdAt;
     const warmupReadyAt = problemChosen && submittedAt ? submittedAt : null;
-    const evaluateAt = warmupReadyAt && warmupPassedAt ? later(warmupReadyAt, warmupPassedAt) : null;
+    const evaluateAt = carriedWarmup ? warmupPassedAt : warmupReadyAt && warmupPassedAt ? later(warmupReadyAt, warmupPassedAt) : null;
     const schedule = (learningEligible: boolean) => {
       const learningAndProposalReadyAt = warmupReadyAt && learningEligible ? later(warmupReadyAt, learningReadyAt) : null;
       const times: Record<string, Date | null | undefined> = {
         team: current.createdAt,
         problem: problemChosen ? later(current.problemChosenAt, current.registeredAt, current.createdAt) : null,
         proposal: approvedAt,
-        warmup: warmupReadyAt && warmupPassedAt,
+        warmup: carriedWarmup ? warmupPassedAt : warmupReadyAt && warmupPassedAt,
         evaluation: evaluateAt,
         build: final?.submittedAt && final.content.briefId === current.briefId && !["draft", "rejected"].includes(final.status) ? final.submittedAt : null,
       };
@@ -74,7 +76,7 @@ export async function resolveTeamStageTiming(manager: EntityManager, team: Team)
       for (const key of keys) {
         const stage = byKey(key)!;
         let prerequisite = stage.previousStageId ? events.get(stage.previousStageId) || null : null;
-        if (key === "warmup" || key === "evaluation") prerequisite = warmupReadyAt;
+        if (key === "warmup" || key === "evaluation") prerequisite = carriedWarmup ? warmupPassedAt : warmupReadyAt;
         if (key === "build") prerequisite = learningAndProposalReadyAt && evaluateAt && approvedAt && later(learningAndProposalReadyAt, evaluateAt, approvedAt);
         prerequisites.set(stage.id, prerequisite);
         events.set(stage.id, !stage.previousStageId || prerequisite ? times[key] || null : null);

@@ -13,6 +13,7 @@ export class ApplyPublishedWarmupDecisions1797854400001 implements MigrationInte
     // This data migration uses current entity mappings when replayed on a fresh database.
     // The later publication migration repeats this additive DDL for already-upgraded databases.
     await runner.query("ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS published_result jsonb");
+    await runner.query("ALTER TABLE teams ADD COLUMN IF NOT EXISTS warmup_carryover jsonb, ADD COLUMN IF NOT EXISTS brief_correction jsonb");
     const candidates = await runner.manager.getRepository(Evaluation).createQueryBuilder("e")
       .innerJoin("e.stage", "stage", "stage.workflow_key='warmup' AND stage.is_active=true")
       .innerJoin("e.team", "team", "team.registered_at IS NOT NULL AND team.status <> 'disqualified' AND team.deleted_at IS NULL")

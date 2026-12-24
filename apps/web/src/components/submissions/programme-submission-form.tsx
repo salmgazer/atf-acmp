@@ -41,7 +41,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
   }, [kind, existing.data, proposalUpdate?.id, proposalUpdate?.status, refetchSubmission]);
   useEffect(() => {
     const record = kind === "brief" ? own.data : existing.data;
-    if (record && !dirty) { setVersion("version" in record ? Number(record.version) || 0 : 0); setAnswers("answers" in record ? record.answers : record.content); setFiles(record.fileUrls || []); setVideoUrl("videoUrl" in record ? record.videoUrl || "" : ""); }
+    if (record && !dirty) { setVersion("version" in record ? Number(record.version) || 0 : 0); const loadedAnswers = { ...("answers" in record ? record.answers : record.content) }; if (kind === "brief") delete loadedAnswers.shareWithTeams; setAnswers(loadedAnswers); setFiles(record.fileUrls || []); setVideoUrl("videoUrl" in record ? record.videoUrl || "" : ""); }
   }, [kind, own.data, existing.data, dirty]);
   const briefSave = useMutation({ mutationFn: (final: boolean) => api.post("/team-workflow/brief", { answers, fileUrls: files, submit: final }), onSuccess: () => client.invalidateQueries({ queryKey: workflowKey }) });
   const busy = draft.isPending || submit.isPending || briefSave.isPending || uploading;

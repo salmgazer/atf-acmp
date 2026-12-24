@@ -7,7 +7,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, ILike, In, Raw } from "typeorm";
+import { Repository, ILike, In, Raw, IsNull } from "typeorm";
 import { BRIEF_COUNTRY_SQL, countryValues, participantBriefScope } from "@/common/services/brief-country-access";
 import { Brief, BriefStatus, BriefRevision, BriefRevisionAction, BriefRevisionActorType, calculateBriefScores, ScoringAnswers } from "@/database/entities/brief.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
@@ -160,9 +160,9 @@ export class BriefsService {
         { ...where, problemCountry: Raw(alias => `NULLIF(BTRIM(${alias}), '') IS NULL`), organization: { country: match() } },
       ];
     }
-    if (scope || poolOnly) scopedWhere = (Array.isArray(scopedWhere) ? scopedWhere : [scopedWhere]).flatMap(term => [
-      { ...term, source: "partner" }, { ...term, source: "team", shareWithTeams: true },
-    ].filter(branch => !query.source || branch.source === query.source));
+    if (scope || poolOnly) scopedWhere = (Array.isArray(scopedWhere) ? scopedWhere : [scopedWhere]).map(term => ({
+      ...term, source: query.source && query.source !== "partner" ? In([]) : "partner", submittedByTeamId: IsNull(),
+    }));
     const [data, total] = await this.briefRepository.findAndCount({
       where: scopedWhere,
       relations: ["vertical", "organization"],
@@ -185,7 +185,7 @@ export class BriefsService {
     if (scope) cohortId = scope.cohortId;
     // Only use cache if no filters (most common case)
     if (!participantId && !verticalId && !search) {
-      const cacheKey = this.cacheService.buildKey(CACHE_KEYS.BRIEFS_BY_COHORT, cohortId, "approved-pool-v2");
+      const cacheKey = this.cacheService.buildKey(CACHE_KEYS.BRIEFS_BY_COHORT, cohortId, "partner-only-pool-v3");
       const cached = await this.cacheService.get<Brief[]>(cacheKey);
       if (cached) {
         return cached;
@@ -198,7 +198,7 @@ export class BriefsService {
       .leftJoinAndSelect("brief.organization", "organization")
       .where("brief.cohortId = :cohortId", { cohortId })
       .andWhere("brief.status = :status", { status: BriefStatus.APPROVED })
-      .andWhere("(brief.source = 'partner' OR brief.share_with_teams = true)");
+      .andWhere("brief.source = 'partner' AND brief.submitted_by_team_id IS NULL");
 
     if (scope) {
       if (scope.teamId) queryBuilder.andWhere("NOT EXISTS (SELECT 1 FROM team_brief_rejections r WHERE r.team_id=:rejectionTeamId AND r.brief_id=brief.id)", { rejectionTeamId: scope.teamId });
@@ -223,7 +223,7 @@ export class BriefsService {
 
     // Cache results if no filters
     if (!participantId && !verticalId && !search) {
-      const cacheKey = this.cacheService.buildKey(CACHE_KEYS.BRIEFS_BY_COHORT, cohortId, "approved-pool-v2");
+      const cacheKey = this.cacheService.buildKey(CACHE_KEYS.BRIEFS_BY_COHORT, cohortId, "partner-only-pool-v3");
       await this.cacheService.set(cacheKey, results, CACHE_TTL.MEDIUM);
     }
 
@@ -625,13 +625,13 @@ export class BriefsService {
       .addSelect("COUNT(*)", "count")
       .where(cohortId ? "brief.cohort_id = :cohortId" : "1=1", { cohortId });
     if (source) countsQuery.andWhere("brief.source = :source", { source });
-    if (poolOnly) countsQuery.andWhere("brief.status = 'approved' AND (brief.source = 'partner' OR brief.share_with_teams = true)");
+    if (poolOnly) countsQuery.andWhere("brief.status = 'approved' AND brief.source = 'partner' AND brief.submitted_by_team_id IS NULL");
     if (scope) {
       if (scope.teamId) countsQuery.andWhere("NOT EXISTS (SELECT 1 FROM team_brief_rejections r WHERE r.team_id=:rejectionTeamId AND r.brief_id=brief.id)", { rejectionTeamId: scope.teamId });
       const values = [...new Set(scope.countries.flatMap(countryValues))];
       countsQuery.leftJoin("brief.organization", "organization")
         .andWhere("brief.status = :visibleStatus", { visibleStatus: BriefStatus.APPROVED })
-        .andWhere("(brief.source = 'partner' OR brief.share_with_teams = true)")
+        .andWhere("brief.source = 'partner' AND brief.submitted_by_team_id IS NULL")
         .andWhere(values.length ? `${BRIEF_COUNTRY_SQL} IN (:...memberCountryValues)` : "1=0", { memberCountryValues: values });
     }
     if (country?.trim()) {

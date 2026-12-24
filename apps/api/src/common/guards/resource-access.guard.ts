@@ -120,7 +120,7 @@ export class ResourceAccessGuard implements CanActivate {
         if (params.id) {
           const brief = await repo("Brief").findOne({ where: { id: params.id, cohortId: user.cohortId, status: "approved" }, relations: ["organization"] });
           if (!brief) return this.deny();
-          if (brief.source === "team" && !brief.shareWithTeams) {
+          if (brief.source === "team") {
             if (user.role === "participant") {
               if (!await find("TeamMember", { teamId: brief.submittedByTeamId, participantId: user.id, status: "confirmed" })) return this.deny();
             } else if (user.role === "mentor") {

@@ -56,7 +56,7 @@ export class NotificationsService {
     return this.sendPushNotification(notification, preferences);
   }
 
-  async create(dto: CreateNotificationDto, options: { sendPush?: boolean; id?: string } = {}): Promise<Notification> {
+  async create(dto: CreateNotificationDto, options: { sendPush?: boolean; id?: string; forceInApp?: boolean } = {}): Promise<Notification> {
     if (options.id) {
       const existing = await this.notificationRepository.findOne({ where: { id: options.id } });
       if (existing) return existing;
@@ -70,7 +70,7 @@ export class NotificationsService {
     // Check if in-app notifications are enabled for this type
     const typeSettings = preferences.typeSettings?.[dto.type];
     const shouldCreateInApp =
-      preferences.inAppEnabled && (typeSettings?.inApp !== false);
+      options.forceInApp === true || (preferences.inAppEnabled && (typeSettings?.inApp !== false));
 
     if (!shouldCreateInApp) {
       this.logger.debug(
