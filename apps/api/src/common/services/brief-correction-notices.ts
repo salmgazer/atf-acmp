@@ -2,7 +2,8 @@ import { EntityManager } from "typeorm";
 import { Team } from "../../database/entities/team.entity";
 import { Stage, Submission, TeamStageTiming } from "../../database/entities/stage.entity";
 
-export const BRIEF_CORRECTION_SENDER = "samuel@africantechnologyforum.org";
+export const BRIEF_CORRECTION_CONTACT = "samuel@africantechnologyforum.org";
+export const BRIEF_CORRECTION_SENDER = "noreply@atfchallenge.org";
 export interface BriefCorrectionMessage {
   firstName: string;
   email: string;
@@ -30,7 +31,7 @@ export function correctionMessage(payload: BriefCorrectionMessage, root: string)
     payload.warmupPreserved
       ? "Your completed team warmup, its assessment and published results have been kept intact. You do not need to repeat the warmup."
       : "Any saved warmup work has been retained. Please follow your team’s programme roadmap for the next available step.",
-    `If you need clarification, help with the new brief or additional time, please reply to this email or contact ${BRIEF_CORRECTION_SENDER}. We appreciate your flexibility and are here to help your team continue.`,
+    `If you need clarification, help with the new brief or additional time, please reply to this email or contact ${BRIEF_CORRECTION_CONTACT}. We appreciate your flexibility and are here to help your team continue.`,
     "Samuel\nAfrican Technology Forum",
   ];
   return { title, actionUrl, paragraphs, text: paragraphs.join("\n\n") + `\n\nOpen the Build platform: ${actionUrl}` };
