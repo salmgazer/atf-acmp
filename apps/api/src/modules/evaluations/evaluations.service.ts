@@ -1,3 +1,4 @@
+import { hasWarmupCarryover } from "@/common/services/warmup-carryover";
 import { ReevaluationRequest } from "@/database/entities/reevaluation-request.entity";
 import { releasedEvaluation, releasedForSubmission, snapshotEvaluation } from "@/common/services/evaluation-publication";
 import { applyPublishedProposalDecision } from "@/common/services/proposal-publication";
@@ -462,13 +463,19 @@ export class EvaluationsService {
           AND evaluation.proposal_context->>'rubricVersion' = :proposalRubricVersion
       ))`, { proposalRubricVersion: String(PROPOSAL_REVIEW_RUBRIC_VERSION) })
       .andWhere(`(stage.workflow_key IS DISTINCT FROM 'warmup' OR evaluation.warmup_context IS NULL OR EXISTS (
-        SELECT 1 FROM submissions s JOIN briefs b ON b.id=team.brief_id AND b.deleted_at IS NULL AND b.status='approved'
+        SELECT 1 FROM submissions s LEFT JOIN briefs b ON b.id=team.brief_id AND b.deleted_at IS NULL AND b.status='approved'
         WHERE s.id::text=evaluation.warmup_context->>'submissionId' AND s.deleted_at IS NULL
           AND s.team_id=evaluation.team_id AND s.stage_id=evaluation.stage_id AND s.status <> 'draft'
           AND s.submitted_at IS NOT NULL AND team.status <> 'disqualified'
           AND s.version::text=evaluation.warmup_context->>'submissionVersion'
-          AND s.content->>'briefId'=b.id::text AND b.id::text=evaluation.warmup_context->>'briefId'
-          AND team.brief_assignment_id::text=evaluation.warmup_context->>'briefAssignmentId'
+          AND ((s.content->>'briefId'=b.id::text AND b.id::text=evaluation.warmup_context->>'briefId'
+            AND team.brief_assignment_id::text=evaluation.warmup_context->>'briefAssignmentId') OR (
+            team.warmup_carryover->>'submissionId'=s.id::text AND team.warmup_carryover->>'submissionVersion'=s.version::text
+            AND s.content->>'briefId'=team.warmup_carryover->>'sourceBriefId'
+            AND evaluation.warmup_context->>'briefId'=team.warmup_carryover->>'sourceBriefId'
+            AND evaluation.warmup_context->>'briefAssignmentId'=team.warmup_carryover->>'sourceAssignmentId'
+            AND team.warmup_carryover->>'targetBriefId' IS NOT DISTINCT FROM team.brief_id::text
+            AND team.warmup_carryover->>'targetAssignmentId' IS NOT DISTINCT FROM team.brief_assignment_id::text))
           AND s.content->>'deploymentUrl'=evaluation.warmup_context->>'deploymentUrl'
           AND s.github_url=evaluation.warmup_context->>'repositoryUrl'
       ))`);
@@ -724,7 +731,7 @@ export class EvaluationsService {
     const context = warmupEvaluationContext(stage, team, submission);
     if (!team.registeredAt || team.status === "disqualified" || team.brief?.status !== "approved" || team.brief.cohortId !== team.cohortId ||
         ![CohortStatus.ACTIVE, CohortStatus.EVALUATION].includes(team.cohort.status)) throw new BadRequestException("The current team and approved brief must be active before scoring");
-    await assertProposalReadyForWarmup(manager, team);
+    if (!hasWarmupCarryover(team, submission)) await assertProposalReadyForWarmup(manager, team);
     if (await this.evaluationJobRepo.existsBy({ teamId: team.id, stageId: stage.id, status: EvaluationJobStatus.PROCESSING })) {
       throw new BadRequestException("Wait for the running warmup assessment to finish before starting human scoring");
     }
@@ -804,9 +811,9 @@ export class EvaluationsService {
       .andWhere("stage.isActive = true AND stage.requiresAiEvaluation = true AND team.cohortId = evaluation.cohortId AND team.status <> 'disqualified'")
       .andWhere(`(stage.workflow_key IS DISTINCT FROM 'warmup' OR (
         team.registered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cohorts c WHERE c.id=team.cohort_id AND c.deleted_at IS NULL AND c.status IN ('active','evaluation'))
-        AND EXISTS (SELECT 1 FROM stages ps JOIN submissions p ON p.stage_id=ps.id AND p.team_id=team.id
+        AND (team.warmup_carryover IS NOT NULL OR EXISTS (SELECT 1 FROM stages ps JOIN submissions p ON p.stage_id=ps.id AND p.team_id=team.id
           WHERE ps.cohort_id=team.cohort_id AND ps.workflow_key='proposal' AND ps.is_active=true AND ps.deleted_at IS NULL
-            AND p.deleted_at IS NULL AND p.status <> 'draft' AND p.submitted_at IS NOT NULL AND p.content->>'briefId'=team.brief_id::text)
+            AND p.deleted_at IS NULL AND p.status <> 'draft' AND p.submitted_at IS NOT NULL AND p.content->>'briefId'=team.brief_id::text))
       ))`)
       .andWhere(`EXISTS (SELECT 1 FROM submissions s WHERE s.team_id = evaluation.team_id AND s.stage_id = evaluation.stage_id
         AND s.deleted_at IS NULL AND s.status <> 'draft' AND s.submitted_at IS NOT NULL AND s.submitted_at <= COALESCE(evaluation.human_evaluated_at,evaluation.ai_evaluated_at))`)

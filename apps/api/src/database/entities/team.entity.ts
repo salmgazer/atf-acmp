@@ -46,6 +46,30 @@ export enum TeamMemberStatus {
   CONFIRMED = "confirmed", // Approved and active member
 }
 
+/** Staff-authorised credit for the same completed exercise after a brief correction. */
+export interface WarmupCarryover {
+  correctionId: string;
+  submissionId: string;
+  submissionVersion: number;
+  sourceBriefId: string;
+  sourceAssignmentId: string;
+  targetBriefId: string | null;
+  targetAssignmentId: string | null;
+  completedAt: string;
+}
+export interface BriefCorrection {
+  id: string;
+  repairKey: string;
+  sourceBriefId: string;
+  sourceAssignmentId: string;
+  correctedAt: string;
+  status: "awaiting_assignment" | "assigned";
+  proposalDays: number;
+  replacementBriefId?: string;
+  replacementAssignmentId?: string;
+  assignedAt?: string;
+}
+
 /**
  * Status for member removal requests
  */
@@ -63,6 +87,8 @@ export enum RemovalRequestStatus {
 @Index(["cohortId", "status"])
 @Index(["briefId"])
 export class Team extends BaseEntity {
+  @Column({ name: "warmup_carryover", type: "jsonb", nullable: true }) warmupCarryover?: WarmupCarryover | null;
+  @Column({ name: "brief_correction", type: "jsonb", nullable: true }) briefCorrection?: BriefCorrection | null;
   @Column({ name: "recruitment_open", type: "boolean", default: true }) recruitmentOpen: boolean;
   @Column({ name: "problem_chosen_at", type: "timestamptz", nullable: true }) problemChosenAt: Date | null;
   @Column({ name: "builder_policy", type: "jsonb", nullable: true }) builderPolicy: TeamBuilderPolicy | null;

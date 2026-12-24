@@ -26,6 +26,7 @@ import { PROPOSAL_FIELDS, type ProposalEvaluationContext } from "@acmp/shared";
 import { PROPOSAL_EVALUATION_RUBRIC, PROPOSAL_REVIEW_STATUSES, proposalEvaluationContext, sameProposalEvaluation } from "./proposal-evaluation";
 import { WARMUP_EVIDENCE_INSTRUCTIONS, WARMUP_RUBRIC } from "./warmup-rubric";
 import { warmupEvaluationContext } from "@/common/services/warmup-evaluation";
+import { hasWarmupCarryover, warmupAssignmentContext, warmupSubmissionMatchesTeam } from "@/common/services/warmup-carryover";
 import type { WarmupEvaluationContext } from "@/database/entities/evaluation.entity";
 import { GeminiService, SubmissionData, CodeAnalysisData, GeminiEvaluationResult } from "./gemini.service";
 import { GitHubService } from "@/modules/github/github.service";
@@ -291,11 +292,11 @@ export class EvaluationProcessor extends WorkerHost {
   }
 
   private async evaluateWarmup(jobId: string, team: Team, stage: Stage, submission: Submission): Promise<void> {
-    if (!stage.requirements.exerciseUrl || submission.content.briefId !== team.briefId) throw new Error("Warmup configuration or brief has changed");
+    if (!stage.requirements.exerciseUrl || !warmupSubmissionMatchesTeam(submission, team)) throw new Error("Warmup configuration or brief has changed");
     const configHash = warmupConfigHash(stage);
     const proposalStage = await this.stageRepo.findOne({ where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
     const proposal = proposalStage && await this.submissionRepo.findOne({ where: { teamId: team.id, stageId: proposalStage.id } });
-    if (!proposalSubmittedAt(proposal, team)) {
+    if (!hasWarmupCarryover(team, submission) && !proposalSubmittedAt(proposal, team)) {
       await this.updateJobStatus(jobId, { status: EvaluationJobStatus.CANCELLED, error: "A proposal for the current brief must be submitted before evaluating team warmup" });
       return;
     }
@@ -331,10 +332,10 @@ export class EvaluationProcessor extends WorkerHost {
     const proposalStage = await this.stageRepo.findOne({ where: { cohortId: team.cohortId, workflowKey: "proposal", isActive: true } });
     const proposal = proposalStage && await this.submissionRepo.findOne({ where: { teamId: team.id, stageId: proposalStage.id } });
     if (!current || current.version !== snapshot.version || current.status !== snapshot.status || team.briefId !== snapshotTeam.briefId || team.briefAssignmentId !== snapshotTeam.briefAssignmentId || team.status === "disqualified" ||
-      !stage.isActive || !stage.requiresAiEvaluation || !warmupConfigIsCurrent(configHash, stage) || !proposalSubmittedAt(proposal, team)) {
+      !stage.isActive || !stage.requiresAiEvaluation || !warmupConfigIsCurrent(configHash, stage) || (!hasWarmupCarryover(team, current) && !proposalSubmittedAt(proposal, team))) {
       await this.evaluationJobRepo.update(jobId, { status: EvaluationJobStatus.CANCELLED, error: "Submission, brief or configuration changed during evaluation" }); return;
     }
-    current.feedback = { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: true, summary: result.feedback, qualityScore: result.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: team.briefId!, checkedAt: new Date().toISOString(), configHash } };
+    current.feedback = { warmup: { passed: false, awaitingLiveReview: false, awaitingPublication: true, summary: result.feedback, qualityScore: result.overallScore, deploymentUrl: snapshot.content.deploymentUrl, repositoryUrl: snapshot.githubUrl!, submissionVersion: snapshot.version, briefId: warmupAssignmentContext(team, snapshot).briefId!, checkedAt: new Date().toISOString(), configHash } };
     current.evaluationNotes = result.feedback;
     if (!state.reevaluationRequestId) current.status = SubmissionStatus.PENDING_APPROVAL;
     await this.submissionRepo.save(current);

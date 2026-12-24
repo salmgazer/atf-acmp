@@ -14,6 +14,7 @@ export const BRIEF_ASSIGNMENT_RECIPIENTS_SQL = `SELECT t.id AS team_id,t.name AS
   JOIN participants p ON p.id=tm.participant_id AND p.cohort_id=t.cohort_id AND p.deleted_at IS NULL
     AND p.status<>'inactive' AND NOT p.programme_opted_out
   WHERE t.deleted_at IS NULL AND t.status IN ('forming','active') AND t.brief_preference<>'own'
+    AND NOT (t.brief_correction IS NOT NULL AND t.brief_correction->>'replacementAssignmentId'=t.brief_assignment_id::text)
     AND ($1::uuid IS NULL OR t.cohort_id=$1) AND ($2::uuid[] IS NULL OR t.id=ANY($2))`;
 
 /** Called through the assigning service's transaction-bound manager. */

@@ -1,5 +1,6 @@
 import { loadTeamProgramme, matchesTeamProgramme, validateTeamProgrammeFilter } from "@/common/services/team-programme";
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
+import { finishBriefCorrectionAssignment } from "@/common/services/brief-correction-notices";
 import { assertBriefNotRejected, briefRejectionIssue } from "@/common/services/brief-rejections";
 import { builderRequirementForTeam } from "@acmp/shared";
 import { validateTeamName } from "@/common/services/team-names";
@@ -994,7 +995,7 @@ export class TeamsService {
       throw new NotFoundException("Brief not found");
     }
 
-    if (!isPoolBrief(brief) && brief.submittedByTeamId !== team.id) throw new BadRequestException("This team brief is private to its originating team");
+    if (!isPoolBrief(brief)) throw new BadRequestException("Only partner briefs can be assigned here. Team briefs belong exclusively to their creating team.");
     // Check if brief has capacity (exclude current team if reassigning same brief)
     const assignedTeamsCount = await this.teamRepository.count({
       where: { 
@@ -1021,6 +1022,7 @@ export class TeamsService {
       await this.updateBriefTeamsCount(briefId);
     }
 
+    await finishBriefCorrectionAssignment(this.teamRepository.manager, id);
     await enqueueBriefAssignmentNotices(this.teamRepository.manager, [id]);
     return this.findOne(id);
   }

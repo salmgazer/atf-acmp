@@ -1,4 +1,5 @@
 import { enqueueBriefAssignmentNotices } from "@/common/services/brief-assignment-notices";
+import { finishBriefCorrectionAssignment } from "@/common/services/brief-correction-notices";
 import { assertBriefNotRejected, rejectedBriefsForTeams } from "@/common/services/brief-rejections";
 import { isPoolBrief } from "@/common/services/team-workflow";
 import { briefCountry, confirmedTeamCountries, isBriefCountryAllowed } from "@/common/services/brief-country-access";
@@ -50,6 +51,7 @@ interface BriefWithCapacity {
   brief: Brief;
   currentTeams: number;
   availableSlots: number;
+  verticalCurrentTeams?: number;
 }
 
 interface MatchCandidate {
@@ -68,7 +70,7 @@ interface MatchCandidate {
   interestOverlap: number;
 }
 
-const ASSIGNMENT_POLICY_VERSION = "brief-assignment-v2";
+const ASSIGNMENT_POLICY_VERSION = "partner-only-brief-assignment-v3";
 interface StoredMatchingPreview extends MatchingPreviewDto { teamSignatures: Record<string, string>; briefSignatures: Record<string, string> }
 
 @Injectable()
@@ -88,6 +90,38 @@ export class MatchingService {
     @InjectRepository(ParticipantPreference)
     private readonly preferenceRepository: Repository<ParticipantPreference>
   ) {}
+
+  /** Read-only plan for the separately audited legacy cross-team brief correction. */
+  async planPartnerReplacements(cohortId: string, sourceTeams: Team[]) {
+    const cohort = await this.cohortRepository.findOneByOrFail({ id: cohortId });
+    const config = this.normalizeConfig({ balanceDistribution: true, allowUnrankedAssignments: true, minimumMatchScore: 1 });
+    const virtual = sourceTeams.map(team => {
+      const copy = Object.assign(new Team(), team);
+      copy.briefId = null as any;
+      copy.briefPreference = TeamBriefPreference.PARTNER;
+      if (copy.status !== TeamStatus.DISQUALIFIED) copy.status = TeamStatus.FORMING;
+      return copy;
+    });
+    const eligible = virtual.filter(team => !assignmentTeamIssue(team, cohort));
+    const briefs = await this.getAvailableBriefs(cohortId);
+    const prepared = await this.prepareTeamsWithPreferences(eligible, briefs);
+    const capacities = await this.prepareBriefsWithCapacity(briefs);
+    const result = this.executeMatching(prepared, capacities, config);
+    const signatures = Object.fromEntries(prepared.map(data => [data.team.id, this.teamSignature(data.team, data.preferenceRows || [], data.rejectedBriefIds)]));
+    return { ...result, config,
+      teamSignatures: signatures,
+      briefSignatures: Object.fromEntries(briefs.map(brief => [brief.id, this.briefSignature(brief)])),
+      loads: capacities.map(item => ({ briefId: item.brief.id, currentTeams: item.currentTeams, availableSlots: item.availableSlots, verticalCurrentTeams: item.verticalCurrentTeams })),
+      briefs: briefs.map(brief => ({ id: brief.id, title: brief.title, country: briefCountry(brief) })),
+      excluded: virtual.filter(team => assignmentTeamIssue(team, cohort)).map(team => ({ teamId: team.id, reason: assignmentTeamIssue(team, cohort)! })),
+    };
+  }
+
+  /** Maintenance-only entry point. All safety checks and normal assignment hooks still apply. */
+  async applyPlannedPartnerReplacement(teamId: string, briefId: string, cohortId: string) {
+    if (!this.teamRepository.manager.queryRunner?.isTransactionActive) throw new Error("A replacement correction requires a database transaction");
+    await this.assignBriefToTeam(teamId, briefId, cohortId);
+  }
 
   /**
    * Run the matching algorithm and generate a preview
@@ -433,6 +467,7 @@ export class MatchingService {
     return (await this.briefRepository.find({
       where,
       relations: ["organization", "vertical"],
+      order: { id: "ASC" },
     })).filter(isPoolBrief);
   }
 
@@ -536,6 +571,13 @@ export class MatchingService {
     briefs: Brief[],
     maxTeamsOverride?: number
   ): Promise<BriefWithCapacity[]> {
+    const cohortIds = [...new Set(briefs.map(b => b.cohortId))];
+    const loads: Array<{ verticalId: string; count: string }> = cohortIds.length ? await this.teamRepository.manager.query(`
+      SELECT b.vertical_id AS "verticalId",count(*)::text AS count FROM teams t
+      JOIN briefs b ON b.id=t.brief_id AND b.deleted_at IS NULL AND b.source='partner' AND b.submitted_by_team_id IS NULL
+      WHERE t.deleted_at IS NULL AND t.status<>'disqualified' AND t.cohort_id=ANY($1::uuid[])
+      GROUP BY b.vertical_id`, [cohortIds]) : [];
+    const verticalLoads = new Map(loads.map(row => [row.verticalId, Number(row.count)]));
     return Promise.all(
       briefs.filter(isPoolBrief).map(async (brief) => {
         const currentTeams = await this.teamRepository.count({
@@ -549,6 +591,7 @@ export class MatchingService {
           brief,
           currentTeams,
           availableSlots,
+          verticalCurrentTeams: brief.verticalId ? verticalLoads.get(brief.verticalId) || 0 : 0,
         };
       })
     );
@@ -585,7 +628,8 @@ export class MatchingService {
       }
     }
 
-    matches.push(...solveBriefAssignment(allCandidates, briefs.map(item => ({ briefId: item.brief.id, availableSlots: item.availableSlots, currentTeams: item.currentTeams || 0 })), config.balanceDistribution));
+    matches.push(...solveBriefAssignment(allCandidates, briefs.map(item => ({ briefId: item.brief.id, availableSlots: item.availableSlots,
+      currentTeams: item.currentTeams || 0, verticalId: item.brief.verticalId, verticalCurrentTeams: item.verticalCurrentTeams })), config.balanceDistribution));
     const assignedTeams = new Set(matches.map(match => match.teamId));
     for (const teamData of teams) if (!assignedTeams.has(teamData.team.id)) unmatchedTeamIds.push(teamData.team.id);
 
@@ -833,6 +877,7 @@ export class MatchingService {
 
     // Update brief teams count
     await this.briefRepository.update(briefId, { teamsCount: currentCount + 1 });
+    await finishBriefCorrectionAssignment(this.teamRepository.manager, teamId);
     await enqueueBriefAssignmentNotices(this.teamRepository.manager, [teamId]);
   }
 }

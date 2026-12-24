@@ -11,7 +11,7 @@ export interface TeamWorkflowProgress {
   team: null | { id: string; name: string; briefId?: string; briefTitle?: string; briefPreference: string; githubRepoUrl?: string; registered?: boolean };
   canEdit: boolean; canSubmitOwnBrief: boolean; learningComplete?: boolean; inactiveFor14Days?: boolean;
   ownBrief?: { id: string; title: string; status: string; reviewFeedback?: string } | null;
-  warmup?: { id: string; status: string; jobStatus?: string; rejectionReason?: string; result?: { passed: boolean; summary: string } } | null;
+  warmup?: { id: string; status: string; jobStatus?: string; rejectionReason?: string; carriedOver?: boolean; result?: { passed: boolean; summary: string } } | null;
   automaticProposalReview?: boolean;
   proposal?: { id: string; status: string; rejectionReason?: string; approvalNotes?: string; evaluationNotes?: string; reviewStatus?: string; decisionSource?: "ai" } | null;
   steps: Array<{ key: TeamWorkflowStep; number: number; name: string; stageId?: string; completed: boolean; status: string; deadline?: string | null; allowLateSubmissions?: boolean; timing?: StageClock; startDate?: string | null }>;

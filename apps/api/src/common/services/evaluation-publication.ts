@@ -5,6 +5,7 @@ import { EntityManager } from "typeorm";
 import { Evaluation } from "../../database/entities/evaluation.entity";
 import { Stage, Submission, SubmissionStatus } from "../../database/entities/stage.entity";
 import { Team } from "../../database/entities/team.entity";
+import { warmupAssignmentContext } from "./warmup-carryover";
 
 /** An immutable released copy is separate from the mutable staff assessment. */
 export function releasedEvaluation(evaluation: Evaluation): Evaluation | null {
@@ -22,8 +23,9 @@ export function snapshotEvaluation(evaluation: Evaluation, submission: Submissio
 
 export function releasedForSubmission(evaluation: Evaluation | null | undefined, submission: Submission, team: Team | null, stage: Stage | null) {
   const released = evaluation?.publishedResult, context = released?.proposalContext || released?.warmupContext;
+  const identity = team && released?.warmupContext ? warmupAssignmentContext(team, submission) : team;
   return !!released && released.submissionResult?.id === submission.id && released.submissionResult.version === submission.version &&
-    (!context || (context.briefId === team?.briefId && context.briefAssignmentId === team?.briefAssignmentId)) &&
+    (!context || (context.briefId === identity?.briefId && context.briefAssignmentId === identity?.briefAssignmentId)) &&
     (!released.warmupContext || (!!stage && warmupConfigIsCurrent(released.warmupContext.configHash, stage)));
 }
 
