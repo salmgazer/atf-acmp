@@ -11,7 +11,7 @@ then deliver personalised email and in-app notices.
 - [x] Archive/reset affected proposals and grant seven days after replacement.
 - [x] Preview and transactionally correct only current cross-team assignments.
 - [x] Leave unsuitable/unmatched teams unassigned and report staff follow-up.
-- [x] Deliver personalised notices from Samuel with durable delivery tracking.
+- [x] Deliver personalised notices from the approved no-reply sender, with replies to Samuel with durable delivery tracking.
 - [ ] Verify migrations, regression tests, staging and production releases.
 - [ ] Apply production data correction and verify invariants before delivery.
 - [ ] Verify email/notification outcomes and update the scope workbook.
@@ -38,3 +38,5 @@ remain visible and retry with the same provider identity. A completed email is
 not replayed when an in-app notification retries.
 
 Local validation: 1,592 API tests passed against PostgreSQL (12 Redis-dependent tests skipped locally); type checks, lint and production builds passed. The full browser run passed 568 unaffected cases; after fixing legacy draft loading, all 61 programme-workflow browser cases passed, including the carryover case. CI also runs the Redis-dependent checks.
+
+Sender approved by Salifu: noreply@atfchallenge.org. Reply-To and contact: samuel@africantechnologyforum.org.
