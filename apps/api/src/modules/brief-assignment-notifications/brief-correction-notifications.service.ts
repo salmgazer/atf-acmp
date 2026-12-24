@@ -50,7 +50,10 @@ export class BriefCorrectionNotificationsService implements OnApplicationBootstr
               await this.email.sendBriefCorrectionEmail(payload,job.id);
               await manager.query('UPDATE brief_correction_notices SET email_sent_at=now() WHERE id=$1',[job.id]);
             }
-            if (!job.notifications_enabled) continue;
+            if (!job.notifications_enabled) {
+              await new Promise(resolve => setTimeout(resolve, 600));
+              continue;
+            }
             if(!job.notification_sent_at){
               await this.notifications.create({recipientId:job.participant_id,recipientType:NotificationRecipientType.PARTICIPANT,type:NotificationType.BRIEF_SELECTED,
                 title:message.title.slice(0, 250),body:payload.briefTitle
