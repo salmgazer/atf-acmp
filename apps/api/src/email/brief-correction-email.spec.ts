@@ -6,13 +6,13 @@ jest.mock("nodemailer", () => ({ createTransport: jest.fn() }));
 describe("Personalized brief correction communication", () => {
   const payload = { firstName: "Sam <b>Test</b>", email: "synthetic@example.test", teamName: "Test <team>", previousBriefTitle: "Original",
     briefTitle: "New <script>brief</script>", briefId: "new-brief", deadline: "2027-01-01T12:30:00.000Z", warmupPreserved: true };
-  it("uses Samuel's requested sender and reply address, escapes content and supplies a stable delivery identity", async () => {
+  it("uses the approved no-reply sender and Samuel's reply address, escapes content and supplies a stable delivery identity", async () => {
     const sendMail = jest.fn(async (_mail: any) => ({}));
     jest.mocked(nodemailer.createTransport).mockReturnValue({ sendMail } as any);
     const config = { get: (key: string, fallback: any) => ({ SMTP_HOST: "mailpit", FRONTEND_URL: "https://example.test" } as any)[key] ?? fallback };
     await new EmailService(config as any).sendBriefCorrectionEmail(payload, "notice-1");
     const mail = sendMail.mock.calls[0][0];
-    expect(mail.from).toContain("samuel@africantechnologyforum.org");
+    expect(mail.from).toContain("noreply@atfchallenge.org");
     expect(mail.replyTo).toBe("samuel@africantechnologyforum.org");
     expect(mail.html).toContain("&lt;script&gt;brief&lt;/script&gt;");
     expect(mail.html).not.toContain("<script>");
