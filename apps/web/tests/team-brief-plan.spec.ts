@@ -74,12 +74,20 @@ test('brief assignment is available after formation even when no participants ne
 test('the lead can opt out and back into partner assignment without creating a custom brief or changing membership', async ({ page, context }) => {
   const state = await setup(page, context); await page.goto('/participant/team');
   const select = page.getByLabel('How will your team get its brief?', { exact: true });
+  const saveButton = page.getByRole('button', { name: 'Save brief preference', exact: true });
+  async function savePreference() {
+    const response = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname.endsWith('/brief-preference'));
+    await saveButton.click();
+    expect((await response).ok()).toBe(true);
+    await expect(saveButton).toBeDisabled();
+  }
   await select.selectOption('own'); await expect(page.getByText('Save your preference, then submit your problem brief for ATF review', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Save brief preference', exact: true }).click();
+  await savePreference();
   await page.reload(); await expect(select).toHaveValue('own');
-  await select.selectOption('partner'); await page.getByRole('button', { name: 'Save brief preference', exact: true }).click();
+  await select.selectOption('partner'); await savePreference();
   expect(state.writes.map(w => w.body)).toEqual([{ briefPreference: 'own' }, { briefPreference: 'partner' }]);
   expect(state.team.members).toHaveLength(3); expect(state.team.briefId).toBeNull();
+  await page.reload(); await expect(select).toHaveValue('partner');
 });
 for (const role of ['co_lead', 'member']) test(`${role} can see the team's choice but cannot change it`, async ({ page, context }) => {
   await setup(page, context, { role }); await page.goto('/participant/team');
