@@ -5,8 +5,10 @@ import { EntityManager } from "typeorm";
 import { Stage, Submission, SubmissionStatus } from "@/database/entities/stage.entity";
 import { Team } from "@/database/entities/team.entity";
 import { teamRuleContext } from "./team-rules";
+import { warmupAssignmentContext, warmupSubmissionMatchesTeam } from "./warmup-carryover";
 
-export const isPoolBrief = (brief: { source?: string; shareWithTeams?: boolean }) => brief.source !== "team" || brief.shareWithTeams === true;
+/** Team-origin briefs are never part of the partner allocation pool, including legacy shared records. */
+export const isPoolBrief = (brief: { source?: string; submittedByTeamId?: string | null; shareWithTeams?: boolean }) => brief.source !== "team" && !brief.submittedByTeamId;
 export async function assertProblemChosen(manager: EntityManager, teamId: string) {
   const context = await teamRuleContext(manager, teamId);
   if (context.team.status === "disqualified") throw new ForbiddenException("Disqualified teams cannot progress");
@@ -31,7 +33,7 @@ export function warmupIsPassed(warmup: Submission | null | undefined, stage: Sta
 }
 export function warmupEvidenceIsCurrent(warmup: Submission, stage: Stage, team: Team): boolean {
   const result = warmup.feedback?.warmup;
-  return !!result && result.briefId === team.briefId && warmup.content.briefId === team.briefId && result.submissionVersion === warmup.version &&
+  return !!result && result.briefId === warmupAssignmentContext(team, warmup).briefId && warmupSubmissionMatchesTeam(warmup, team) && result.submissionVersion === warmup.version &&
     result.deploymentUrl === warmup.content.deploymentUrl && result.repositoryUrl === warmup.githubUrl && warmupConfigIsCurrent(result.configHash, stage);
 }
 export async function assertProposalReadyForWarmup(manager: EntityManager, team: Team) {

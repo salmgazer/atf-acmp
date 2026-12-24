@@ -1,4 +1,5 @@
 import { resolveTeamStageTiming } from "@/common/services/team-stage-timing";
+import { warmupSubmissionMatchesTeam } from "@/common/services/warmup-carryover";
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, Between, In } from "typeorm";
@@ -77,10 +78,11 @@ export class DeadlineReminderService {
         stageId: stage.id,
         status: In([SubmissionStatus.SUBMITTED, SubmissionStatus.LATE, SubmissionStatus.EVALUATED, SubmissionStatus.PENDING_APPROVAL, SubmissionStatus.APPROVED]),
       },
-      select: ["teamId", "content"], relations: ["team"],
+      select: ["id", "version", "teamId", "content"], relations: ["team"],
     });
 
-    const submittedTeamIds = teamsWithSubmissions.filter(s => !stage.workflowKey || s.content?.briefId === s.team?.briefId).map(s => s.teamId);
+    const submittedTeamIds = teamsWithSubmissions.filter(s => !stage.workflowKey ||
+      (stage.workflowKey === "warmup" ? !!s.team && warmupSubmissionMatchesTeam(s, s.team) : s.content?.briefId === s.team?.briefId)).map(s => s.teamId);
     if (onlyTeam && submittedTeamIds.includes(onlyTeam.id)) {
       return { stageId: stage.id, stageName: stage.name, deadline: stage.deadline, teamsNotified: 0, participantsNotified: 0 };
     }

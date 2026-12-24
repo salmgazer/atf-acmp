@@ -13,6 +13,7 @@ import { WARMUP_RUBRIC } from "../../modules/evaluations/warmup-rubric";
 import { evaluationRubric, finalEvaluationScore, resolvedEvaluationScores } from "./evaluation-scoring";
 import { grantStageCorrection } from "./stage-corrections";
 import { reconcileTeamBuildActivation } from "./team-rules";
+import { hasWarmupCarryover, warmupAssignmentContext, warmupSubmissionMatchesTeam } from "./warmup-carryover";
 
 export const WARMUP_MINIMUM_CRITERION_SCORE = 2;
 
@@ -33,12 +34,13 @@ export function warmupScoreDecision(evaluation: Evaluation) {
 export function warmupEvaluationContext(stage: Stage, team: Team, submission: Submission): WarmupEvaluationContext {
   if (stage.workflowKey !== "warmup" || !stage.isActive || stage.cohortId !== team.cohortId ||
       submission.teamId !== team.id || submission.stageId !== stage.id || !submission.submittedAt ||
-      submission.status === SubmissionStatus.DRAFT || !team.briefId || !team.briefAssignmentId || submission.content.briefId !== team.briefId ||
+      submission.status === SubmissionStatus.DRAFT || !team.briefId || !team.briefAssignmentId || !warmupSubmissionMatchesTeam(submission, team) ||
       !submission.content.deploymentUrl || !submission.githubUrl) {
     throw new BadRequestException("Submit the warmup for the team's current brief before scoring it");
   }
-  return { submissionId: submission.id, submissionVersion: submission.version, briefId: team.briefId,
-    briefAssignmentId: team.briefAssignmentId, configHash: warmupConfigHash(stage), deploymentUrl: submission.content.deploymentUrl, repositoryUrl: submission.githubUrl };
+  const identity = warmupAssignmentContext(team, submission);
+  return { submissionId: submission.id, submissionVersion: submission.version, briefId: identity.briefId!,
+    briefAssignmentId: identity.briefAssignmentId!, configHash: warmupConfigHash(stage), deploymentUrl: submission.content.deploymentUrl, repositoryUrl: submission.githubUrl };
 }
 
 export function sameWarmupEvaluation(context: WarmupEvaluationContext | null | undefined, stage: Stage, team: Team, submission: Submission): boolean {
@@ -61,7 +63,7 @@ export async function applyPublishedWarmupDecision(manager: EntityManager, evalu
       ![CohortStatus.ACTIVE, CohortStatus.EVALUATION].includes(team.cohort.status)) {
     throw new BadRequestException("Only the current warmup for an ongoing registered team can be published");
   }
-  await assertProposalReadyForWarmup(manager, team);
+  if (!hasWarmupCarryover(team, submission)) await assertProposalReadyForWarmup(manager, team);
   const decision = warmupScoreDecision(evaluation);
   const previous = submission.feedback?.warmup;
   const wasPassed = !!previous?.passed && submission.status === SubmissionStatus.EVALUATED;

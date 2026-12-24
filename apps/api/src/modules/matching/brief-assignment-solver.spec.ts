@@ -1,6 +1,15 @@
 import { solveBriefAssignment } from "./brief-assignment-solver";
 
 describe("Brief allocation objectives", () => {
+  it("prefers a newly added brief or a less-used sector only when total fit remains equal", () => {
+    const candidates = [{ teamId: "t", briefId: "busy", score: 40 }, { teamId: "t", briefId: "new", score: 40 }];
+    const capacities = [{ briefId: "busy", availableSlots: 2, currentTeams: 12, verticalId: "health", verticalCurrentTeams: 100 },
+      { briefId: "new", availableSlots: 2, currentTeams: 0, verticalId: "education", verticalCurrentTeams: 2 }];
+    expect(solveBriefAssignment(candidates, capacities, true)[0].briefId).toBe("new");
+    expect(solveBriefAssignment([{ ...candidates[0], score: 41 }, candidates[1]], capacities, true)[0].briefId).toBe("busy");
+    capacities[0].currentTeams = 0;
+    expect(solveBriefAssignment(candidates, capacities, true)[0].briefId).toBe("new");
+  });
   it("moves flexible teams to alternatives so restricted teams can also receive a brief", () => {
     const candidates = [{ teamId: "mixed", briefId: "ghana", score: 53 }, { teamId: "mixed", briefId: "nigeria", score: 32 }, { teamId: "ghana-only", briefId: "ghana", score: 40 }];
     expect(solveBriefAssignment(candidates, [{ briefId: "ghana", availableSlots: 1, currentTeams: 0 }, { briefId: "nigeria", availableSlots: 1, currentTeams: 0 }], true)).toEqual(expect.arrayContaining([candidates[1], candidates[2]]));

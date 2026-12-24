@@ -93,7 +93,6 @@ export const TEAM_BRIEF_FIELDS: readonly ProgrammeField[] = [
   { section: "Sensitivities", name: "conflictDetails", label: "Explain the interest", words: 100, when: { field: "conflict", value: "Yes" } },
   { section: "Declarations", name: "original", label: "Our team identified this problem and the information is accurate", type: "checkbox" },
   { section: "Declarations", name: "acceptReview", label: "We understand ATF may approve, request changes or decline", type: "checkbox" },
-  { section: "Declarations", name: "shareWithTeams", label: "ATF may offer this brief to other teams if approved", type: "checkbox", optional: true },
 ];
 export const PROPOSAL_FIELDS: readonly ProgrammeField[] = [
   { section: "Overview", name: "projectName", label: "Project name", words: 30 },
