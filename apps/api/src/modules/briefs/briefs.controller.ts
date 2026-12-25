@@ -24,6 +24,9 @@ import {
   ApiConsumes,
 } from "@nestjs/swagger";
 import { BriefsService } from "./briefs.service";
+import { UpdateBriefClassificationDto } from "./dto/brief-classification.dto";
+import { Roles } from "@/common/decorators/roles.decorator";
+import { Role } from "@/database/entities/user.entity";
 import {
   CreateBriefDto,
   UpdateBriefDto,
@@ -127,6 +130,24 @@ export class BriefsController {
   @ApiResponse({ status: 404, description: "Brief not found" })
   update(@Param("id") id: string, @Body() dto: UpdateBriefDto) {
     return this.briefsService.update(id, dto);
+  }
+
+  @Patch(":id/classification")
+  @Roles(Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR)
+  @Audit({
+    action: AuditAction.UPDATE,
+    entityType: "Brief",
+    getEntityId: (result) => result?.id,
+    getEntityName: (result) => result?.title,
+    getDescription: (result) => `Updated approved partner brief classification: ${result?.title}`,
+  })
+  @ApiOperation({ summary: "Correct an approved partner brief's vertical and matching tags" })
+  updateClassification(
+    @Param("id") id: string,
+    @Body() dto: UpdateBriefClassificationDto,
+    @CurrentUser() user: { id: string; firstName?: string; lastName?: string; email?: string },
+  ) {
+    return this.briefsService.updateClassification(id, dto, user);
   }
 
   @Patch(":id/staff")

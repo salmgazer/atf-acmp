@@ -99,7 +99,7 @@ export class ResourceAccessGuard implements CanActivate {
     } else if (base === "briefs") {
       if (staff) {
         if (!read && ![...MANAGERS, "evaluator"].includes(user.role)) return this.deny();
-        if (!read && !MANAGERS.includes(user.role) && ![":id/review", ":id/start-review"].includes(route)) return this.deny();
+        if (!read && !MANAGERS.includes(user.role) && ![":id/review", ":id/start-review", ":id/classification"].includes(route)) return this.deny();
         for (const key of ["actorId", "reviewerId"]) if (key in query) query[key] = user.id;
         if ("reviewedBy" in body) body.reviewedBy = user.id;
       } else if (user.role === "organization") {
