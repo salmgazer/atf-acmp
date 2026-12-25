@@ -92,6 +92,15 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
     expect(await db.getRepository(BriefRevision).countBy({ briefId: brief.id })).toBe(1);
   });
 
+  it("rejects missing briefs and simultaneous saves of the same version", async () => {
+    await expect(edit({}, randomUUID())).rejects.toThrow("Brief not found");
+    const results = await Promise.allSettled([edit({ tags: ["first edit"] }), edit({ tags: ["second edit"] })]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+    expect((await db.getRepository(Brief).findOneByOrFail({ id: brief.id })).currentVersion).toBe(2);
+    expect(await db.getRepository(BriefRevision).countBy({ briefId: brief.id })).toBe(1);
+  });
+
   it("uses real capacity, excludes drafts/deleted briefs and permits tag changes in the current full vertical", async () => {
     await db.getRepository(Vertical).update(vertical.id, { briefCap: 1, briefCount: 99 });
     await db.getRepository(Brief).save({ ...brief, id: randomUUID(), verticalId: vertical.id, status: BriefStatus.DRAFT });
