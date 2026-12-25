@@ -89,6 +89,7 @@ export interface Brief {
   submittedAt?: string;
   approvedAt?: string;
   revisionCount: number;
+  currentVersion: number;
   createdAt: string;
   updatedAt: string;
   // Fields from onboard-organization form
@@ -519,6 +520,22 @@ export function useBriefRevision(briefId: string, revisionId: string) {
     queryKey: briefKeys.revision(briefId, revisionId),
     queryFn: () => api.get<BriefRevision>(`/briefs/${briefId}/revisions/${revisionId}`),
     enabled: !!briefId && !!revisionId,
+  });
+}
+
+export function useUpdateBriefClassification() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...data }: { id: string; verticalId: string; expectedVersion: number; tags?: string[]; comment?: string }) =>
+      api.patch<Brief>(`/briefs/${id}/classification`, data),
+    onSuccess: (data) => {
+      queryClient.setQueryData(briefKeys.detail(data.id), data);
+      void queryClient.invalidateQueries({ queryKey: briefKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ["verticals"] });
+      void queryClient.invalidateQueries({ queryKey: ["matching"] });
+      toast.success("Brief classification updated");
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not update brief classification"),
   });
 }
 

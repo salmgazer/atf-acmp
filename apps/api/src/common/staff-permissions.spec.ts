@@ -9,6 +9,7 @@ import { StaffController } from '@/modules/users/users.controller';
 import { CohortsController } from '@/modules/cohorts/cohorts.controller';
 import { ParticipantsController } from '@/modules/participants/participants.controller';
 import { TeamsController } from '@/modules/teams/teams.controller';
+import { BriefsController } from '@/modules/briefs/briefs.controller';
 import { ForumController } from '@/modules/forum/forum.controller';
 import { ForumService } from '@/modules/forum/forum.service';
 import { Role } from '@/database/entities/user.entity';
@@ -27,6 +28,24 @@ describe('Staff role boundaries', () => {
     await new ResourceAccessGuard(reflector, database as any).canActivate(context);
     return request;
   }
+
+  it.each([Role.SUPER_ADMIN, Role.PROGRAM_MANAGER, Role.EVALUATOR])('%s can correct approved partner brief classification', async role => {
+    await expect(authorize(BriefsController, 'updateClassification', role, 'PATCH', { id: 'brief' })).resolves.toBeDefined();
+  });
+
+  it.each([Role.VIEWER, Role.PARTICIPANT, Role.MENTOR, Role.ORGANIZATION])('%s cannot correct approved partner brief classification', async role => {
+    await expect(authorize(BriefsController, 'updateClassification', role, 'PATCH', { id: 'brief' })).rejects.toThrow(ForbiddenException);
+  });
+
+  it('country leads retain classification access without gaining full brief editing', async () => {
+    await expect(authorize(BriefsController, 'staffUpdate', Role.EVALUATOR, 'PATCH', { id: 'brief' })).rejects.toThrow(ForbiddenException);
+    const service = { updateClassification: jest.fn().mockResolvedValue({ id: 'brief' }) };
+    const controller = new BriefsController(service as any, {} as any, {} as any);
+    const actor = { id: 'authenticated-staff', firstName: 'Country', lastName: 'Lead' };
+    const dto = { verticalId: 'vertical', expectedVersion: 1 };
+    await controller.updateClassification('brief', dto, actor);
+    expect(service.updateClassification).toHaveBeenCalledWith('brief', dto, actor);
+  });
 
   it.each(staff)('%s can read any cohort without an assignment', async role => {
     for (const id of ['cohort-one', 'cohort-two']) {
