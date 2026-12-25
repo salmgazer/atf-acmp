@@ -27,7 +27,8 @@ async function setup(page: Page, context: BrowserContext, options: { role?: stri
       const payload = request.postDataJSON();
       brief = { ...brief, verticalId: payload.verticalId, vertical: { id: verticalId, name: 'Education' }, tags: payload.tags, currentVersion: 2 };
       data = brief;
-    } else if (path.endsWith('/briefs/' + briefId)) data = brief;
+    } else if (path.endsWith('/admin/team-workflow/briefs/' + briefId)) data = { answers: {}, fileUrls: [], minimumConsultations: 3, suitabilityWarnings: [], history: [] };
+    else if (path.endsWith('/briefs/' + briefId)) data = brief;
     else if (path.endsWith('/briefs/verticals/' + cohortId)) {
       if (options.verticalFailure) return route.fulfill({ status: 503, json: { message: 'Unavailable' } });
       data = [{ id: verticalId, name: 'Education', cohortId, isActive: true, briefCap: 10, briefCount: 0 }];
@@ -67,10 +68,12 @@ test('viewers cannot edit and team briefs never expose the partner classificatio
   await expect(page.getByRole('button', { name: 'Edit vertical & tags', exact: true })).toHaveCount(0);
 });
 
-test('team-owned and unapproved briefs use their existing review workflow', async ({ page, context }) => {
-  await setup(page, context, { source: 'team', status: 'approved' });
+for (const options of [{ source: 'team', status: 'approved' }, { source: 'partner', status: 'draft' }, { source: 'partner', status: 'revision_requested' }]) test(`${options.source} ${options.status} briefs use their existing review workflow`, async ({ page, context }) => {
+  const state = await setup(page, context, options);
   await expect(page.getByRole('heading', { name: 'Legacy approved partner brief', exact: true })).toBeVisible();
+  if (options.source === 'team') await expect(page.getByRole('heading', { name: 'Team brief review', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit vertical & tags', exact: true })).toHaveCount(0);
+  expect(state.errors).toEqual([]);
 });
 
 test('concurrent-edit errors retain input and do not silently overwrite a newer brief', async ({ page, context }) => {
