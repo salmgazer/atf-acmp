@@ -5,6 +5,7 @@ import { StaffOnly } from "@/components/auth/staff-only";
 import { TeamBriefReview } from "@/components/submissions/team-brief-review";
 import { BriefContacts } from "@/components/briefs/brief-contacts";
 import { BriefEvents } from "@/components/briefs/brief-events";
+import { StaffBriefClassification } from "@/components/briefs/staff-brief-classification";
 
 import { SafeHtml } from "@/components/ui/safe-html";
 
@@ -498,6 +499,8 @@ function BriefReviewContent({ id }: { id: string }) {
                 </div>
               </div>
             </div>
+
+            <StaffBriefClassification brief={brief} />
 
             <div className="rounded-lg border bg-card p-6">
               <h2 className="font-semibold mb-4">Details</h2>

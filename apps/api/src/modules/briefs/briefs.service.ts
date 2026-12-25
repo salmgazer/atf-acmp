@@ -1,4 +1,5 @@
 import { TeamWorkflowService } from "../team-workflow/team-workflow.service";
+import { UpdateBriefClassificationDto } from "./dto/brief-classification.dto";
 import {
   Injectable,
   NotFoundException,
@@ -803,6 +804,61 @@ export class BriefsService {
     });
 
     return this.revisionRepository.save(revision);
+  }
+
+  /** Correct classification without changing approval, content or team assignments. */
+  async updateClassification(
+    id: string,
+    dto: UpdateBriefClassificationDto,
+    actor: { id: string; firstName?: string; lastName?: string; email?: string },
+  ): Promise<Brief> {
+    const cohortId = await this.briefRepository.manager.transaction(async manager => {
+      const brief = await manager.findOne(Brief, { where: { id }, lock: { mode: "pessimistic_write" } });
+      if (!brief) throw new NotFoundException("Brief not found");
+      if (brief.source !== "partner" || brief.submittedByTeamId || brief.status !== BriefStatus.APPROVED) {
+        throw new BadRequestException("Classification corrections are available for approved partner briefs only");
+      }
+      if (brief.currentVersion !== dto.expectedVersion) {
+        throw new ConflictException("This brief has changed. Refresh the page and review its classification before saving again.");
+      }
+
+      // Lock both verticals in a stable order so simultaneous moves cannot overfill a vertical.
+      const verticalIds = [...new Set([brief.verticalId, dto.verticalId].filter((value): value is string => !!value))].sort();
+      await manager.query("SELECT id FROM verticals WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE", [verticalIds]);
+      const vertical = await manager.findOneBy(Vertical, { id: dto.verticalId, cohortId: brief.cohortId, isActive: true });
+      if (!vertical) throw new BadRequestException("Select an active vertical from this brief's cohort");
+      const countedStatuses = [BriefStatus.SUBMITTED, BriefStatus.IN_REVIEW, BriefStatus.APPROVED];
+      if (brief.verticalId !== vertical.id) {
+        const count = await manager.countBy(Brief, { verticalId: vertical.id, status: In(countedStatuses) });
+        if (count >= vertical.briefCap) throw new ConflictException(`Vertical "${vertical.name}" has reached its brief capacity (${vertical.briefCap})`);
+      }
+
+      const tags = dto.tags === undefined ? brief.tags : [...new Set(dto.tags.map(tag => tag.trim()).filter(Boolean))];
+      if (brief.verticalId === vertical.id && JSON.stringify(tags) === JSON.stringify(brief.tags)) return brief.cohortId;
+      const previousData = { verticalId: brief.verticalId ?? null, tags: brief.tags };
+      brief.verticalId = vertical.id;
+      brief.tags = tags;
+      brief.currentVersion++;
+      await manager.save(Brief, brief);
+      await manager.save(BriefRevision, manager.create(BriefRevision, {
+        briefId: id,
+        action: BriefRevisionAction.UPDATED,
+        actorId: actor.id,
+        actorName: [actor.firstName, actor.lastName].filter(Boolean).join(" ") || actor.email || "Staff",
+        actorType: BriefRevisionActorType.STAFF,
+        version: brief.currentVersion,
+        comment: dto.comment?.trim() || "Corrected approved partner brief classification",
+        previousData,
+        newData: { verticalId: brief.verticalId, tags: brief.tags },
+      }));
+      for (const verticalId of verticalIds) {
+        const briefCount = await manager.countBy(Brief, { verticalId, status: In(countedStatuses) });
+        await manager.update(Vertical, verticalId, { briefCount });
+      }
+      return brief.cohortId;
+    });
+    await this.cacheService.del(this.cacheService.buildKey(CACHE_KEYS.BRIEFS_BY_COHORT, cohortId, "partner-only-pool-v3"));
+    return this.findOne(id);
   }
 
   /**
