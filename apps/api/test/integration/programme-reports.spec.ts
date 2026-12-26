@@ -48,7 +48,7 @@ const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
   it('executes every reporting query in a read-only repeatable snapshot without programme changes', async () => {
     const before = await db.getRepository(Team).findOneByOrFail({ id: team.id });
     const data = await db.transaction('REPEATABLE READ', async manager => { await manager.query('SET TRANSACTION READ ONLY'); return loadReportData(manager, cohort.id); });
-    expect(data.teams).toHaveLength(1); expect(data.participants[0].preference?.firstChoiceSector).toBe('education');
+    expect(data.teams).toHaveLength(1); expect(data.participants[0].cohortId).toBe(cohort.id); expect(data.participants[0].preference?.firstChoiceSector).toBe('education');
     expect(data.submissions[0].content).toEqual({ briefId: brief.id, deploymentUrl: null });
     expect(data.jobs).toHaveLength(1); expect(data.jobs[0].status).toBe('completed');
     expect(data.mentors).toHaveLength(1); expect(data.partners.map(p => p.name)).toEqual(['No brief partner']);
