@@ -165,7 +165,7 @@ function DashboardContent() {
     <StaffLayout>
       <div className="space-y-5">
         <PortalPageHeader title="Dashboard" description="Cohort progress, review queues and mentor capacity."
-          action={cohortId && <Button asChild variant="outline"><Link href="/staff/dashboard/analytics"><BarChart3 aria-hidden /> Analytics</Link></Button>} />
+          action={cohortId && <Button asChild variant="outline"><Link href="/staff/reports"><BarChart3 aria-hidden /> Analytics & Reports</Link></Button>} />
         {cohortId ? <CohortDashboard key={cohortId} cohortId={cohortId} /> : cohorts.isError ? (
           <PortalPageState title="Cohorts could not be loaded" retry={() => void cohorts.refetch()} />
         ) : cohorts.isLoading || cohorts.data?.data?.length ? (

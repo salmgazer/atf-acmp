@@ -1,0 +1,73 @@
+import 'reflect-metadata';
+import { DataSource } from 'typeorm';
+import { randomUUID } from 'crypto';
+import * as path from 'path';
+import { Cohort, CohortStatus } from '@/database/entities/cohort.entity';
+import { Participant, ParticipantPreference } from '@/database/entities/participant.entity';
+import { Team, TeamMember, TeamMemberStatus, TeamRole } from '@/database/entities/team.entity';
+import { Organization } from '@/database/entities/organization.entity';
+import { Mentor } from '@/database/entities/mentor.entity';
+import { Stage, Submission, SubmissionStatus } from '@/database/entities/stage.entity';
+import { Brief, BriefStatus } from '@/database/entities/brief.entity';
+import { EvaluationJob, EvaluationJobStatus } from '@/database/entities/evaluation.entity';
+import { Vertical } from '@/database/entities/vertical.entity';
+import { loadReportData } from '@/modules/dashboard/report-data';
+import { buildProgrammeReport } from '@/modules/dashboard/report-builder';
+import { ReportsService } from '@/modules/dashboard/reports.service';
+
+const databaseUrl = process.env.ACMP_TEST_DATABASE_URL;
+(databaseUrl ? describe : describe.skip)('Programme reports real database read-only snapshots', () => {
+  let db: DataSource, admin: DataSource, databaseName: string;
+  let cohort: Cohort, other: Cohort, team: Team, person: Participant, stage: Stage, brief: Brief;
+  beforeAll(async () => {
+    const url = new URL(databaseUrl!);
+    if (!/^\/acmp_regression_[a-z0-9_]+_test$/.test(url.pathname) || !['localhost','127.0.0.1','postgres'].includes(url.hostname)) throw new Error('Disposable local regression database required');
+    databaseName = `acmp_regression_reports_${randomUUID().replace(/-/g, '').slice(0, 12)}_test`;
+    url.pathname = '/postgres'; admin = await new DataSource({ type: 'postgres', url: url.toString() }).initialize();
+    await admin.query(`CREATE DATABASE "${databaseName}"`); url.pathname = `/${databaseName}`;
+    db = await new DataSource({ type: 'postgres', url: url.toString(), entities: [path.join(__dirname, '../../src/database/entities/*.entity.ts')], migrations: [path.join(__dirname, '../../src/database/migrations/*.ts')] }).initialize();
+    await db.runMigrations();
+    cohort = await db.getRepository(Cohort).save({ name: 'Synthetic Reports', status: CohortStatus.ACTIVE, countries: ['GH'], groups: ['Batch 1'] });
+    other = await db.getRepository(Cohort).save({ name: 'Other cohort', groups: ['Other'] });
+    const v = await db.getRepository(Vertical).save({ cohortId: cohort.id, name: 'Education' });
+    brief = await db.getRepository(Brief).save({ cohortId: cohort.id, title: 'School attendance', description: 'Synthetic brief', problemStatement: 'Synthetic problem', expectedOutcomes: 'Synthetic outcomes', status: BriefStatus.APPROVED, verticalId: v.id, problemCountry: 'Ghana', maxTeams: 25 });
+    person = await db.getRepository(Participant).save({ cohortId: cohort.id, participantId: randomUUID(), firstName: 'Synthetic', lastName: 'Learner', email: `${randomUUID()}@example.test`, country: 'Ghana', group: 'Batch 1', onboardingComplete: true });
+    await db.getRepository(ParticipantPreference).save({ participantId: person.id, firstChoiceSector: 'education', matchingProfileCompletedAt: new Date() });
+    team = await db.getRepository(Team).save({ cohortId: cohort.id, name: 'Synthetic report team', inviteCode: randomUUID(), registeredAt: new Date(), briefId: brief.id });
+    await db.getRepository(TeamMember).save({ teamId: team.id, participantId: person.id, role: TeamRole.LEAD, status: TeamMemberStatus.CONFIRMED });
+    stage = await db.getRepository(Stage).save({ cohortId: cohort.id, name: 'Proposal', number: 3, workflowKey: 'proposal', deadline: new Date('2026-12-31T23:59:00Z'), requiresAiEvaluation: true });
+    await db.getRepository(Submission).save({ teamId: team.id, stageId: stage.id, status: SubmissionStatus.SUBMITTED, submittedAt: new Date(), content: { briefId: brief.id, confidentialAnswer: 'MUST NOT LOAD' } });
+    await db.getRepository(Organization).save({ cohortId: cohort.id, name: 'No brief partner', email: `${randomUUID()}@example.test` });
+    await db.getRepository(Organization).save({ cohortId: other.id, name: 'Other partner', email: `${randomUUID()}@example.test` });
+    await db.getRepository(Mentor).save({ cohortId: cohort.id, firstName: 'Synthetic', lastName: 'Mentor', email: `${randomUUID()}@example.test`, maxTeams: 8 });
+    await db.getRepository(Mentor).save({ cohortId: other.id, firstName: 'Other', lastName: 'Mentor', email: `${randomUUID()}@example.test` });
+    await db.getRepository(EvaluationJob).save({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, status: EvaluationJobStatus.FAILED, createdAt: new Date('2026-12-20') });
+    await db.getRepository(EvaluationJob).save({ teamId: team.id, stageId: stage.id, cohortId: cohort.id, status: EvaluationJobStatus.COMPLETED, createdAt: new Date('2026-12-21') });
+  }, 120000);
+  afterAll(async () => { if (db?.isInitialized) await db.destroy(); if (admin?.isInitialized) { if (databaseName) await admin.query(`DROP DATABASE "${databaseName}"`); await admin.destroy(); } });
+  it('executes every reporting query in a read-only repeatable snapshot without programme changes', async () => {
+    const before = await db.getRepository(Team).findOneByOrFail({ id: team.id });
+    const data = await db.transaction('REPEATABLE READ', async manager => { await manager.query('SET TRANSACTION READ ONLY'); return loadReportData(manager, cohort.id); });
+    expect(data.teams).toHaveLength(1); expect(data.participants[0].preference?.firstChoiceSector).toBe('education');
+    expect(data.submissions[0].content).toEqual({ briefId: brief.id, deploymentUrl: null });
+    expect(data.jobs).toHaveLength(1); expect(data.jobs[0].status).toBe('completed');
+    expect(data.mentors).toHaveLength(1); expect(data.partners.map(p => p.name)).toEqual(['No brief partner']);
+    expect(await db.getRepository(Team).findOneByOrFail({ id: team.id })).toEqual(before);
+    const report = buildProgrammeReport(data, { cohortId: cohort.id });
+    expect(report.sections.find(s => s.key === 'briefs')?.metrics.find(m => m.key === 'partners')?.value).toBe(1);
+    expect(JSON.stringify(report)).not.toContain('MUST NOT LOAD');
+  });
+  it('uses one snapshot for summary, paged drilldowns and all-row exports', async () => {
+    const reports = new ReportsService(db);
+    const summary = await reports.summary({ cohortId: cohort.id });
+    const rows = await reports.rows({ cohortId: cohort.id, report: 'participants', page: 1, limit: 25 });
+    expect(rows.generatedAt).toBe(summary.generatedAt); expect(rows.total).toBe(1); expect(rows.rows[0].email).toBe(person.email);
+    expect((await reports.export({ cohortId: cohort.id, report: 'participants', format: 'csv' })).buffer.toString()).toContain(person.email);
+    expect((await reports.export({ cohortId: cohort.id, format: 'pdf' })).buffer.subarray(0, 4).toString()).toBe('%PDF');
+  });
+  it('rejects other-cohort classification filters and missing cohorts', async () => {
+    const v = await db.getRepository(Vertical).save({ cohortId: other.id, name: 'Other vertical' });
+    await expect(new ReportsService(db).summary({ cohortId: cohort.id, verticalId: v.id })).rejects.toThrow('does not belong');
+    await expect(new ReportsService(db).summary({ cohortId: randomUUID() })).rejects.toThrow('Cohort not found');
+  });
+});

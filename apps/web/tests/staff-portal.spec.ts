@@ -60,9 +60,11 @@ async function setup(page: Page, context: BrowserContext, collapsed = false) {
     } else if (path === "/chat/channels/my" || path.startsWith("/briefs/verticals/")) json = [];
     else if (path === "/admin/activity/hourly") json = { data: [{ hour: 9, count: 24 }, { hour: 10, count: 57 }, { hour: 11, count: 34 }] };
     else if (path === "/admin/activity/weekly") json = { data: [{ dayName: "Monday", count: 183 }, { dayName: "Tuesday", count: 256 }, { dayName: "Wednesday", count: 242 }] };
-    else if (path.endsWith("/dashboard/overview")) {
+    else if (path === "/admin/reports") {
       analyticsCohorts.push(searchParams.get("cohortId"));
-      json = { totalTeams: firstCohort ? 47 : 9, submissionRate: 68, averageTeamSize: 4 };
+      json = { cohort: cohorts[firstCohort ? 0 : 1], generatedAt: "2026-12-25T12:00:00Z", filters: {},
+        options: { countries: [], groups: [], verticals: [] }, definitions: [], coverage: [],
+        sections: [{ key: "overview", title: "Programme overview", description: "Current programme records", metrics: [{ key: "teams", label: "Teams", value: firstCohort ? 47 : 9, description: "Current teams" }], charts: [], tables: [] }] };
     }
     await route.fulfill({ json });
   });
@@ -84,8 +86,8 @@ test("dashboard totals and analytics follow the selected cohort", async ({ page,
   await page.getByRole("menuitem", { name: "AI Challenge Pilot" }).click();
   await expect(page.getByRole("link", { name: "Total teams 9" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Cohort stage deadlines" })).toBeVisible();
-  await page.getByRole("link", { name: "Analytics", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Analytics Dashboard" })).toBeVisible();
+  await page.locator("main").getByRole("link", { name: "Analytics & Reports", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Analytics & Reports", exact: true })).toBeVisible();
   await expect.poll(() => analyticsCohorts).toContain(cohorts[1].id);
 });
 
