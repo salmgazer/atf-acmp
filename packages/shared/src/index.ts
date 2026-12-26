@@ -8,3 +8,4 @@ export * from "./constants/formation-policy";
 export * from "./constants/formation-report";
 
 export * from "./constants/team-programme";
+export * from './constants/reports';

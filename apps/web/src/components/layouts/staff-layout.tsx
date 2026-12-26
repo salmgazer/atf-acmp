@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Bell, Bot, Building2, Check, ChevronDown, ClipboardCheck, FileText, GraduationCap, Layers,
+  BarChart3, Bell, Bot, Building2, Check, ChevronDown, ClipboardCheck, FileText, GraduationCap, Layers,
   LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Monitor, Moon, PanelLeftClose,
   PanelLeftOpen, ScrollText, Shield, Sun, User, UserCog, Users,
 } from "lucide-react";
@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 const navSections = [
   { title: "Overview", items: [
     { icon: LayoutDashboard, label: "Dashboard", href: "/staff/dashboard" },
+    { icon: BarChart3, label: "Analytics & Reports", href: "/staff/reports" },
     { icon: Layers, label: "Cohorts", href: "/staff/cohorts" },
     { icon: Users, label: "Teams", href: "/staff/teams" },
     { icon: ClipboardCheck, label: "Submissions Review", href: "/staff/submissions/review" },
