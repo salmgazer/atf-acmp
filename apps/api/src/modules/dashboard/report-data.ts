@@ -40,7 +40,7 @@ export async function loadReportData(db: EntityManager, cohortId: string): Promi
     await db.createQueryBuilder(BriefEvent, 'e').innerJoin('e.brief', 'b', 'b.cohortId=:cohortId', { cohortId }).select(['e.id','e.briefId','e.title','e.startAt','e.endAt','e.status']).getMany(),
     await db.find(EvaluationQueueControl, { where: { cohortId } }),
     await db.find(Participant, { where: { cohortId }, relations: ['preference'], select: {
-      id: true, participantId: true, firstName: true, lastName: true, email: true, phoneNumber: true, whatsappNumber: true,
+      id: true, cohortId: true, participantId: true, firstName: true, lastName: true, email: true, phoneNumber: true, whatsappNumber: true,
       country: true, institution: true, gender: true, group: true, status: true, onboardingComplete: true, mustChangePassword: true,
       preferredLanguage: true, otherLanguage: true, languageProficiency: true, developmentExperience: true, testingExperience: true,
       deploymentExperience: true, builderConfirm: true, programmeOptedOut: true, learningCertificateIssued: true, learningCertificateId: true,

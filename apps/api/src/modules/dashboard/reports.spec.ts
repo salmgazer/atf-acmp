@@ -20,7 +20,7 @@ const now = new Date('2026-12-25T12:00:00Z');
 const date = new Date('2026-12-20T12:00:00Z');
 function fixture(): ReportData {
   const cohort = Object.assign(new Cohort(), { id: randomUUID(), name: 'Synthetic reporting cohort', status: 'active', teamSizeMin: 3, teamSizeMax: 5, countries: ['GH','NG'], groups: ['Batch 1','Batch 2'], stageTimingMode: 'rolling', sessionRate: 50 });
-  const p = (name: string, country: string, group: string) => Object.assign(new Participant(), { id: randomUUID(), participantId: name, firstName: name, lastName: 'Test', email: `${name}@example.test`, country, group, status: 'ready', onboardingComplete: true, mustChangePassword: false, programmeOptedOut: false, learningHalfwayReached: true, learningFinishedAllLessons: true, learningCertificateIssued: true, learningCertificateId: name, developmentExperience: true, testingExperience: true, deploymentExperience: true, builderConfirm: true, preferredLanguage: 'JavaScript', languageProficiency: 'Beginner', createdAt: date, preference: Object.assign(new ParticipantPreference(), { matchingProfileCompletedAt: date, firstChoiceSector: 'education', preferredRole: 'builder' }) });
+  const p = (name: string, country: string, group: string) => Object.assign(new Participant(), { id: randomUUID(), cohortId: cohort.id, participantId: name, firstName: name, lastName: 'Test', email: `${name}@example.test`, country, group, status: 'ready', onboardingComplete: true, mustChangePassword: false, programmeOptedOut: false, learningHalfwayReached: true, learningFinishedAllLessons: true, learningCertificateIssued: true, learningCertificateId: name, developmentExperience: true, testingExperience: true, deploymentExperience: true, builderConfirm: true, preferredLanguage: 'JavaScript', languageProficiency: 'Beginner', createdAt: date, preference: Object.assign(new ParticipantPreference(), { matchingProfileCompletedAt: date, firstChoiceSector: 'education', preferredRole: 'builder' }) });
   const participants = [p('Alpha','Ghana','Batch 1'), p('Beta','Nigeria','Batch 2'), p('Gamma','GH','Batch 1')];
   const vertical = { id: randomUUID(), name: 'Education', cohortId: cohort.id };
   const brief = Object.assign(new Brief(), { id: randomUUID(), source: 'partner', status: 'approved', title: 'Education brief', cohortId: cohort.id, verticalId: vertical.id, vertical, problemCountry: 'Ghana', maxTeams: 25, createdAt: date });
@@ -57,6 +57,7 @@ describe('Programme reporting correctness', () => {
     const d = fixture(), result = buildProgrammeReport(d, { cohortId: d.cohort.id, verticalId: d.verticals[0].id }, now);
     expect(metric(result, 'participants')).toBe(3);
     expect(table(result, 'formation').rows).toHaveLength(1);
+    expect(table(result, 'formation').rows[0].reason).toBe('Ready for a fresh preview');
   });
   it('shows beginner builders and distinguishes unconfirmed / potential builders', () => {
     const d = fixture(); d.participants[1].builderConfirm = false;
