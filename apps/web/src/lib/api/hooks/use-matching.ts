@@ -1,5 +1,6 @@
 "use client";
 import type { TeamRuleReport, FormationSettings, BuilderStatus } from "@acmp/shared";
+import { BRIEF_ASSIGNMENT_POLICY_VERSION } from "@acmp/shared";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
@@ -117,7 +118,7 @@ function matchingPreviewResponse(result: MatchingPreview | null | undefined | ""
   if (result == null || result === "") return null;
   const stats = result.statistics;
   const counts: (keyof MatchingStats)[] = ["totalTeams", "matchedTeams", "unmatchedTeams", "averageScore", "firstChoicePercentage", "topThreePercentage", "matchedToRankedBrief"];
-  if (result.cohortId !== cohortId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.previewId) || result.policyVersion !== "brief-assignment-v2" || !stats || counts.some(key => !Number.isFinite(stats[key])) ||
+  if (result.cohortId !== cohortId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.previewId) || result.policyVersion !== BRIEF_ASSIGNMENT_POLICY_VERSION || !stats || counts.some(key => !Number.isFinite(stats[key])) ||
       typeof result.generatedAt !== "string" || !Number.isFinite(Date.parse(result.generatedAt)) ||
       !Array.isArray(result.matches) || result.matches.some(match => !match || !match.scoreBreakdown) ||
       !Array.isArray(result.unmatchedTeamIds) || !Array.isArray(result.warnings)) {

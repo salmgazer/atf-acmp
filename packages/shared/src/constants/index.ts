@@ -53,4 +53,5 @@ export const STATUS_COLORS = {
 export * from "./participant-profile-edit";
 export * from "./team-brief";
 export * from "./team-workflow";
+export * from "./brief-assignment";
 export * from "./participant-undertaking";
