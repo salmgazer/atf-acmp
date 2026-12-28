@@ -6,7 +6,7 @@ const secondId = 'e8483703-bdde-4ee7-8544-d71774f1d8da';
 const defaults = { firstChoiceWeight: 1, secondChoiceWeight: 0.8, thirdChoiceWeight: 0.6, fourthChoiceWeight: 0.4, fifthChoiceWeight: 0.2, verticalWeight: 0.5, skillOverlapWeight: 0.3, interestOverlapWeight: 0.15, balanceDistribution: true, allowUnrankedAssignments: true, requireSectorMatch: false, minimumMatchScore: 0, teamSelection: 'all' };
 const matches = ['Alpha', 'Beta'].map((name, index) => ({ teamId: name.toLowerCase(), teamName: name, briefId: 'brief', briefTitle: 'Health brief', organizationName: 'Example partner', score: 80 - index * 20, rankPosition: index ? null : 1, verticalMatch: true, skillOverlap: 0, interestOverlap: 1, scoreBreakdown: { rankingScore: index ? 0 : 40, verticalScore: 20, skillScore: 0, interestScore: index ? 40 : 20 } }));
 function preview(id: string, config = defaults) {
-  return { previewId: id, policyVersion: 'brief-assignment-v2', cohortId, cohortName: 'Cohort', generatedAt: '2026-12-01T12:00:00Z', configUsed: config, warnings: [], unmatchedTeamIds: [], matches,
+  return { previewId: id, policyVersion: 'partner-only-brief-assignment-v3', cohortId, cohortName: 'Cohort', generatedAt: '2026-12-01T12:00:00Z', configUsed: config, warnings: [], unmatchedTeamIds: [], matches,
     statistics: { totalTeams: 2, matchedTeams: 2, unmatchedTeams: 0, totalBriefs: 1, briefsWithTeams: 1, briefsAtCapacity: 0, averageScore: 70, firstChoicePercentage: 50, topThreePercentage: 50, matchedToRankedBrief: 1, matchedToUnrankedBrief: 1 } };
 }
 async function setup(page: Page, context: BrowserContext, options: { partialFailure?: boolean; replaceOnFinalize?: boolean } = {}) {
