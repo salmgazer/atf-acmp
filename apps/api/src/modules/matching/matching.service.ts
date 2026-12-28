@@ -3,7 +3,7 @@ import { finishBriefCorrectionAssignment } from "@/common/services/brief-correct
 import { assertBriefNotRejected, rejectedBriefsForTeams } from "@/common/services/brief-rejections";
 import { isPoolBrief } from "@/common/services/team-workflow";
 import { briefCountry, confirmedTeamCountries, isBriefCountryAllowed } from "@/common/services/brief-country-access";
-import { TeamBriefPreference } from "@acmp/shared";
+import { BRIEF_ASSIGNMENT_POLICY_VERSION, TeamBriefPreference } from "@acmp/shared";
 import { createHash, randomUUID } from "crypto";
 import { solveBriefAssignment } from "./brief-assignment-solver";
 import { assignmentTeamIssue, effectiveBriefCapacity, matchingSectorForVertical } from "./brief-assignment-rules";
@@ -70,7 +70,6 @@ interface MatchCandidate {
   interestOverlap: number;
 }
 
-const ASSIGNMENT_POLICY_VERSION = "partner-only-brief-assignment-v3";
 interface StoredMatchingPreview extends MatchingPreviewDto { teamSignatures: Record<string, string>; briefSignatures: Record<string, string> }
 
 @Injectable()
@@ -199,7 +198,7 @@ export class MatchingService {
 
     const preview: MatchingPreviewDto = {
       previewId: randomUUID(),
-      policyVersion: ASSIGNMENT_POLICY_VERSION,
+      policyVersion: BRIEF_ASSIGNMENT_POLICY_VERSION,
       cohortId,
       cohortName: cohort.name,
       generatedAt: new Date(),
@@ -243,7 +242,7 @@ export class MatchingService {
    */
   async getMatchingPreview(cohortId: string): Promise<MatchingPreviewDto | null> {
     const stored = await this.previewStore.get<StoredMatchingPreview>("matching:" + cohortId);
-    if (!stored || stored.policyVersion !== ASSIGNMENT_POLICY_VERSION || !stored.previewId || !stored.teamSignatures || !stored.briefSignatures) return null;
+    if (!stored || stored.policyVersion !== BRIEF_ASSIGNMENT_POLICY_VERSION || !stored.previewId || !stored.teamSignatures || !stored.briefSignatures) return null;
     if (await this.previewStore.get("matching:finalized:" + stored.previewId)) return null;
     const { teamSignatures: _teams, briefSignatures: _briefs, ...preview } = stored;
     return preview;
@@ -266,7 +265,7 @@ export class MatchingService {
     dto: FinalizeMatchingDto
   ): Promise<{ assignedCount: number; errors: string[] }> {
     const preview = await this.previewStore.get<StoredMatchingPreview>("matching:" + cohortId);
-    if (!preview || preview.policyVersion !== ASSIGNMENT_POLICY_VERSION || !preview.teamSignatures || !preview.briefSignatures) {
+    if (!preview || preview.policyVersion !== BRIEF_ASSIGNMENT_POLICY_VERSION || !preview.teamSignatures || !preview.briefSignatures) {
       throw new BadRequestException(
         "No matching preview found. Run matching first."
       );
