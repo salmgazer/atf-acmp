@@ -38,6 +38,7 @@ describe('Partner brief assignment', () => {
   it('returns a versioned, strictly nonempty preview and assigns an actual three-member team', async () => {
     const { run, finalize, state, service } = setup();
     const preview = await run(); expect(preview.previewId).toMatch(/^[\da-f-]{36}$/); expect(preview.matches).toHaveLength(1);
+    expect(preview.policyVersion).toBe('partner-only-brief-assignment-v3');
     expect(await finalize()).toEqual({ assignedCount: 1, errors: [] });
     expect(state.teams[0]).toMatchObject({ briefId: 'brief', competitionCountry: 'Ghana', status: 'forming' });
     expect(await service.getMatchingPreview('cohort')).toBeNull();
