@@ -242,7 +242,7 @@ function DashboardContent() {
   const currentDeadline = currentStep && currentState && !currentState.locked && !currentState.awaitingRegistration ? currentStep.deadline : undefined;
   const upcomingWorkflowDeadlines = workflow ? workflow.steps.filter(step => {
     const state = workflowStepState(step, workflow);
-    return !step.completed && !!step.deadline && !state.locked && !state.awaitingRegistration && (!currentDeadline || step !== currentStep);
+    return !step.completed && step.status !== "awaiting_review" && !!step.deadline && !state.locked && !state.awaitingRegistration && (!currentDeadline || step !== currentStep);
   }).slice(0, 2) : [];
   const showDeadlineSummary = !hasFixedWorkflow || (!!workflow && (upcomingWorkflowDeadlines.length > 0 || !currentDeadline));
 
@@ -291,7 +291,7 @@ function DashboardContent() {
               <Button asChild className="group min-h-11 rounded-lg bg-[#cf002d] px-4 text-white hover:bg-[#b60027] motion-reduce:transition-none">
                 <Link href={action.href}>{action.label}<ArrowRight aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" /></Link>
               </Button>
-              {currentStep && currentDeadline && <StageCountdown timing={currentStep.timing} deadline={currentDeadline} locked={awaitingProposalReview} />}
+              {currentStep && currentDeadline && <StageCountdown timing={currentStep.timing} deadline={currentDeadline} awaitingReview={currentStep.status === "awaiting_review"} />}
             </div>
             <div className="mt-auto pt-5 sm:pt-6">
               {hasFixedWorkflow && workflow ? <>
