@@ -9,7 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3, Bell, Bot, Building2, Check, ChevronDown, ClipboardCheck, FileText, GraduationCap, Layers,
   LayoutDashboard, LogOut, Megaphone, Menu, MessageSquare, Monitor, Moon, PanelLeftClose,
-  PanelLeftOpen, ScrollText, Shield, Sun, User, UserCog, Users,
+  PanelLeftOpen, ScrollText, Shield, Sun, Trophy, User, UserCog, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,6 +35,7 @@ const navSections = [
     { icon: Users, label: "Teams", href: "/staff/teams" },
     { icon: ClipboardCheck, label: "Submissions Review", href: "/staff/submissions/review" },
     { icon: Bot, label: "Evaluations", href: "/staff/evaluations" },
+    { icon: Trophy, label: "Leaderboard", href: "/staff/leaderboard" },
     { icon: FileText, label: "Briefs", href: "/staff/briefs" },
     { icon: MessageSquare, label: "Chat", href: "/staff/chat" },
     { icon: Megaphone, label: "Announcements", href: "/staff/announcements" },

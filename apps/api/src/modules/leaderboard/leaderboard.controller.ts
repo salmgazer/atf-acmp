@@ -1,3 +1,4 @@
+import { csvCell } from "@/modules/dashboard/reports-export";
 import { Public } from "@/common/decorators/public.decorator";
 import {
   Controller,
@@ -37,10 +38,10 @@ export class LeaderboardController {
   @Get("team/:teamId")
   @ApiOperation({ summary: "Get team rank" })
   async getTeamRank(
-    @Query("cohortId", ParseUUIDPipe) cohortId: string,
+    @Query() query: LeaderboardQueryDto,
     @Param("teamId", ParseUUIDPipe) teamId: string,
   ) {
-    const result = await this.leaderboardService.getTeamRank(cohortId, teamId);
+    const result = await this.leaderboardService.getTeamRank(query.cohortId, teamId, false, query.stageId, {country:query.country,verticalId:query.verticalId});
     return result || { rank: null, totalTeams: 0 };
   }
 }
@@ -76,22 +77,7 @@ export class AdminLeaderboardController {
 
     // Generate CSV
     const headers = Object.keys(data[0]);
-    const csvRows = [
-      headers.join(","),
-      ...data.map((row) =>
-        headers.map((h) => {
-          const value = row[h];
-          // Escape quotes and wrap in quotes if contains comma or quote
-          const strValue = String(value ?? "");
-          if (strValue.includes(",") || strValue.includes('"') || strValue.includes("\n")) {
-            return `"${strValue.replace(/"/g, '""')}"`;
-          }
-          return strValue;
-        }).join(",")
-      ),
-    ];
-
-    const csv = csvRows.join("\n");
+    const csv = '\uFEFF' + [headers, ...data.map(row => headers.map(h => row[h]))].map(row => row.map(csvCell).join(",")).join("\r\n");
 
     res.setHeader("Content-Type", "text/csv");
     res.setHeader(

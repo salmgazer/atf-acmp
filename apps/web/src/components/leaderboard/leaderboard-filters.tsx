@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 
 interface LeaderboardFiltersProps {
   className?: string;
+  hideCountry?: boolean;
   verticals: Array<{ id: string; name: string }>;
   countries: string[];
   selectedVertical?: string;
@@ -24,6 +25,7 @@ interface LeaderboardFiltersProps {
 
 export function LeaderboardFilters({
   className,
+  hideCountry,
   verticals,
   countries,
   selectedVertical,
@@ -53,7 +55,7 @@ export function LeaderboardFilters({
         </SelectContent>
       </Select>
 
-      <Select
+      {!hideCountry && <Select
         value={selectedCountry || "all"}
         onValueChange={(v) => onCountryChange(v === "all" ? undefined : v)}
       >
@@ -68,7 +70,7 @@ export function LeaderboardFilters({
             </SelectItem>
           ))}
         </SelectContent>
-      </Select>
+      </Select>}
 
       {hasFilters && (
         <Button variant="ghost" size="sm" onClick={onReset}>
