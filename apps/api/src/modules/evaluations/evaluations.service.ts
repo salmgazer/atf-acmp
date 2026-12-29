@@ -1,3 +1,4 @@
+import { evaluationFailureGuidance, legacyWarmupFailure } from "./evaluation-failure";
 import { hasWarmupCarryover } from "@/common/services/warmup-carryover";
 import { ReevaluationRequest } from "@/database/entities/reevaluation-request.entity";
 import { releasedEvaluation, releasedForSubmission, snapshotEvaluation } from "@/common/services/evaluation-publication";
@@ -562,10 +563,10 @@ export class EvaluationsService {
       .getManyAndCount();
 
     const spend = await this.telemetry?.forJobs(data.map(item => item.id));
-    return { data: data.map(item => Object.assign(item, { error: redactEvaluationLog(item.error), errorStack: redactEvaluationLog(item.errorStack), spend: spend?.[item.id] ?? null })), total, page, limit };
+    return { data: data.map(item => Object.assign(item, { error: redactEvaluationLog(item.error), errorStack: redactEvaluationLog(item.errorStack), failureGuidance: evaluationFailureGuidance(item), spend: spend?.[item.id] ?? null })), total, page, limit };
   }
 
-  async getJob(id: string): Promise<EvaluationJob> {
+  async getJob(id: string): Promise<EvaluationJob & { failureGuidance: ReturnType<typeof evaluationFailureGuidance> }> {
     const job = await this.evaluationJobRepo.findOne({
       where: { id },
       relations: ["team", "stage"],
@@ -575,16 +576,23 @@ export class EvaluationsService {
       throw new NotFoundException("Job not found");
     }
 
-    return Object.assign(job, { error: redactEvaluationLog(job.error), errorStack: redactEvaluationLog(job.errorStack) });
+    return Object.assign(job, { error: redactEvaluationLog(job.error), errorStack: redactEvaluationLog(job.errorStack), failureGuidance: evaluationFailureGuidance(job) });
   }
 
 
   async getActivity(id: string) {
     const job = await this.getJob(id);
     const activity = await this.telemetry!.activity(id);
+    // Present historical evidence failures without changing their job, assessment or publication.
+    let recordedError = job.error;
+    if (!recordedError && job.status === EvaluationJobStatus.COMPLETED && job.stage?.workflowKey === "warmup") {
+      const submission = await this.submissionRepo.findOne({ where: { teamId: job.teamId, stageId: job.stageId } });
+      recordedError = redactEvaluationLog(legacyWarmupFailure(job, submission) || undefined);
+    }
+    const failureGuidance = evaluationFailureGuidance({ ...job, error: recordedError });
     // Staff can inspect the latest recorded failure; credentials in logs are redacted.
     return { ...activity, job: { id: job.id, status: job.status, progress: job.progress,
-      currentStep: job.currentStep, attempts: job.attempts, maxAttempts: job.maxAttempts, error: job.error, errorStack: job.errorStack, startedAt: job.startedAt, completedAt: job.completedAt, team: job.team && { id: job.team.id, name: job.team.name },
+      currentStep: job.currentStep, attempts: job.attempts, maxAttempts: job.maxAttempts, error: recordedError, errorStack: job.errorStack, failureGuidance, startedAt: job.startedAt, completedAt: job.completedAt, team: job.team && { id: job.team.id, name: job.team.name },
       stage: job.stage && { id: job.stage.id, name: job.stage.name, number: job.stage.number }, createdAt: job.createdAt } };
   }
 
