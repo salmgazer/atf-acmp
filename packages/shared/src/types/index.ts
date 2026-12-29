@@ -6,3 +6,5 @@ export * from "./participant";
 export * from "./organization";
 export * from "./mentor";
 export * from "./api";
+
+export * from "./leaderboard";
