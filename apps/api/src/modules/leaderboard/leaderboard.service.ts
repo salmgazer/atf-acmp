@@ -1,373 +1,153 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import { normalizeTeamCountry } from "@acmp/shared";
 import { Team } from "@/database/entities/team.entity";
 import { Participant } from "@/database/entities/participant.entity";
 import { Evaluation } from "@/database/entities/evaluation.entity";
-import { Stage } from "@/database/entities/stage.entity";
+import { Stage, Submission } from "@/database/entities/stage.entity";
 import { Cohort, LeaderboardConfig } from "@/database/entities/cohort.entity";
 import { Vertical } from "@/database/entities/vertical.entity";
 import { Brief } from "@/database/entities/brief.entity";
-import {
-  LeaderboardQueryDto,
-  LeaderboardEntry,
-  LeaderboardResponse,
-  LeaderboardExportEntry,
-} from "./dto/leaderboard.dto";
-
-interface TeamScore {
-  teamId: string;
-  teamName: string;
-  verticalId: string;
-  verticalName: string;
-  country: string | null;
-  memberCount: number;
-  finalScore: number;
-  stageScores: Map<string, number | null>;
-  evaluatedAt: Date | null;
-}
+import { publicReviewText } from "@/common/services/public-review-text";
+import { releasedForSubmission } from "@/common/services/evaluation-publication";
+import { LeaderboardQueryDto, LeaderboardEntry, LeaderboardResponse, LeaderboardExportEntry } from "./dto/leaderboard.dto";
 
 @Injectable()
 export class LeaderboardService {
   constructor(
-    @InjectRepository(Team)
-    private teamRepo: Repository<Team>,
-    @InjectRepository(Participant)
-    private participantRepo: Repository<Participant>,
-    @InjectRepository(Evaluation)
-    private evaluationRepo: Repository<Evaluation>,
-    @InjectRepository(Stage)
-    private stageRepo: Repository<Stage>,
-    @InjectRepository(Cohort)
-    private cohortRepo: Repository<Cohort>,
-    @InjectRepository(Vertical)
-    private verticalRepo: Repository<Vertical>,
-    @InjectRepository(Brief)
-    private briefRepo: Repository<Brief>,
+    @InjectRepository(Team) private teamRepo: Repository<Team>,
+    @InjectRepository(Participant) private participantRepo: Repository<Participant>,
+    @InjectRepository(Evaluation) private evaluationRepo: Repository<Evaluation>,
+    @InjectRepository(Stage) private stageRepo: Repository<Stage>,
+    @InjectRepository(Cohort) private cohortRepo: Repository<Cohort>,
+    @InjectRepository(Vertical) private verticalRepo: Repository<Vertical>,
+    @InjectRepository(Brief) private briefRepo: Repository<Brief>,
   ) {}
 
   async getLeaderboard(query: LeaderboardQueryDto, isAdmin = false): Promise<LeaderboardResponse> {
     const { cohortId, stageId, verticalId, country, limit = 50, offset = 0 } = query;
-
-    // Get cohort
     const cohort = await this.cohortRepo.findOne({ where: { id: cohortId } });
-    if (!cohort) {
-      throw new NotFoundException("Cohort not found");
-    }
-
-    // Check leaderboard visibility for public access
-    const leaderboardConfig: LeaderboardConfig = cohort.leaderboardConfig || {};
-    const isPublic = leaderboardConfig.isPublic ?? false;
-    const showScores = isAdmin || (leaderboardConfig.showScores ?? true);
-
-    if (!isAdmin && !isPublic) {
-      return {
-        entries: [],
-        meta: {
-          total: 0,
-          limit,
-          offset,
-          cohortId,
-          cohortName: cohort.name,
-          isPublic: false,
-          showScores: false,
-        },
-        filters: { verticalId, country, stageId },
-      };
-    }
-
-    // Get stages for this cohort
-    const stages = await this.stageRepo.find({
-      where: { cohortId },
-      order: { number: "ASC" },
-    });
-
-    // Determine which stages contribute to ranking
-    if (stageId && !stages.some(stage => stage.id === stageId)) throw new NotFoundException("Stage not found in this cohort");
-    const contributingStageIds = stageId ? [stageId] : (leaderboardConfig.contributingStageIds?.length ? leaderboardConfig.contributingStageIds : stages.map(s => s.id));
-
-    // Build team query
-    const teamQb = this.teamRepo
-      .createQueryBuilder("team")
-      .leftJoinAndSelect("team.brief", "brief")
-      .leftJoinAndSelect("brief.vertical", "vertical")
-      .where("team.cohortId = :cohortId", { cohortId })
-      .andWhere("team.status NOT IN (:...excludedStatuses)", {
-        excludedStatuses: ["forming", "disqualified"],
-      });
-
-    if (verticalId) {
-      teamQb.andWhere("brief.verticalId = :verticalId", { verticalId });
-    }
-
-    const teams = await teamQb.getMany();
-
-    // Filter by country if specified
-    let teamIds = teams.map((t) => t.id);
-    if (country && teamIds.length > 0) {
-      const teamsInCountry = await this.participantRepo
-        .createQueryBuilder("p")
-        .innerJoin("team_members", "membership", "membership.participant_id = p.id AND membership.status = :confirmed AND membership.deleted_at IS NULL", { confirmed: "confirmed" })
-        .select("DISTINCT membership.team_id", "teamId")
-        .where("membership.team_id IN (:...teamIds)", { teamIds })
-        .andWhere("p.country = :country", { country })
-        .getRawMany();
-      teamIds = teamsInCountry.map((t) => t.teamId);
-    }
-
-    if (teamIds.length === 0) {
-      return {
-        entries: [],
-        meta: {
-          total: 0,
-          limit,
-          offset,
-          cohortId,
-          cohortName: cohort.name,
-          isPublic,
-          showScores,
-        },
-        filters: { verticalId, country, stageId },
-      };
-    }
-
-    // Get member counts
-    const memberCounts = await this.participantRepo
-      .createQueryBuilder("p")
-        .innerJoin("team_members", "membership", "membership.participant_id = p.id AND membership.status = :confirmed AND membership.deleted_at IS NULL", { confirmed: "confirmed" })
-      .select("membership.team_id", "teamId")
-      .addSelect("COUNT(*)", "count")
-      .where("membership.team_id IN (:...teamIds)", { teamIds })
-      .groupBy("membership.team_id")
-      .getRawMany();
-
-    const memberCountMap = new Map<string, number>();
-    memberCounts.forEach((m) => memberCountMap.set(m.teamId, Number(m.count)));
-
-    // Get primary country for each team (most common)
-    const teamCountries = await this.participantRepo
-      .createQueryBuilder("p")
-        .innerJoin("team_members", "membership", "membership.participant_id = p.id AND membership.status = :confirmed AND membership.deleted_at IS NULL", { confirmed: "confirmed" })
-      .select("membership.team_id", "teamId")
-      .addSelect("p.country", "country")
-      .addSelect("COUNT(*)", "cnt")
-      .where("membership.team_id IN (:...teamIds)", { teamIds })
-      .groupBy("membership.team_id")
-      .addGroupBy("p.country")
-      .orderBy("cnt", "DESC")
-      .getRawMany();
-
-    const teamCountryMap = new Map<string, string>();
-    teamCountries.forEach((tc) => {
-      if (!teamCountryMap.has(tc.teamId)) {
-        teamCountryMap.set(tc.teamId, tc.country);
-      }
-    });
-
-    // Get evaluations for contributing stages
-    const storedEvaluations = contributingStageIds.length ? await this.evaluationRepo
-      .createQueryBuilder("eval")
-      .where("eval.teamId IN (:...teamIds)", { teamIds })
-      .andWhere("eval.stageId IN (:...stageIds)", { stageIds: contributingStageIds })
-      .andWhere("eval.publishedResult IS NOT NULL")
-      .getMany() : [];
-
-    const evaluations = storedEvaluations.map(e => ({ ...e, ...e.publishedResult }));
-
-    // Build team scores
-    const teamScores: TeamScore[] = [];
-    const filteredTeams = teams.filter((t) => teamIds.includes(t.id));
-
-    for (const team of filteredTeams) {
-      const teamEvals = evaluations.filter((e) => e.teamId === team.id);
-
-      // Calculate final score as weighted average of stage scores
-      let totalWeight = 0;
-      let weightedSum = 0;
-      const stageScores = new Map<string, number | null>();
-      let latestEvalDate: Date | null = null;
-
-      for (const stage of stages) {
-        const stageEval = teamEvals.find((e) => e.stageId === stage.id);
-        if (stageEval && stageEval.finalScore !== null && stageEval.finalScore !== undefined) {
-          const weight = stageId ? 1 : Number(stage.weightPercentage);
-          if (!contributingStageIds.includes(stage.id) || weight <= 0) continue;
-          stageScores.set(stage.id, stageEval.finalScore);
-          weightedSum += stageEval.finalScore * weight;
-          totalWeight += weight;
-
-          if (!latestEvalDate || (stageEval.updatedAt && stageEval.updatedAt > latestEvalDate)) {
-            latestEvalDate = stageEval.updatedAt;
-          }
-        } else {
-          stageScores.set(stage.id, null);
-        }
-      }
-
-      const finalScore = totalWeight > 0 ? weightedSum / totalWeight : 0;
-
-      teamScores.push({
-        teamId: team.id,
-        teamName: team.name,
-        verticalId: team.brief?.verticalId || "",
-        verticalName: team.brief?.vertical?.name || "Unknown",
-        country: teamCountryMap.get(team.id) || null,
-        memberCount: memberCountMap.get(team.id) || 0,
-        finalScore: Math.round(finalScore * 100) / 100,
-        stageScores,
-        evaluatedAt: latestEvalDate,
-      });
-    }
-
-    // Sort by final score (descending), then by team name (ascending) for tie-breaking
-    teamScores.sort((a, b) => {
-      if (b.finalScore !== a.finalScore) {
-        return b.finalScore - a.finalScore;
-      }
-      // Tie-breaker 1: Earlier evaluation date wins
-      if (a.evaluatedAt && b.evaluatedAt) {
-        const dateDiff = a.evaluatedAt.getTime() - b.evaluatedAt.getTime();
-        if (dateDiff !== 0) return dateDiff;
-      }
-      // Tie-breaker 2: Alphabetical by team name
-      return a.teamName.localeCompare(b.teamName);
-    });
-
-    // Assign ranks with tie handling
-    const rankedScores = this.assignRanks(teamScores);
-
-    // Apply pagination
-    const total = rankedScores.length;
-    const paginatedScores = rankedScores.slice(offset, offset + limit);
-
-    // Build response
-    const entries: LeaderboardEntry[] = paginatedScores.map((ts) => ({
-      rank: ts.rank,
-      teamId: ts.teamId,
-      teamName: ts.teamName,
-      verticalId: ts.verticalId,
-      verticalName: ts.verticalName,
-      country: ts.country,
-      memberCount: ts.memberCount,
-      finalScore: showScores ? ts.finalScore : 0,
-      stageScores: stages.map((s) => ({
-        stageId: s.id,
-        stageName: s.name,
-        score: showScores ? (ts.stageScores.get(s.id) ?? null) : null,
-      })),
-      evaluatedAt: ts.evaluatedAt,
-    }));
-
-    return {
-      entries,
-      meta: {
-        total,
-        limit,
-        offset,
-        cohortId,
-        cohortName: cohort.name,
-        isPublic,
-        showScores,
-      },
-      filters: { verticalId, country, stageId },
+    if (!cohort) throw new NotFoundException("Cohort not found");
+    const config = cohort.leaderboardConfig || {};
+    const isPublic = config.isPublic ?? false, showScores = isAdmin || (config.showScores ?? true);
+    const stages = await this.stageRepo.find({ where: { cohortId }, order: { number: "ASC", id: "ASC" } });
+    const historicalStages = isAdmin || isPublic ? await this.evaluationRepo.createQueryBuilder("e")
+      .select("e.stageId", "stageId").where("e.cohortId = :cohortId", { cohortId })
+      .andWhere("e.publishedResult IS NOT NULL").groupBy("e.stageId").getRawMany<{ stageId: string }>() : [];
+    const historicalIds = new Set(historicalStages.map(s => s.stageId));
+    const evaluatedStages = stages.filter(s => historicalIds.has(s.id) || s.requiresAiEvaluation || s.evaluationCriteria?.length || ["proposal", "warmup", "build"].includes(s.workflowKey || ""));
+    if (stageId && !evaluatedStages.some(s => s.id === stageId)) throw new NotFoundException("Evaluated stage not found in this cohort");
+    const response: LeaderboardResponse = {
+      entries: [], countries: (cohort.countries || []).map(normalizeTeamCountry).filter(Boolean), stages: evaluatedStages.map(s => ({ id: s.id, name: isAdmin ? s.name : publicReviewText(s.name) || s.name, number: s.number })),
+      meta: { total: 0, totalTeams: 0, rankedTeams: 0, limit, offset, cohortId, cohortName: cohort.name,
+        isPublic, showScores: !isAdmin && !isPublic ? false : showScores, rankingState: stageId ? "stage" : "overall_pending" },
+      filters: { verticalId, country, stageId, search: query.search },
     };
+    if (!isAdmin && !isPublic) return response;
+
+    const qb = this.teamRepo.createQueryBuilder("team")
+      .leftJoinAndSelect("team.brief", "brief").leftJoinAndSelect("brief.vertical", "vertical")
+      .where("team.cohortId = :cohortId", { cohortId }).andWhere("team.status <> :disqualified", { disqualified: "disqualified" });
+    if (verticalId) qb.andWhere("brief.verticalId = :verticalId", { verticalId });
+    const teams = await qb.getMany();
+    if (!teams.length) return response;
+    const teamIds = teams.map(t => t.id);
+    const membership = await this.participantRepo.createQueryBuilder("p")
+      .innerJoin("team_members", "m", "m.participant_id = p.id AND m.status = :confirmed AND m.deleted_at IS NULL", { confirmed: "confirmed" })
+      .select("m.team_id", "teamId").addSelect("p.country", "country").addSelect("COUNT(*)", "count")
+      .where("m.team_id IN (:...teamIds)", { teamIds }).andWhere("p.cohortId = :cohortId", { cohortId })
+      .groupBy("m.team_id").addGroupBy("p.country").getRawMany();
+    const countries = new Map<string, Map<string, number>>();
+    for (const m of membership) {
+      if (!countries.has(m.teamId)) countries.set(m.teamId, new Map());
+      const name = normalizeTeamCountry(m.country) || "";
+      const counts = countries.get(m.teamId)!;
+      counts.set(name, (counts.get(name) || 0) + Number(m.count));
+    }
+    const teamCountry = (team: Team) => normalizeTeamCountry(team.competitionCountry) || [...(countries.get(team.id) || new Map<string, number>())].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || null;
+    response.countries = [...new Set([...response.countries, ...teams.map(teamCountry)].filter((c): c is string => !!c))].sort();
+    const scopedTeams = teams.filter(t => !country || teamCountry(t) === normalizeTeamCountry(country));
+    response.meta.totalTeams = scopedTeams.length;
+    // Overall weights/formula are deliberately not inferred from legacy stage weights.
+    if (!stageId || !scopedTeams.length) return response;
+
+    const ids = scopedTeams.map(t => t.id);
+    const stored = await this.evaluationRepo.createQueryBuilder("e")
+      .select(["e.id", "e.teamId", "e.stageId", "e.cohortId", "e.publishedResult"])
+      .where("e.teamId IN (:...ids)", { ids }).andWhere("e.cohortId = :cohortId", { cohortId })
+      .andWhere("e.stageId IN (:...stageIds)", { stageIds: evaluatedStages.map(s => s.id) })
+      .andWhere("e.publishedResult IS NOT NULL").getMany();
+    const submissions = await this.teamRepo.manager.createQueryBuilder(Submission, "s")
+      .select(["s.id AS id", 's.teamId AS "teamId"', 's.stageId AS "stageId"', "s.version AS version"])
+      .addSelect("jsonb_build_object('briefId', s.content->'briefId')", "content")
+      .where("s.teamId IN (:...ids)", { ids }).getRawMany<Submission>();
+    const bySubmission = new Map(submissions.map(s => [`${s.teamId}:${s.stageId}`, s]));
+    const byEvaluation = new Map(stored.map(e => [`${e.teamId}:${e.stageId}`, e]));
+    const entries: LeaderboardEntry[] = scopedTeams.map(team => {
+      const teamCountries = countries.get(team.id) || new Map<string, number>();
+      const stageScores = evaluatedStages.map(stage => {
+        const e = byEvaluation.get(`${team.id}:${stage.id}`), sub = bySubmission.get(`${team.id}:${stage.id}`);
+        const published = e?.publishedResult;
+        const value = published?.finalScore;
+        const valid = published && published.teamId === team.id && published.stageId === stage.id && sub &&
+          releasedForSubmission(e, sub, team, stage) && value !== null && value !== undefined && value !== "" &&
+          Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100;
+        return { stageId: stage.id, stageName: isAdmin ? stage.name : publicReviewText(stage.name) || stage.name, score: valid ? Math.round(Number(value) * 100) / 100 : null };
+      });
+      const score = stageScores.find(s => s.stageId === stageId)!.score;
+      const publication = byEvaluation.get(`${team.id}:${stageId}`)?.publishedResult?.publishedAt;
+      return { rank: null, teamId: team.id, teamName: team.name, verticalId: team.brief?.verticalId || "",
+        verticalName: team.brief?.vertical?.name || "Unassigned", country: teamCountry(team),
+        memberCount: [...teamCountries.values()].reduce((sum,n) => sum + n, 0), finalScore: score,
+        resultStatus: score == null ? "awaiting_result" : "ranked", stageScores,
+        evaluatedAt: score != null && publication && Number.isFinite(Date.parse(publication)) ? new Date(publication).toISOString() : null };
+    });
+    // IDs provide stable display order only. Neither names nor evaluation dates break a score tie.
+    entries.sort((a,b) => (b.finalScore ?? -1) - (a.finalScore ?? -1) || a.teamId.localeCompare(b.teamId));
+    let previousScore: number | null = null, previousRank = 0, ranked = 0;
+    for (const entry of entries) {
+      if (entry.finalScore == null) continue;
+      ranked++;
+      entry.rank = entry.finalScore === previousScore ? previousRank : ranked;
+      previousScore = entry.finalScore; previousRank = entry.rank;
+    }
+    response.meta.rankedTeams = ranked;
+    // Search narrows the view after ranking, so finding a team never changes its position.
+    const search = query.search?.trim().toLocaleLowerCase();
+    const filtered = entries.filter(e => !search || e.teamName.toLocaleLowerCase().includes(search));
+    response.meta.total = filtered.length;
+    response.entries = filtered.slice(offset, offset + limit).map(e => showScores ? e : {
+      ...e, finalScore: null, stageScores: e.stageScores.map(s => ({ ...s, score: null })),
+    });
+    return response;
   }
 
-  private assignRanks(scores: TeamScore[]): (TeamScore & { rank: number })[] {
-    const result: (TeamScore & { rank: number })[] = [];
-    let currentRank = 1;
-    let previousScore: number | null = null;
-    let sameRankCount = 0;
-
-    for (let i = 0; i < scores.length; i++) {
-      const score = scores[i];
-
-      if (previousScore === null || score.finalScore !== previousScore) {
-        currentRank = i + 1;
-        sameRankCount = 1;
-      } else {
-        sameRankCount++;
-      }
-
-      result.push({ ...score, rank: currentRank });
-      previousScore = score.finalScore;
-    }
-
-    return result;
-  }
-
-  async getTeamRank(cohortId: string, teamId: string, isAdmin = false): Promise<{ rank: number; totalTeams: number } | null> {
-    const leaderboard = await this.getLeaderboard({ cohortId, limit: 10000, offset: 0 }, isAdmin);
-    const entry = leaderboard.entries.find((e) => e.teamId === teamId);
-
-    if (!entry) {
-      return null;
-    }
-
-    return {
-      rank: entry.rank,
-      totalTeams: leaderboard.meta.total,
-    };
+  async getTeamRank(cohortId: string, teamId: string, isAdmin = false, stageId?: string, scope: {country?: string; verticalId?: string} = {}) {
+    const board = await this.getLeaderboard({ cohortId, stageId, ...scope, limit: Number.MAX_SAFE_INTEGER, offset: 0 }, isAdmin);
+    const entry = board.entries.find(e => e.teamId === teamId);
+    return { country: entry?.country ?? null, rank: entry?.rank ?? null, totalTeams: board.meta.rankedTeams, finalScore: entry?.finalScore ?? null,
+      resultStatus: board.meta.rankingState === "overall_pending" ? "overall_pending" : entry?.resultStatus ?? "awaiting_result" };
   }
 
   async exportLeaderboard(query: LeaderboardQueryDto): Promise<LeaderboardExportEntry[]> {
-    const leaderboard = await this.getLeaderboard({ ...query, limit: 10000, offset: 0 }, true);
-
-    return leaderboard.entries.map((entry) => {
-      const exportEntry: LeaderboardExportEntry = {
-        rank: entry.rank,
-        teamName: entry.teamName,
-        vertical: entry.verticalName,
-        country: entry.country || "N/A",
-        memberCount: entry.memberCount,
-        finalScore: entry.finalScore,
-      };
-
-      // Add stage scores as dynamic columns
-      entry.stageScores.forEach((ss) => {
-        exportEntry[ss.stageName] = ss.score ?? "N/A";
-      });
-
-      return exportEntry;
-    });
+    const board = await this.getLeaderboard({ ...query, limit: Number.MAX_SAFE_INTEGER, offset: 0 }, true);
+    return board.entries.map(entry => ({ rank: entry.rank ?? "Not ranked", teamName: entry.teamName,
+      vertical: entry.verticalName, country: entry.country || "N/A", memberCount: entry.memberCount,
+      finalScore: entry.finalScore ?? "Awaiting published result", ...Object.fromEntries(entry.stageScores.map(s => [s.stageName, s.score ?? "Awaiting published result"])) }));
   }
 
-  async getLeaderboardConfig(cohortId: string): Promise<{
-    isPublic: boolean;
-    showScores: boolean;
-    contributingStageIds: string[];
-  }> {
+  async getLeaderboardConfig(cohortId: string) {
     const cohort = await this.cohortRepo.findOne({ where: { id: cohortId } });
-    if (!cohort) {
-      throw new NotFoundException("Cohort not found");
-    }
-
-    const config: LeaderboardConfig = cohort.leaderboardConfig || {};
-
-    return {
-      isPublic: config.isPublic ?? false,
-      showScores: config.showScores ?? true,
-      contributingStageIds: config.contributingStageIds ?? [],
-    };
+    if (!cohort) throw new NotFoundException("Cohort not found");
+    const config = cohort.leaderboardConfig || {};
+    return { isPublic: config.isPublic ?? false, showScores: config.showScores ?? true, contributingStageIds: config.contributingStageIds ?? [] };
   }
 
-  async updateLeaderboardConfig(
-    cohortId: string,
-    config: { isPublic?: boolean; showScores?: boolean; contributingStageIds?: string[] },
-  ): Promise<void> {
+  async updateLeaderboardConfig(cohortId: string, config: { isPublic?: boolean; showScores?: boolean; contributingStageIds?: string[] }): Promise<void> {
     const cohort = await this.cohortRepo.findOne({ where: { id: cohortId } });
-    if (!cohort) {
-      throw new NotFoundException("Cohort not found");
-    }
-
-    const currentConfig: LeaderboardConfig = cohort.leaderboardConfig || {};
-    const updatedConfig: LeaderboardConfig = {
-      ...currentConfig,
-      ...(config.isPublic !== undefined && { isPublic: config.isPublic }),
-      ...(config.showScores !== undefined && { showScores: config.showScores }),
-      ...(config.contributingStageIds !== undefined && { contributingStageIds: config.contributingStageIds }),
-    };
-
-    await this.cohortRepo.update(cohortId, { leaderboardConfig: updatedConfig });
+    if (!cohort) throw new NotFoundException("Cohort not found");
+    const current: LeaderboardConfig = cohort.leaderboardConfig || {};
+    await this.cohortRepo.update(cohortId, { leaderboardConfig: { ...current, ...config } });
   }
 }

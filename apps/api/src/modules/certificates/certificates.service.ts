@@ -92,7 +92,7 @@ export class CertificatesService {
     );
     const teamRankMap = new Map<string, { rank: number; score: number }>();
     leaderboard.entries.forEach((e) => {
-      teamRankMap.set(e.teamId, { rank: e.rank, score: e.finalScore });
+      if (e.rank != null && e.finalScore != null) teamRankMap.set(e.teamId, { rank: e.rank, score: e.finalScore });
     });
 
     // Get team info with briefs

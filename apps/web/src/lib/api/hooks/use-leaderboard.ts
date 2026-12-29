@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { LeaderboardResponse } from "@acmp/shared";
 import { api } from "@/lib/api/client";
 import { toast } from "sonner";
 
@@ -9,47 +10,14 @@ import { toast } from "sonner";
 export interface LeaderboardQueryParams {
   cohortId: string;
   stageId?: string;
+  search?: string;
   verticalId?: string;
   country?: string;
   limit?: number;
   offset?: number;
 }
 
-export interface LeaderboardEntry {
-  rank: number;
-  teamId: string;
-  teamName: string;
-  verticalId: string;
-  verticalName: string;
-  country: string | null;
-  memberCount: number;
-  finalScore: number;
-  stageScores: Array<{
-    stageId: string;
-    stageName: string;
-    score: number | null;
-  }>;
-  evaluatedAt: string | null;
-}
-
-export interface LeaderboardResponse {
-  entries: LeaderboardEntry[];
-  meta: {
-    total: number;
-    limit: number;
-    offset: number;
-    cohortId: string;
-    cohortName: string;
-    isPublic: boolean;
-    showScores: boolean;
-  };
-  filters: {
-    verticalId?: string;
-    country?: string;
-    stageId?: string;
-  };
-}
-
+export type { LeaderboardEntry, LeaderboardResponse } from "@acmp/shared";
 export interface LeaderboardConfig {
   isPublic: boolean;
   showScores: boolean;
@@ -57,6 +25,9 @@ export interface LeaderboardConfig {
 }
 
 export interface TeamRank {
+  country: string | null;
+  finalScore: number | null;
+  resultStatus: "ranked" | "awaiting_result" | "overall_pending";
   rank: number | null;
   totalTeams: number;
 }
@@ -68,8 +39,8 @@ export const leaderboardKeys = {
   public: (params: LeaderboardQueryParams) => [...leaderboardKeys.all, "public", params] as const,
   admin: (params: LeaderboardQueryParams) => [...leaderboardKeys.all, "admin", params] as const,
   config: (cohortId: string) => [...leaderboardKeys.all, "config", cohortId] as const,
-  teamRank: (cohortId: string, teamId: string) =>
-    [...leaderboardKeys.all, "team", cohortId, teamId] as const,
+  teamRank: (cohortId: string, teamId: string, stageId?: string, scope?: {country?: string;verticalId?: string}) =>
+    [...leaderboardKeys.all, "team", cohortId, teamId, stageId, scope] as const,
 };
 
 // ============ Utility ============
@@ -77,6 +48,7 @@ export const leaderboardKeys = {
 function buildQueryString(params: LeaderboardQueryParams): string {
   const searchParams = new URLSearchParams();
   searchParams.set("cohortId", params.cohortId);
+  if (params.search) searchParams.set("search", params.search);
   if (params.stageId) searchParams.set("stageId", params.stageId);
   if (params.verticalId) searchParams.set("verticalId", params.verticalId);
   if (params.country) searchParams.set("country", params.country);
@@ -92,6 +64,7 @@ export function usePublicLeaderboard(params: LeaderboardQueryParams) {
     queryKey: leaderboardKeys.public(params),
     queryFn: () => api.get<LeaderboardResponse>(`/leaderboard?${buildQueryString(params)}`),
     enabled: !!params.cohortId,
+    refetchInterval: 60000,
   });
 }
 
@@ -100,6 +73,7 @@ export function useAdminLeaderboard(params: LeaderboardQueryParams) {
     queryKey: leaderboardKeys.admin(params),
     queryFn: () => api.get<LeaderboardResponse>(`/admin/leaderboard?${buildQueryString(params)}`),
     enabled: !!params.cohortId,
+    refetchInterval: 60000,
   });
 }
 
@@ -111,11 +85,12 @@ export function useLeaderboardConfig(cohortId: string) {
   });
 }
 
-export function useTeamRank(cohortId: string, teamId: string) {
+export function useTeamRank(cohortId: string, teamId: string, stageId?: string, scope: {country?: string;verticalId?: string} = {}) {
   return useQuery({
-    queryKey: leaderboardKeys.teamRank(cohortId, teamId),
-    queryFn: () => api.get<TeamRank>(`/leaderboard/team/${teamId}?cohortId=${cohortId}`),
+    queryKey: leaderboardKeys.teamRank(cohortId, teamId, stageId, scope),
+    queryFn: () => api.get<TeamRank>(`/leaderboard/team/${teamId}?${buildQueryString({cohortId,stageId,...scope})}`),
     enabled: !!cohortId && !!teamId,
+    refetchInterval: 60000,
   });
 }
 
