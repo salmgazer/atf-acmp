@@ -1,9 +1,9 @@
 import {expect,test} from '@playwright/test';
 import {setupLeaderboard,otherId} from './leaderboard-fixture';
 
-test('staff can search teams, filter country, page results and export the selected stage',async({page,context})=>{
+test('staff can search teams, filter country, page results and export the selected stage',async({page,context},testInfo)=>{
  const state=await setupLeaderboard(page,context,{staff:true});
- await expect(page.getByRole('table',{name:'Team rankings'})).toBeVisible();await page.screenshot({path:'/private/tmp/acmp-leaderboard-dec29/staff.png'});
+ await expect(page.getByRole('table',{name:'Team rankings'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('staff.png')});
  await page.getByRole('textbox',{name:'Search by team name'}).fill('Alpha');await expect(page.getByRole('row').filter({hasText:'Alpha team'})).toBeVisible();
  await page.getByRole('textbox',{name:'Search by team name'}).fill('');
  await page.getByRole('combobox',{name:'Country',exact:true}).click();await page.getByRole('option',{name:'Nigeria',exact:true}).click();
