@@ -26,10 +26,10 @@ test('private standings stay private and make no team-rank requests',async({page
  const state=await setupLeaderboard(page,context,{privateBoard:true});await expect(page.getByRole('heading',{name:'Standings haven’t been published'})).toBeVisible();await expect(page.getByRole('table')).toHaveCount(0);expect(state.requests.some(u=>u.pathname.includes('/leaderboard/team/'))).toBe(false);
 });
 
-test('ranks-only mobile standings hide scores and pending membership is not highlighted',async({page,context})=>{
+test('ranks-only mobile standings hide scores and pending membership is not highlighted',async({page,context},testInfo)=>{
  await page.setViewportSize({width:320,height:740});const state=await setupLeaderboard(page,context,{showScores:false,pendingMembership:true});
  const table=page.getByRole('table',{name:'Team rankings'});await expect(table).toBeVisible();await expect(table.getByRole('columnheader',{name:'Score',exact:true})).toHaveCount(0);await expect(page.getByRole('region',{name:'Your team’s stage standing'})).toHaveCount(0);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.screenshot({path:'/private/tmp/acmp-leaderboard-dec29/participant-mobile.png'});expect(state.errors).toEqual([]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.screenshot({path:testInfo.outputPath('participant-mobile.png')});expect(state.errors).toEqual([]);
 });
 
 test('tabs support keyboard navigation and failures provide a retry',async({page,context})=>{
