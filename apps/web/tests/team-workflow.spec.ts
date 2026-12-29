@@ -831,3 +831,30 @@ for (const jobStatus of ["pending", "processing", "failed", "cancelled"]) test(`
   await expect(page.getByRole("status").filter({ hasText: "Submitted — awaiting evaluation" })).toBeVisible();
   if (["failed", "cancelled"].includes(jobStatus)) await expect(page.getByRole("alert").filter({ hasText: "Your evaluation is awaiting review" })).toContainText("Your submission is saved");
 });
+
+for (const rolling of [false, true]) test(`submitted warmup stops overdue timers across dashboard, roadmap and form (${rolling ? "rolling" : "fixed"} deadlines)`, async ({page,context}) => {
+  const state=await setup(page,context,{warmup:true,rolling});
+  const warmup=state.progress.steps.find((s:{key:string})=>s.key==='warmup');
+  warmup.status='awaiting_review';warmup.deadline='2026-12-25T21:05:00.000Z';
+  if(warmup.timing)warmup.timing.dueAt=warmup.deadline;
+  const stage=state.stages.find(s=>s.workflowKey==='warmup')!;stage.deadline=warmup.deadline;
+  state.progress.warmup={id:'warmup-submission',status:'pending_approval',jobStatus:'completed'};
+  state.setSubmission({id:'warmup-submission',stageId:stage.id,status:'pending_approval',submittedAt:'2026-12-15T19:33:00Z',content:{briefId,deploymentUrl:'https://example.test',repositoryUrl:'https://github.com/example/project'}});
+  await page.goto('/participant/dashboard');
+  const roadmap=page.getByRole('region',{name:'Programme roadmap'});
+  const card=roadmap.getByRole('listitem').filter({has:page.getByRole('heading',{name:'Team warmup',exact:true})});
+  await expect(card).toContainText('Awaiting result publication');await expect(card.getByRole('timer')).toHaveCount(0);
+  await expect(card.locator('time')).toHaveAttribute('datetime',warmup.deadline);
+  await expect(page.getByRole('region',{name:'Team warmup',exact:true}).getByRole('timer')).toHaveCount(0);
+  await expect(page.getByText('Stage 4: Team warmup',{exact:true})).toHaveCount(0);
+  await page.goto('/participant/submissions');
+  const step=page.getByRole('region',{name:'4. Team warmup',exact:true});
+  await expect(step).toContainText('Submission received — awaiting review.');await expect(step.getByRole('timer')).toHaveCount(0);
+  await page.goto('/participant/submissions/'+stage.id);
+  await expect(page.getByText('Awaiting result publication',{exact:true})).toBeVisible();await expect(page.getByRole('timer')).toHaveCount(0);
+  await expect(page.locator('time').first()).toHaveAttribute('datetime',warmup.deadline);
+  warmup.status='changes_requested';state.setSubmission({status:'rejected'});
+  await page.reload();
+  await expect(page.getByRole('timer')).toContainText('overdue');
+  expect(state.writes).toEqual([]);
+});

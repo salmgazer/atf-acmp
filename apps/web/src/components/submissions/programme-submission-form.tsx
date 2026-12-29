@@ -89,7 +89,7 @@ export function ProgrammeSubmissionForm({ kind, stageId = "" }: { kind: "brief" 
         description={kind === "brief" ? "Describe the problem your team wants to solve. ATF reviews your brief before your team can submit a proposal." : kind === "proposal" ? `Assigned brief: ${team.briefTitle || "No brief assigned"}` : "Upload your MVP video, slides, and supporting documents."}
       />
       <p className="text-sm text-muted-foreground">Team: <span className="font-semibold text-foreground">{team.name}</span></p>
-      <StageCountdown timing={kind === "brief" ? step?.timing : stage.data?.teamTiming} deadline={deadline} completed={step?.completed} locked={step?.status === "awaiting_review" || notYetOpen} />
+      <StageCountdown timing={kind === "brief" ? step?.timing : stage.data?.teamTiming} deadline={deadline} completed={step?.completed} locked={notYetOpen} awaitingReview={step?.status === "awaiting_review" || !!current?.status && ["submitted", "pending_approval", "late"].includes(current.status)} />
     </div>
     {forNewBrief && <p className="rounded-lg border p-4 text-sm">Your assigned brief has changed. Review and revise these materials for the new brief; previous versions will be preserved.</p>}
     {current?.status && <p className="rounded-lg bg-muted p-3 text-sm">Status: {current.status.replace(/_/g, " ")}</p>}

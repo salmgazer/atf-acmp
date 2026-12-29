@@ -301,7 +301,7 @@ export class EvaluationProcessor extends WorkerHost {
       return;
     }
     await this.updateJobProgress(jobId, 25, "Checking public warmup deployment");
-    const deployment = await inspectWarmupDeployment(submission.content.deploymentUrl);
+    const deployment = await inspectWarmupDeployment(submission.content.deploymentUrl, { onWait: message => this.activity(jobId, "deployment_wait", message) });
     await this.activity(jobId, "deployment", "Public deployment responded. Captured page HTML for evidence review.");
     const code = await this.analyzeGitHub(submission.githubUrl || "", true, jobId);
     if (!code?.sampleCode?.length) throw new WarmupEvidenceError("Repository source is unavailable for evaluation. Check that the submitted GitHub repository is public and contains application source code, then retry.");

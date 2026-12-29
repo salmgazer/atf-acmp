@@ -97,7 +97,7 @@ export function WarmupSubmissionForm({ stageId }: { stageId: string }) {
       <ParticipantBackLink href="/participant/submissions">Back to submissions</ParticipantBackLink>
       <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
         <ParticipantPageHeader title="Team warmup" description="Build and deploy the ATF to-do list web app with user accounts." />
-        <StageCountdown timing={stage.data.teamTiming} deadline={stage.data.deadline} completed={step?.completed} />
+        <StageCountdown timing={stage.data.teamTiming} deadline={stage.data.deadline} completed={step?.completed} awaitingReview={submitted || step?.status === "awaiting_review"} locked={notOpen} />
       </div>
       <PublishedEvaluation stageId={stageId} /><ReevaluationRequestControl stageId={stageId} eligible={!!submission.data?.submittedAt} />
       {carriedOver && <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm">Your completed warmup and its published assessment have been retained after the brief change. You do not need to repeat this exercise.</p>}

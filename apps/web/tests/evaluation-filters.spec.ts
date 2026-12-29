@@ -42,7 +42,7 @@ async function setup(page: Page, context: BrowserContext) {
       data = { data: results.slice((p.page - 1) * p.limit, p.page * p.limit), total: results.length, page: p.page, limit: p.limit };
     } else if (path.endsWith("/activity")) {
       const job = jobs.find(j => path.includes(j.id))!;
-      data = { job: { ...job, ...(state.missingFailure ? { error: undefined, errorStack: undefined } : {}) }, events: [{ id: "1", createdAt: job.createdAt, kind: "error", message: "Evaluation failed. Review the job error before retrying." }], calls: [], spend: null };
+      data = { job: { ...job, ...(state.missingFailure ? { error: undefined, errorStack: undefined } : {failureGuidance:{code:"provider_rate_limit",title:"The evaluation provider has reached a request limit",summary:"The provider limited requests. This is not a score for the team's work.",actions:["Wait for the request limit to reset, or check the provider account's quota and billing.","Retry failed jobs once capacity is available."],retry:"staff_review"}}) }, events: [{ id: "1", createdAt: job.createdAt, kind: "error", message: "Evaluation failed. Review the job error before retrying." }], calls: [], spend: null };
     }
     await route.fulfill({ json: data });
   });
@@ -127,6 +127,9 @@ for (const mobile of [false, true]) test(`failed jobs expose their error and tec
   const dialog = page.getByRole("dialog", { name: "Evaluation activity" });
   await expect(dialog).toContainText("Provider HTTP 429: retry limit reached");
   await expect(dialog).toContainText("Attempts: 3 / 3");
+  await expect(dialog.getByRole("heading",{name:"The evaluation provider has reached a request limit"})).toBeVisible();
+  await expect(dialog).toContainText("What to do next");
+  await expect(dialog).toContainText("Retry failed jobs once capacity is available.");
   await dialog.getByText("Technical error log", { exact: true }).click();
   await expect(dialog.locator("pre")).toContainText("/app/evaluator.js:42:3");
   await expect(dialog).toBeInViewport();

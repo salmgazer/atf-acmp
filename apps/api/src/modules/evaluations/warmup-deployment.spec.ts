@@ -1,10 +1,11 @@
-import { isPublicDeploymentAddress, deploymentUrl, inspectWarmupDeployment, WarmupEvidenceError } from "./warmup-deployment";
+import { isPublicDeploymentAddress, deploymentUrl, inspectWarmupDeployment, WarmupEvidenceError, isHostingStartupPage } from "./warmup-deployment";
 import { lookup } from "dns/promises";
 import { request } from "https";
 import { EventEmitter } from "events";
 jest.mock("dns/promises", () => ({ lookup: jest.fn() }));
 jest.mock("https", () => ({ request: jest.fn() }));
 describe("Warmup deployment inspection", () => {
+  beforeEach(() => { jest.clearAllMocks(); });
   function response(status: number, body = "<html><main>Tasks</main></html>", type = "text/html") {
     (lookup as jest.Mock).mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
     (request as unknown as jest.Mock).mockImplementation((_url, _options, callback) => {
@@ -16,13 +17,46 @@ describe("Warmup deployment inspection", () => {
   }
   it.each([408, 429, 500, 503])("keeps HTTP %s temporary failures retryable", async status => {
     response(status);
-    const error = await inspectWarmupDeployment("https://example.com").catch(e => e);
+    const error = await inspectWarmupDeployment("https://example.com", { maxWaitMs: 0 }).catch(e => e);
     expect(error).toBeInstanceOf(Error); expect(error).not.toBeInstanceOf(WarmupEvidenceError);
     expect(error.message).toContain(`HTTP ${status}`);
   });
   it.each([[404, "<html>Missing</html>", "text/html"], [200, "{}", "application/json"]])("reports a useful evidence failure for HTTP %s", async (status, body, type) => {
     response(status as number, body as string, type as string);
     await expect(inspectWarmupDeployment("https://example.com")).rejects.toBeInstanceOf(WarmupEvidenceError);
+  });
+  it("waits through a hosting startup page and retries until the real app is ready", async () => {
+    jest.useFakeTimers();
+    try {
+      const waiting = jest.fn().mockResolvedValue(undefined);
+      response(200, '<html><title>Render - Application loading</title></html>');
+      const original = (request as jest.Mock).getMockImplementation()!;
+      let calls = 0;
+      (request as jest.Mock).mockImplementation((...args: any[]) => {
+        calls++;
+        if (calls === 3) response(200, '<html><main>My real task app</main></html>');
+        return (calls < 3 ? original : (request as jest.Mock).getMockImplementation()!)(...args);
+      });
+      const promise = inspectWarmupDeployment("https://demo.onrender.com", {onWait: waiting});
+      const assertion = expect(promise).resolves.toMatchObject({html:expect.stringContaining('My real task app')});
+      await jest.runAllTimersAsync();await assertion;
+      expect(calls).toBe(3);expect(waiting).toHaveBeenCalledTimes(2);
+    } finally {jest.useRealTimers();}
+  });
+  it("bounds the wait and does not accept a host loading screen as the app", async () => {
+    jest.useFakeTimers();
+    try {
+      response(200,'<html><title>Render - Application loading</title></html>');
+      const promise=inspectWarmupDeployment('https://demo.onrender.com',{maxWaitMs:10000});
+      const assertion=expect(promise).rejects.toThrow('did not become ready within 10 seconds');
+      await jest.runAllTimersAsync();await assertion;
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {jest.useRealTimers();}
+  });
+  it("recognises Render's interstitial without rejecting an app merely mentioning Render", () => {
+    expect(isHostingStartupPage('https://demo.onrender.com','<html><title>Application loading</title></html>')).toBe(true);
+    expect(isHostingStartupPage('https://demo.example.com','<html>Powered by Render <h1>Your service is starting up</h1></html>')).toBe(true);
+    expect(isHostingStartupPage('https://demo.onrender.com','<html><title>Todo</title><p>Hosted on Render</p></html>')).toBe(false);
   });
   it("accepts a public HTML application", async () => {
     response(200);

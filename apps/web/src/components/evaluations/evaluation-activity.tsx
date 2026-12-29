@@ -76,6 +76,13 @@ export function EvaluationActivityDialog({ jobId, onClose }: { jobId: string | n
           {(data.job.status === "failed" || data.job.error) && <section aria-label="Latest recorded failure" className="mb-5 space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold"><FileWarning aria-hidden className="size-4 text-amber-600" /> Latest recorded failure</h3>
               <span className="text-xs text-muted-foreground">Attempts: {data.job.attempts}{data.job.maxAttempts ? ` / ${data.job.maxAttempts}` : ""}</span></div>
+            {data.job.failureGuidance && <div aria-label="What happened and next steps" className="space-y-3">
+              <h4 className="font-semibold">{data.job.failureGuidance.title}</h4>
+              <p className="text-sm leading-relaxed">{data.job.failureGuidance.summary}</p>
+              <div><p className="text-xs font-semibold">What to do next</p><ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm">{data.job.failureGuidance.actions.map(action => <li key={action}>{action}</li>)}</ul></div>
+              {data.job.failureGuidance.retry === "automatic" && <p className="text-xs font-medium">An automatic retry is queued. The team does not need to submit again while it retries.</p>}
+            </div>}
+            <p className="text-xs font-semibold">Recorded error</p>
             <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{data.job.error || "No failure message was recorded for this job."}</p>
             {data.job.currentStep && <p className="text-xs text-muted-foreground">Last recorded step: {data.job.currentStep}</p>}
             {data.job.errorStack ? <details className="rounded-lg border bg-background p-3"><summary className="cursor-pointer text-xs font-semibold">Technical error log</summary>

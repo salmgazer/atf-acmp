@@ -305,7 +305,7 @@ export function SubmissionForm({ stageId }: SubmissionFormProps) {
             </div>
             {/* Status Badges - on new line on mobile */}
             <div className="flex items-center gap-2 mt-2 flex-wrap">
-              {isOverdue && (
+              {isOverdue && !isSubmitted && (
                 <Badge variant="destructive" className="text-xs">
                   Overdue
                 </Badge>
