@@ -1,6 +1,6 @@
 import { StrictBoolean } from "@/common/decorators/query-value.decorator";
 import { IsInt as QueryIsInt, Min as QueryMin, Max as QueryMax } from "class-validator";
-import { IsUUID, IsOptional, IsEnum, IsBoolean, IsInt, Min, Max } from "class-validator";
+import { IsUUID, IsOptional, IsBoolean, IsInt, Min, Max, IsString, MaxLength, IsArray } from "class-validator";
 import { Type } from "class-transformer";
 
 export class LeaderboardQueryDto {
@@ -16,16 +16,20 @@ export class LeaderboardQueryDto {
   verticalId?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(100)
   country?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(100)
-  @QueryIsInt()
-  @QueryMin(1)
-  @QueryMax(500)
   limit?: number = 50;
 
   @IsOptional()
@@ -38,40 +42,7 @@ export class LeaderboardQueryDto {
   offset?: number = 0;
 }
 
-export interface LeaderboardEntry {
-  rank: number;
-  teamId: string;
-  teamName: string;
-  verticalId: string;
-  verticalName: string;
-  country: string | null;
-  memberCount: number;
-  finalScore: number;
-  stageScores: Array<{
-    stageId: string;
-    stageName: string;
-    score: number | null;
-  }>;
-  evaluatedAt: Date | null;
-}
-
-export interface LeaderboardResponse {
-  entries: LeaderboardEntry[];
-  meta: {
-    total: number;
-    limit: number;
-    offset: number;
-    cohortId: string;
-    cohortName: string;
-    isPublic: boolean;
-    showScores: boolean;
-  };
-  filters: {
-    verticalId?: string;
-    country?: string;
-    stageId?: string;
-  };
-}
+export type { LeaderboardEntry, LeaderboardResponse } from "@acmp/shared";
 
 export class UpdateLeaderboardConfigDto {
   @IsOptional()
@@ -85,16 +56,17 @@ export class UpdateLeaderboardConfigDto {
   showScores?: boolean;
 
   @IsOptional()
+  @IsArray()
   @IsUUID(undefined, { each: true })
   contributingStageIds?: string[];
 }
 
 export interface LeaderboardExportEntry {
-  rank: number;
+  rank: string | number;
   teamName: string;
   vertical: string;
   country: string;
   memberCount: number;
-  finalScore: number;
-  [key: string]: string | number; // Dynamic stage scores
+  finalScore: string | number;
+  [key: string]: string | number;
 }
