@@ -175,7 +175,7 @@ function StageCard({ step, state, progress }: {
       <div className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-muted-foreground sm:ml-[2.625rem]">
         {state.locked && <p>{state.explanation}</p>}
         {!state.awaitingRegistration && (
-          <StageCountdown workflowKey={step.key} timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked || waitingForProposal} />
+          <StageCountdown workflowKey={step.key} timing={step.timing} deadline={step.deadline} completed={step.completed} locked={state.locked} awaitingReview={step.status === "awaiting_review"} />
         )}
 
         {step.key === "team" && (team ? (

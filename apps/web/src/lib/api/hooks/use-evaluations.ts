@@ -3,7 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../client";
 import { toast } from "sonner";
-import type { ProposalEvaluationContext } from "@acmp/shared";
+import type { EvaluationFailureGuidance, ProposalEvaluationContext } from "@acmp/shared";
 
 // ============ Types ============
 
@@ -97,6 +97,7 @@ export interface Evaluation {
 export type EvaluationJobStatus = "pending" | "processing" | "completed" | "failed" | "cancelled";
 
 export interface EvaluationJob {
+  failureGuidance?: EvaluationFailureGuidance | null;
   spend?: EvaluationSpend | null;
   id: string;
   teamId: string;
@@ -504,7 +505,7 @@ export interface EvaluationSpend {
 }
 
 export interface EvaluationActivity {
-  job: Pick<EvaluationJob, "id" | "status" | "progress" | "currentStep" | "attempts" | "maxAttempts" | "error" | "errorStack" | "startedAt" | "completedAt" | "team" | "stage" | "createdAt">;
+  job: Pick<EvaluationJob, "id" | "status" | "progress" | "currentStep" | "attempts" | "maxAttempts" | "error" | "errorStack" | "failureGuidance" | "startedAt" | "completedAt" | "team" | "stage" | "createdAt">;
   spend: EvaluationSpend | null;
   events: Array<{ id: string; createdAt: string; kind: string; message: string }>;
   calls: Array<{ id: string; model: string; purpose: string; attempt: number; status: string;
