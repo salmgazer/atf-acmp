@@ -65,6 +65,9 @@ export interface GeminiEvaluationResult {
   tokensUsed?: number;
 }
 
+/** Only controlled diagnostics may be copied into staff-visible job errors. */
+class InvalidEvaluationResponse extends Error {}
+
 @Injectable()
 export class GeminiService implements OnModuleInit {
   private readonly logger = new Logger(GeminiService.name);
@@ -102,7 +105,7 @@ export class GeminiService implements OnModuleInit {
     };
   }
 
-  private getIntegerRubricResponseSchema(rubric: EvaluationRubric): ObjectSchema {
+  private getRubricResponseSchema(rubric: EvaluationRubric, integerScores: boolean): ObjectSchema {
     return {
       type: SchemaType.OBJECT,
       required: ["scores", "overallFeedback", "strengths", "improvements"],
@@ -114,7 +117,7 @@ export class GeminiService implements OnModuleInit {
             type: SchemaType.OBJECT,
             required: ["score", "explanation"],
             properties: {
-              score: { type: SchemaType.INTEGER, description: `Score from 0 to ${criterion.maxScore}` },
+              score: { type: integerScores ? SchemaType.INTEGER : SchemaType.NUMBER, description: `Score from 0 to ${criterion.maxScore}, inclusive${integerScores ? "; whole numbers only" : "; decimal scores are allowed"}` },
               explanation: { type: SchemaType.STRING },
               confidence: { type: SchemaType.NUMBER },
             },
@@ -145,7 +148,9 @@ export class GeminiService implements OnModuleInit {
 
     try {
       const generationConfig = this.getGenerationConfig();
-      if (submission.integerRubricScores) generationConfig.responseSchema = this.getIntegerRubricResponseSchema(rubric);
+      if (submission.strictScoring || submission.integerRubricScores) {
+        generationConfig.responseSchema = this.getRubricResponseSchema(rubric, !!submission.integerRubricScores);
+      }
       const result = await this.callGeminiWithRetry(prompt, generationConfig, 3, observer, "Rubric scoring");
       const parsed = this.parseEvaluationResponse(result.text, rubric, submission.strictScoring, submission.integerRubricScores);
       const usage = usageCost(result.usage, null);
@@ -234,7 +239,7 @@ Evaluate the submitted work against every criterion in the rubric and the stage-
 
 Be fair, constructive, and specific in your feedback. Use neutral assessment language without identifying the evaluator, AI model, or provider. Do not claim that a human performed the assessment.
 
-${submission.integerRubricScores ? `Return JSON matching the provided schema. Use each exact rubric ID as a key within "scores". Give an integer score and a specific explanation for each criterion. Include overall feedback, strengths, and improvements. Use empty lists where there are no supported findings.` : `Return a JSON object with this exact structure:
+${submission.strictScoring || submission.integerRubricScores ? `Return JSON matching the provided schema. Use each exact rubric ID as a key within "scores". Give ${submission.integerRubricScores ? "an integer" : "a numeric"} score within that criterion's stated range and a specific explanation for each criterion. Do not return criterionId, criterionName or maxScore fields; the rubric defines the identifiers, names and maximum scores. Include overall feedback, strengths, and improvements. Use empty lists where there are no supported findings.` : `Return a JSON object with this exact structure:
 {
   "scores": [
     {
@@ -377,24 +382,45 @@ Return a JSON object with this exact structure:
       }
 
       const parsed = JSON.parse(cleanedText.trim());
-      if (integerRubricScores && (!parsed.scores || typeof parsed.scores !== "object" || Array.isArray(parsed.scores))) {
-        throw new Error("AI review must include scores keyed by rubric criterion ID");
+      const structuredScores = strictScoring || integerRubricScores;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new InvalidEvaluationResponse("Expected an evaluation object.");
       }
-      const entries = integerRubricScores
-        ? Object.entries(parsed.scores as Record<string, Partial<AIScoreResult>>).map(([criterionId, score]) => ({ ...score, criterionId }))
+      if (structuredScores) {
+        if (!parsed.scores || typeof parsed.scores !== "object" || Array.isArray(parsed.scores)) {
+          throw new InvalidEvaluationResponse("Scores must be keyed by the exact rubric criterion IDs.");
+        }
+        for (const criterion of rubric.criteria) {
+          if (!Object.hasOwn(parsed.scores, criterion.id)) {
+            throw new InvalidEvaluationResponse(`Missing rubric criterion: ${criterion.id}.`);
+          }
+          const entry = parsed.scores[criterion.id];
+          if (!entry || typeof entry !== "object" || Array.isArray(entry) || !Number.isFinite(entry.score) ||
+            entry.score < 0 || entry.score > criterion.maxScore) {
+            throw new InvalidEvaluationResponse(`Criterion ${criterion.id} requires a numeric score from 0 to ${criterion.maxScore}.`);
+          }
+          if (integerRubricScores && !Number.isInteger(entry.score)) {
+            throw new InvalidEvaluationResponse(`Criterion ${criterion.id} requires a whole-number score.`);
+          }
+          if (typeof entry.explanation !== "string" || !entry.explanation.trim()) {
+            throw new InvalidEvaluationResponse(`Missing explanation for rubric criterion: ${criterion.id}.`);
+          }
+        }
+        if (Object.keys(parsed.scores).some(id => !rubric.criteria.some(criterion => criterion.id === id))) {
+          throw new InvalidEvaluationResponse("The response included an unrecognized rubric criterion ID.");
+        }
+      }
+      const entries = structuredScores
+        ? rubric.criteria.map(criterion => ({ ...parsed.scores[criterion.id], criterionId: criterion.id }))
         : parsed.scores;
-      if ((strictScoring || integerRubricScores) && (!Array.isArray(entries) || !entries.every((score: any) =>
-        (integerRubricScores ? Number.isInteger(score?.score) : Number.isFinite(score?.score)) &&
-        typeof score.explanation === "string" && !!score.explanation.trim()) ||
-        typeof parsed.overallFeedback !== "string" || !parsed.overallFeedback.trim() ||
+      if (structuredScores && (typeof parsed.overallFeedback !== "string" || !parsed.overallFeedback.trim() ||
         ![parsed.strengths, parsed.improvements].every(items => Array.isArray(items) && items.every(item => typeof item === "string")))) {
-        throw new Error("AI review must include a numeric score and explanation for every criterion");
+        throw new InvalidEvaluationResponse("The response requires overall feedback and lists of strengths and improvements.");
       }
 
       // Map scores to our format
       const scores: AIScoreResult[] = entries.map((s: any) => {
-        const criterion = integerRubricScores ? rubric.criteria.find(item => item.id === s.criterionId) : undefined;
-        if (integerRubricScores && !criterion) throw new Error("AI review returned an unknown criterion ID");
+        const criterion = structuredScores ? rubric.criteria.find(item => item.id === s.criterionId) : undefined;
         return {
           criterionId: s.criterionId,
           criterionName: criterion?.name ?? s.criterionName,
@@ -416,8 +442,15 @@ Return a JSON object with this exact structure:
         confidence: Number(parsed.overallConfidence) || 0.8,
       };
     } catch (error) {
-      this.logger.error("Failed to parse evaluation response", { error });
-      throw new Error("Failed to parse AI evaluation response");
+      const knownRubricErrors = ["Score every rubric criterion exactly once", "Invalid rubric configuration", "Score is outside the configured rubric"];
+      const detail = error instanceof InvalidEvaluationResponse ? error.message
+        : error instanceof SyntaxError ? "The provider returned invalid or incomplete JSON."
+          : error instanceof Error && knownRubricErrors.includes(error.message) ? error.message
+            : "The response did not match the required evaluation format.";
+      // Do not copy raw model output or JSON parser snippets into logs or job errors.
+      const failure = new Error(`Failed to parse AI evaluation response: ${detail}`);
+      this.logger.error("Failed to parse evaluation response", { error: failure });
+      throw failure;
     }
   }
 
