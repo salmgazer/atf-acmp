@@ -9,6 +9,7 @@ describe("Staff evaluation failure guidance", () => {
     ["GitHub API rate limit exceeded", "repository_rate_limit", "token"],
     ["Repository source is unavailable for evaluation", "repository_access", "README"],
     ["Failed to parse AI evaluation response", "invalid_assessment_response", "rewrite"],
+    ["Failed to parse AI evaluation response: Criterion problem requires a numeric score from 0 to 5.", "invalid_assessment_response", "rewrite"],
     ["AI review returned an unknown criterion ID", "invalid_assessment_response", "Retry"],
     ["Provider HTTP 429", "provider_rate_limit", "quota"],
     ["Gemini AI service is not configured", "provider_configuration", "support"],
